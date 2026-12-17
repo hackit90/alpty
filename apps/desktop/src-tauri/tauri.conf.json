@@ -1,6 +1,6 @@
 {
   "productName": "Alpty",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "identifier": "io.github.hackit90.alpty",
   "build": {
     "frontendDist": "../dist",

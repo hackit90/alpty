@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import type { CSSProperties } from 'react'
 import type { ITheme } from '@xterm/xterm'
 
@@ -150,6 +151,16 @@ export function resolveTheme(choice: ThemeChoice, systemLight: boolean): ThemeNa
   if (choice === 'auto') return systemLight ? 'light' : 'dark'
   return Object.prototype.hasOwnProperty.call(themes, choice) ? choice : 'neon'
 }
-export const themeName = (choice: ThemeChoice) => (choice === 'auto' ? 'System' : themes[choice].name)
+const englishNames: Record<ThemeName, string> = {
+  neon: 'Neon',
+  dark: 'Graphite',
+  polar: 'Polar',
+  violet: 'Violet',
+  amber: 'Amber',
+  light: 'Light',
+  paper: 'Paper',
+}
+export const themeName = (choice: ThemeChoice) =>
+  choice === 'auto' ? 'System' : t(englishNames[choice], themes[choice].name)
 export const terminalTheme = (choice: ThemeChoice, systemLight: boolean) =>
   themes[resolveTheme(choice, systemLight)].terminal

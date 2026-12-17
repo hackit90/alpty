@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, Copy, Plus, RefreshCw, Square, Terminal, Waypoints } from 'lucide-react'
 import { tunnelClose, tunnelList, tunnelOpen, type Connection, type TunnelConfig } from './api'
 import { Busy, Empty, IconBtn, Modal, Notice, PageHead, native, useTask } from './common'
+import { t, uiError } from './i18n'
 
 function endpoint(host: string, port: number) {
   return (host.includes(':') ? '[' + host + ']' : host) + ':' + port
@@ -40,7 +41,10 @@ function AddTunnel({
         .trim()
         .replace(/^\[([^\]]+)\]$/, '$1')
       if (!host || /[\s@\\/?#\[\]]/.test(host) || host.split(':').length === 2) {
-        throw Error('Gib den Zielhost ohne Protokoll und Port an.')
+        throw uiError(
+          'Enter the destination host without the protocol or port.',
+          'Gib den Zielhost ohne Protokoll und Port an.',
+        )
       }
       await tunnelOpen(
         session,
@@ -54,7 +58,7 @@ function AddTunnel({
   }
   return (
     <Modal
-      title="Neuer SSH-Tunnel"
+      title={t('New SSH tunnel', 'Neuer SSH-Tunnel')}
       icon={Waypoints}
       close={() => {
         if (!busy) close()
@@ -68,11 +72,11 @@ function AddTunnel({
         }}
       >
         <label>
-          SSH-Verbindung
+          {t('SSH connection', 'SSH-Verbindung')}
           <select value={session} onChange={(event) => setSession(event.target.value)} required>
             {missing && (
               <option value={session} disabled>
-                Sitzung beendet
+                {t('Session ended', 'Sitzung beendet')}
               </option>
             )}
             {sessions.map((s) => (
@@ -84,38 +88,43 @@ function AddTunnel({
         </label>
         <div className="fields">
           <label style={{ flex: 2 }}>
-            Lokale Adresse
+            {t('Local address', 'Lokale Adresse')}
             <select name="local">
               <option value="127.0.0.1">127.0.0.1 (IPv4)</option>
               <option value="::1">::1 (IPv6)</option>
             </select>
           </label>
           <label>
-            Lokaler Port
+            {t('Local port', 'Lokaler Port')}
             <input autoFocus name="port" required type="number" min={1} max={65535} placeholder="8080" />
           </label>
         </div>
         <div className="fields">
           <label style={{ flex: 2 }}>
-            Zielhost
+            {t('Destination host', 'Zielhost')}
             <input name="host" required defaultValue="localhost" autoCapitalize="none" spellCheck={false} />
           </label>
           <label>
-            Zielport
+            {t('Destination port', 'Zielport')}
             <input name="remote" required type="number" min={1} max={65535} placeholder="80" />
           </label>
         </div>
         <div className="hint">
-          Der lokale Port ist nur auf diesem Gerät erreichbar. Als Zielhost bezeichnet „localhost“ den
-          SSH-Server.
+          {t(
+            'Only this device can reach the local port. Use “localhost” as the destination to reach the SSH server itself.',
+            'Der lokale Port ist nur auf diesem Gerät erreichbar. Als Zielhost bezeichnet „localhost“ den SSH-Server.',
+          )}
         </div>
-        <Notice>{missing ? 'Wähle eine aktive SSH-Verbindung aus.' : error}</Notice>
+        <Notice>
+          {missing ? t('Choose an active SSH connection.', 'Wähle eine aktive SSH-Verbindung aus.') : error}
+        </Notice>
         <div className="bottom">
           <button className="btn" type="button" onClick={close} disabled={busy}>
-            Abbrechen
+            {t('Cancel', 'Abbrechen')}
           </button>
           <button className="btn primary" disabled={busy || missing}>
-            {busy ? <Busy /> : <Waypoints />}Tunnel öffnen
+            {busy ? <Busy /> : <Waypoints />}
+            {t('Open tunnel', 'Tunnel öffnen')}
           </button>
         </div>
       </form>
@@ -164,29 +173,36 @@ export default function Tunnels({ tabs, connect }: { tabs: Connection[]; connect
       await navigator.clipboard.writeText(address)
       setCopied(id)
     } catch {
-      setError('Adresse konnte nicht kopiert werden.')
+      setError(t('Could not copy the address.', 'Adresse konnte nicht kopiert werden.'))
     }
   }
   return (
     <div className="page">
       <PageHead
-        title="SSH-Tunnel"
-        description="Lokale TCP-Ports über eine bestehende SSH-Verbindung weiterleiten."
+        title={t('SSH tunnels', 'SSH-Tunnel')}
+        description={t(
+          'Forward local TCP ports through an existing SSH connection.',
+          'Lokale TCP-Ports über eine bestehende SSH-Verbindung weiterleiten.',
+        )}
       >
         {(native || sessionIds) && (
-          <IconBtn title="Tunnel aktualisieren" disabled={loading} onClick={() => void refresh()}>
+          <IconBtn
+            title={t('Refresh tunnels', 'Tunnel aktualisieren')}
+            disabled={loading}
+            onClick={() => void refresh()}
+          >
             {loading ? <Busy /> : <RefreshCw />}
           </IconBtn>
         )}
         {sessions.length > 0 ? (
           <button className="btn primary" onClick={() => setAdding(true)}>
             <Plus />
-            Neuer Tunnel
+            {t('New tunnel', 'Neuer Tunnel')}
           </button>
         ) : (
           <button className="btn primary" onClick={connect}>
             <Terminal />
-            SSH verbinden
+            {t('Connect via SSH', 'SSH verbinden')}
           </button>
         )}
       </PageHead>
@@ -204,7 +220,11 @@ export default function Tunnels({ tabs, connect }: { tabs: Connection[]; connect
                   <div className="actions">
                     <code>{local}</code>
                     <IconBtn
-                      title={copied === row.id ? 'Kopiert' : 'Lokale Adresse kopieren'}
+                      title={
+                        copied === row.id
+                          ? t('Copied', 'Kopiert')
+                          : t('Copy local address', 'Lokale Adresse kopieren')
+                      }
                       onClick={() => void copy(row.id, local)}
                     >
                       {copied === row.id ? <Check /> : <Copy />}
@@ -214,7 +234,9 @@ export default function Tunnels({ tabs, connect }: { tabs: Connection[]; connect
                       {target}
                     </code>
                   </div>
-                  <small title={session?.label}>Über {session?.name || 'SSH'}</small>
+                  <small title={session?.label}>
+                    {t('Via', 'Über')} {session?.name || 'SSH'}
+                  </small>
                 </div>
                 <button
                   className="btn danger"
@@ -224,7 +246,7 @@ export default function Tunnels({ tabs, connect }: { tabs: Connection[]; connect
                   }}
                 >
                   <Square />
-                  Beenden
+                  {t('Close', 'Beenden')}
                 </button>
               </div>
             )
@@ -233,11 +255,17 @@ export default function Tunnels({ tabs, connect }: { tabs: Connection[]; connect
       ) : (
         !loading &&
         !error && (
-          <Empty icon={Waypoints} title="Keine aktiven Tunnel">
+          <Empty icon={Waypoints} title={t('No active tunnels', 'Keine aktiven Tunnel')}>
             <p>
               {sessions.length > 0
-                ? 'Ein Tunnel bleibt geöffnet, bis du ihn oder die zugehörige Sitzung beendest.'
-                : 'Öffne zuerst eine SSH-Sitzung, um einen lokalen Port weiterzuleiten.'}
+                ? t(
+                    'A tunnel stays open until you close it or end its SSH session.',
+                    'Ein Tunnel bleibt geöffnet, bis du ihn oder die zugehörige Sitzung beendest.',
+                  )
+                : t(
+                    'Open an SSH session to forward a local port.',
+                    'Öffne zuerst eine SSH-Sitzung, um einen lokalen Port weiterzuleiten.',
+                  )}
             </p>
           </Empty>
         )
@@ -253,16 +281,17 @@ export default function Tunnels({ tabs, connect }: { tabs: Connection[]; connect
         />
       )}
       {stopping && (
-        <Modal title="Tunnel beenden?" close={() => setStopping(undefined)}>
+        <Modal title={t('Close tunnel?', 'Tunnel beenden?')} close={() => setStopping(undefined)}>
           <div className="stack">
             <p>
-              Alle Verbindungen über <code>{endpoint(stopping.bind_host, stopping.bind_port)}</code> werden
-              getrennt. Die SSH-Sitzung bleibt geöffnet.
+              {t('This closes all connections through ', 'Alle Verbindungen über ')}
+              <code>{endpoint(stopping.bind_host, stopping.bind_port)}</code>
+              {t('. The SSH session stays open.', ' werden getrennt. Die SSH-Sitzung bleibt geöffnet.')}
             </p>
             <Notice>{stop.error}</Notice>
             <div className="bottom">
               <button className="btn" onClick={() => setStopping(undefined)}>
-                Abbrechen
+                {t('Cancel', 'Abbrechen')}
               </button>
               <button
                 className="btn redbtn"
@@ -275,7 +304,8 @@ export default function Tunnels({ tabs, connect }: { tabs: Connection[]; connect
                   })
                 }
               >
-                {stop.busy ? <Busy /> : <Square />}Tunnel beenden
+                {stop.busy ? <Busy /> : <Square />}
+                {t('Close tunnel', 'Tunnel beenden')}
               </button>
             </div>
           </div>

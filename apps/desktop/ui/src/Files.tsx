@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import * as api from './api'
 import { Busy, IconBtn, Modal, Notice, useTask } from './common'
+import { t, uiError } from './i18n'
 function bytes(n?: number) {
   if (n === undefined || n === null) return ''
   return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'
@@ -33,10 +34,16 @@ export default function Files({
     [input, setInput] = useState(''),
     [entries, setEntries] = useState<api.SftpEntry[]>([])
   const [edit, setEdit] = useState<{
-      mode: 'Löschen' | 'Umbenennen' | 'Neuer Ordner'
+      mode: 'delete' | 'rename' | 'mkdir'
       item?: api.SftpEntry
     }>(),
     [name, setName] = useState('')
+  const editLabel =
+    edit?.mode === 'delete'
+      ? t('Delete', 'Löschen')
+      : edit?.mode === 'rename'
+        ? t('Rename', 'Umbenennen')
+        : t('New folder', 'Neuer Ordner')
   const load = useTask(),
     action = useTask()
   async function refresh(where?: string) {
@@ -57,17 +64,17 @@ export default function Files({
         path: file?.path || path,
       })
       if (count !== null) {
-        notify(bytes(count) + ' übertragen.')
+        notify(bytes(count) + t(' transferred.', ' übertragen.'))
         if (!file) await refresh(path)
       }
     })
   const change = () =>
     action.run(async () => {
       if (!edit) return
-      if (edit.mode === 'Löschen') await api.sftpDelete(id, edit.item!.path)
+      if (edit.mode === 'delete') await api.sftpDelete(id, edit.item!.path)
       else {
         if (!name.trim() || ['.', '..'].includes(name) || name.includes('/'))
-          throw Error('Ungültiger Dateiname.')
+          throw uiError('Invalid file name.', 'Ungültiger Dateiname.')
         const next = path.replace(/\/$/, '') + '/' + name
         if (edit.item) await api.sftpRename(id, edit.item.path, next)
         else await api.sftpMkdir(id, next)
@@ -82,28 +89,31 @@ export default function Files({
         {load.busy && <Busy />}
         <div className="grow" />
         {directory && (
-          <IconBtn title={'Zum Terminalpfad · ' + directory} onClick={() => go(directory)}>
+          <IconBtn
+            title={t('Go to terminal directory · ', 'Zum Terminalpfad · ') + directory}
+            onClick={() => go(directory)}
+          >
             <Terminal />
           </IconBtn>
         )}
-        <IconBtn title="Home" onClick={() => go()}>
+        <IconBtn title={t('Home directory', 'Home')} onClick={() => go()}>
           <Home />
         </IconBtn>
-        <IconBtn title="Aktualisieren" onClick={() => go(path)}>
+        <IconBtn title={t('Refresh', 'Aktualisieren')} onClick={() => go(path)}>
           <RefreshCw />
         </IconBtn>
         <IconBtn
-          title="Neuer Ordner"
+          title={t('New folder', 'Neuer Ordner')}
           disabled={!path}
           onClick={() => {
             setName('')
             action.setError('')
-            setEdit({ mode: 'Neuer Ordner' })
+            setEdit({ mode: 'mkdir' })
           }}
         >
           <FolderPlus />
         </IconBtn>
-        <IconBtn title="Hochladen" disabled={!path || load.busy} onClick={() => transfer()}>
+        <IconBtn title={t('Upload', 'Hochladen')} disabled={!path || load.busy} onClick={() => transfer()}>
           <Upload />
         </IconBtn>
       </div>
@@ -112,16 +122,16 @@ export default function Files({
         onSubmit={(e) => {
           e.preventDefault()
           if (input.startsWith('/')) go(input.replace(/\/+$/, '') || '/')
-          else load.setError('Absoluten Pfad eingeben.')
+          else load.setError(uiError('Enter an absolute path.', 'Absoluten Pfad eingeben.'))
         }}
       >
         <IconBtn
-          title="Übergeordneter Ordner"
+          title={t('Parent directory', 'Übergeordneter Ordner')}
           onClick={() => go(path.slice(0, path.lastIndexOf('/')) || '/')}
         >
           <ArrowUp />
         </IconBtn>
-        <input aria-label="Pfad" value={input} onChange={(e) => setInput(e.target.value)} />
+        <input aria-label={t('Path', 'Pfad')} value={input} onChange={(e) => setInput(e.target.value)} />
       </form>
       <Notice>{load.error}</Notice>
       <div className="filelist">
@@ -130,7 +140,11 @@ export default function Files({
             <button
               className="filelink"
               disabled={load.busy}
-              title={item.name + (item.is_dir ? ' öffnen' : ' herunterladen')}
+              title={
+                item.is_dir
+                  ? t(`Open ${item.name}`, `${item.name} öffnen`)
+                  : t(`Download ${item.name}`, `${item.name} herunterladen`)
+              }
               onClick={() => (item.is_dir ? go(item.path) : transfer(item))}
             >
               {item.is_dir ? <Folder className="blue" /> : <File />}
@@ -143,40 +157,40 @@ export default function Files({
                   {item.permissions != null ? (item.permissions & 0o777).toString(8) : '–'}
                 </small>
                 <small className="mtime">
-                  {item.modified ? new Date(item.modified * 1000).toLocaleString('de-CH') : '–'}
+                  {item.modified ? new Date(item.modified * 1000).toLocaleString(t('en-US', 'de-CH')) : '–'}
                 </small>
               </>
             )}
             {!item.is_dir && (
-              <IconBtn title="Herunterladen" onClick={() => transfer(item)}>
+              <IconBtn title={t('Download', 'Herunterladen')} onClick={() => transfer(item)}>
                 <Download />
               </IconBtn>
             )}
             <IconBtn
-              title="Umbenennen"
+              title={t('Rename', 'Umbenennen')}
               onClick={() => {
                 setName(item.name)
                 action.setError('')
-                setEdit({ mode: 'Umbenennen', item })
+                setEdit({ mode: 'rename', item })
               }}
             >
               <Pencil />
             </IconBtn>
             <IconBtn
-              title="Löschen"
+              title={t('Delete', 'Löschen')}
               onClick={() => {
                 action.setError('')
-                setEdit({ mode: 'Löschen', item })
+                setEdit({ mode: 'delete', item })
               }}
             >
               <Trash2 />
             </IconBtn>
           </div>
         ))}
-        {!entries.length && path && !load.busy && <p>Leerer Ordner</p>}
+        {!entries.length && path && !load.busy && <p>{t('Empty folder', 'Leerer Ordner')}</p>}
       </div>
       {edit && (
-        <Modal title={edit.mode} close={() => setEdit(undefined)}>
+        <Modal title={editLabel} close={() => setEdit(undefined)}>
           <form
             className="stack"
             onSubmit={(e) => {
@@ -184,8 +198,13 @@ export default function Files({
               change()
             }}
           >
-            {edit.mode === 'Löschen' ? (
-              <p>„{edit.item?.name}“ auf dem Server unwiderruflich löschen?</p>
+            {edit.mode === 'delete' ? (
+              <p>
+                {t(
+                  `Permanently delete “${edit.item?.name}” from the server?`,
+                  `„${edit.item?.name}“ auf dem Server unwiderruflich löschen?`,
+                )}
+              </p>
             ) : (
               <label>
                 Name
@@ -195,13 +214,13 @@ export default function Files({
             <Notice>{action.error}</Notice>
             <div className="bottom">
               <button type="button" className="btn" onClick={() => setEdit(undefined)}>
-                Abbrechen
+                {t('Cancel', 'Abbrechen')}
               </button>
               <button
-                className={'btn ' + (edit.mode === 'Löschen' ? 'redbtn' : 'primary')}
+                className={'btn ' + (edit.mode === 'delete' ? 'redbtn' : 'primary')}
                 disabled={action.busy}
               >
-                {edit.mode}
+                {editLabel}
               </button>
             </div>
           </form>

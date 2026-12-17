@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSyncExternalStore, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
   ArrowLeftRight,
@@ -30,7 +30,7 @@ import {
 import * as api from './api'
 import type { SessionProfile, Connection, Protocol } from './api'
 import { IconBtn, Modal, mac, mod, native, protocols, useStored, ProtocolIcon } from './common'
-import { address, profile, local } from './profiles'
+import { address, profile, local, tabTitle } from './profiles'
 import Library, { type LibraryPage, type Visit } from './Library'
 import { Connect, ImportDialog, type Draft } from './Connect'
 import { Broadcast, defaults, Palette, Settings, Shortcuts, Snippets } from './Utilities'
@@ -39,27 +39,30 @@ import Tunnels from './Tunnels'
 import Network from './Network'
 import Vault from './Vault'
 import Playback from './Playback'
-import { ThemeSwitch } from './ThemePicker'
+import { language, subscribeLanguage, t as tr } from './i18n'
+import { LanguagePicker, ThemeSwitch } from './ThemePicker'
 import { choices, resolveTheme, themes } from './themes'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 type Page = LibraryPage | 'tunnels' | 'network' | 'snippets' | 'vault' | 'settings' | 'terminals' | 'playback'
-const nav: [Page, string, LucideIcon][] = [
-  ['home', 'Übersicht', House],
-  ['profiles', 'Sitzungen', Server],
-  ['favorites', 'Favoriten', Star],
-  ['recent', 'Verlauf', Clock3],
-  ['snippets', 'Snippets', Braces],
-  ['tunnels', 'SSH-Tunnel', ArrowLeftRight],
-  ['network', 'Netzwerk', Activity],
-  ['vault', 'Tresor', LockKeyhole],
-  ['playback', 'Aufnahmen', Clapperboard],
-]
 const defaultInfo: api.LocalInfo = { os: '', shell: '', username: '', home: '', arch: '', hostname: '' }
 type Overlay = 'palette' | 'shortcuts' | 'import' | 'broadcast' | 'split' | 'snippets' | 'more'
 const sessionId = () => crypto.randomUUID()
 type Confirm = { title: string; msg: string; label: string; fn: () => void }
 export default function App() {
+  const locale = useSyncExternalStore(subscribeLanguage, language)
+  const nav: [Page, string, LucideIcon][] = [
+    ['home', tr('Overview', 'Übersicht'), House],
+    ['profiles', tr('Sessions', 'Sitzungen'), Server],
+    ['favorites', tr('Favorites', 'Favoriten'), Star],
+    ['recent', tr('History', 'Verlauf'), Clock3],
+    ['snippets', 'Snippets', Braces],
+    ['tunnels', tr('SSH tunnels', 'SSH-Tunnel'), ArrowLeftRight],
+    ['network', tr('Network', 'Netzwerk'), Activity],
+    ['vault', tr('Vault', 'Tresor'), LockKeyhole],
+    ['playback', tr('Recordings', 'Aufnahmen'), Clapperboard],
+  ]
+
   const [page, show] = useState<Page>('home'),
     [overlay, modal] = useState<Overlay>()
   const [draft, configure] = useState<Draft>(),
@@ -95,6 +98,10 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => message(''), 4500)
   }, [])
   const report = useCallback((e: unknown) => notify(String(e)), [notify])
+  useEffect(() => {
+    document.documentElement.lang = locale
+    if (native) api.invoke('set_ui_language', { language: locale }).catch(report)
+  }, [locale, report])
   const reload = useCallback(async () => setProfiles(await api.sessionList()), [])
   const refresh = useCallback(async () => setSnippets(await api.snippetList()), [])
   const lock = useCallback(async () => {
@@ -142,7 +149,7 @@ export default function App() {
     const check = () => {
       if (Date.now() - idle >= prefs.autoLock * 60000)
         lock()
-          .then(() => notify('Tresor automatisch gesperrt.'))
+          .then(() => notify(tr('Vault locked automatically.', 'Tresor automatisch gesperrt.')))
           .catch(report)
     }
     const reset = () => {
@@ -186,12 +193,12 @@ export default function App() {
     const t = tabs.find((t) => t.id === id)
     if (t && (t.state === 'connected' || handles.current.get(id)?.hasRecording()))
       ask({
-        title: 'Sitzung schließen?',
-        msg:
-          'Die Verbindung zu „' +
-          (t.title || t.profile.name) +
-          '“ wird beendet. Nicht gespeicherte Aufnahmen gehen verloren.',
-        label: 'Schließen',
+        title: tr('Close session?', 'Sitzung schließen?'),
+        msg: tr(
+          `This closes “${tabTitle(t)}”. Unsaved recordings will be lost.`,
+          `Die Verbindung zu „${tabTitle(t)}“ wird beendet. Nicht gespeicherte Aufnahmen gehen verloren.`,
+        ),
+        label: tr('Close', 'Schließen'),
         fn: () => closeTab(id),
       })
     else closeTab(id)
@@ -207,23 +214,26 @@ export default function App() {
     await api.sessionSave(p)
     await reload()
     visits((old) => old.map((v) => (v.profile.id === p.id ? { ...v, profile: p } : v)))
-    notify('Sitzung gespeichert.')
+    notify(tr('Session saved.', 'Sitzung gespeichert.'))
   }
   const start = async (p: SessionProfile, c?: api.Credentials, replace?: string, add = false) => {
-    if (!native) throw Error('Verbindungen stehen in der Desktop-App zur Verfügung.')
+    if (!native)
+      throw Error(
+        tr('Connections require the desktop app.', 'Verbindungen stehen in der Desktop-App zur Verfügung.'),
+      )
     if (['rdp', 'vnc'].includes(p.session.type)) {
       await api.invoke('remote_desktop_open', { session: p.session })
       remember(p)
-      notify('An den externen Client übergeben.')
+      notify(tr('Opened in the external client.', 'An den externen Client übergeben.'))
       return
     }
     const id = sessionId()
     const duplicates = tabs.filter((t) => t.profile.name === p.name && t.id !== replace)
     let number = duplicates.length + 1
-    while (tabs.some((t) => t.title === p.name + ' ' + number)) number++
-    const title =
-      tabs.find((t) => t.id === replace)?.title || (duplicates.length ? p.name + ' ' + number : undefined)
-    const next: Connection = { id, profile: p, title, credentials: c, state: 'opening' }
+    while (tabs.some((t) => tabTitle(t) === p.name + ' ' + number)) number++
+    const old = tabs.find((t) => t.id === replace)
+    const ordinal = old ? old.ordinal : duplicates.length ? number : undefined
+    const next: Connection = { id, profile: p, title: old?.title, ordinal, credentials: c, state: 'opening' }
     setTabs((prev) => [...prev.filter((t) => t.id !== replace), next])
     if (add && active) group([...(split.length ? split : [active]), id])
     else if (replace && split.includes(replace)) group(split.map((key) => (key === replace ? id : key)))
@@ -256,9 +266,12 @@ export default function App() {
         return
       event.preventDefault()
       ask({
-        title: 'Fenster schließen?',
-        label: 'Alle beenden',
-        msg: 'Alle laufenden Sitzungen werden beendet. Ungespeicherte Aufnahmen gehen verloren.',
+        title: tr('Close window?', 'Fenster schließen?'),
+        label: tr('Close all', 'Alle beenden'),
+        msg: tr(
+          'All live sessions will close. Unsaved recordings will be lost.',
+          'Alle laufenden Sitzungen werden beendet. Ungespeicherte Aufnahmen gehen verloren.',
+        ),
         fn: () => w.destroy().catch(report),
       })
     })
@@ -268,9 +281,12 @@ export default function App() {
   }, [report])
   const remove = (p: SessionProfile) =>
     ask({
-      title: 'Sitzung löschen?',
-      msg: '„' + p.name + '“ wird aus deinen gespeicherten Sitzungen und dem Verlauf entfernt.',
-      label: 'Löschen',
+      title: tr('Delete session?', 'Sitzung löschen?'),
+      msg: tr(
+        `Remove “${p.name}” from saved sessions and history?`,
+        `„${p.name}“ wird aus deinen gespeicherten Sitzungen und dem Verlauf entfernt.`,
+      ),
+      label: tr('Delete', 'Löschen'),
       fn: () =>
         api
           .sessionDelete(p.id)
@@ -286,14 +302,14 @@ export default function App() {
     api
       .invoke<boolean>('session_export')
       .then((ok) => {
-        if (ok) notify('Profile ohne Zugangsdaten exportiert.')
+        if (ok) notify(tr('Profiles exported without credentials.', 'Profile ohne Zugangsdaten exportiert.'))
       })
       .catch(report)
   const toggle = (p: SessionProfile) =>
     setStars((old) => (old.includes(p.id) ? old.filter((id) => id !== p.id) : [...old, p.id]))
   const splitLocal = () => {
     if (split.length >= 8) {
-      notify('Maximal acht Bereiche.')
+      notify(tr('You can open up to eight panes.', 'Maximal acht Bereiche.'))
       return
     }
     start(local, undefined, undefined, page === 'terminals').catch(report)
@@ -311,12 +327,12 @@ export default function App() {
     }
     if (/[\x00-\x1f\x7f]/.test(text))
       ask({
-        title: 'Mehrzeiliges Snippet einfügen?',
-        msg:
-          'Steuerzeichen und Zeilenumbrüche können Befehle unmittelbar ausführen. Ziel ist „' +
-          (current?.title || current?.profile.name) +
-          '“.',
-        label: 'Einfügen',
+        title: tr('Paste a multiline snippet?', 'Mehrzeiliges Snippet einfügen?'),
+        msg: tr(
+          `Newlines and control characters may execute commands immediately in “${current ? tabTitle(current) : ''}”.`,
+          `Steuerzeichen und Zeilenumbrüche können Befehle unmittelbar ausführen. Ziel ist „${current ? tabTitle(current) : ''}“.`,
+        ),
+        label: tr('Paste', 'Einfügen'),
         fn: insert,
       })
     else insert()
@@ -396,46 +412,47 @@ export default function App() {
       }
     >
       <header data-tauri-drag-region="">
-        <button className="logo" title="Übersicht" onClick={() => show('home')}>
+        <button className="logo" title={tr('Overview', 'Übersicht')} onClick={() => show('home')}>
           <span className="logoicon">
             <Terminal size={21} strokeWidth={2.8} />
             <i />
           </span>
           Alpty
         </button>
-        <IconBtn title="Seitenleiste umschalten" onClick={() => collapse(!collapsed)}>
+        <IconBtn title={tr('Toggle sidebar', 'Seitenleiste umschalten')} onClick={() => collapse(!collapsed)}>
           <PanelLeft />
         </IconBtn>
         <button className="global" onClick={() => modal('palette')}>
           <Search />
-          <span>Sitzungen und Befehle</span>
+          <span>{tr('Sessions and commands', 'Sitzungen und Befehle')}</span>
           <kbd>{mod}K</kbd>
         </button>
         <div className="righttools">
+          <LanguagePicker compact />
           <ThemeSwitch value={choice} change={(theme) => setPrefs({ ...prefs, theme })} />
-          <IconBtn title="Tastenkürzel" onClick={() => modal('shortcuts')}>
+          <IconBtn title={tr('Keyboard shortcuts', 'Tastenkürzel')} onClick={() => modal('shortcuts')}>
             <Keyboard />
           </IconBtn>
           <span className="divider" />
           <button className="vaultlink" onClick={() => (unlocked ? lock().catch(report) : show('vault'))}>
-            {unlocked ? <LockKeyholeOpen className="mint" /> : <LockKeyhole />}Tresor{' '}
-            {unlocked ? 'sperren' : 'gesperrt'}
+            {unlocked ? <LockKeyholeOpen className="mint" /> : <LockKeyhole />}
+            {unlocked ? tr('Lock vault', 'Tresor sperren') : tr('Vault locked', 'Tresor gesperrt')}
           </button>
         </div>
       </header>
       <aside className="sidebar">
-        <button className="newsession" onClick={() => create()} title="Neue Sitzung">
+        <button className="newsession" onClick={() => create()} title={tr('New session', 'Neue Sitzung')}>
           <Plus size={18} />
-          <span>Neue Sitzung</span>
+          <span>{tr('New session', 'Neue Sitzung')}</span>
           <kbd>{mod}N</kbd>
         </button>
         <nav>
           {nav.slice(0, 4).map(link)}
-          <h4>Werkzeuge</h4>
+          <h4>{tr('Tools', 'Werkzeuge')}</h4>
           {nav.slice(4).map(link)}
           {!collapsed && pinned.length > 0 && (
             <>
-              <h4>Schnellzugriff</h4>
+              <h4>{tr('Quick access', 'Schnellzugriff')}</h4>
               {pinned.map((p) => (
                 <button className="navlink" key={p.id} title={address(p)} onClick={() => open(p)}>
                   <ProtocolIcon type={p.session.type} />
@@ -446,11 +463,11 @@ export default function App() {
           )}
         </nav>
         <div className="lower">
-          <button className="navlink" title="Sitzungen importieren" onClick={upload}>
+          <button className="navlink" title={tr('Import sessions', 'Sitzungen importieren')} onClick={upload}>
             <FileUp />
-            <span>Importieren</span>
+            <span>{tr('Import', 'Importieren')}</span>
           </button>
-          {link(['settings', 'Einstellungen', Settings2])}
+          {link(['settings', tr('Settings', 'Einstellungen'), Settings2])}
         </div>
       </aside>
       <main>
@@ -458,7 +475,7 @@ export default function App() {
           <div className="tabline">
             <div className="tabstrip">
               <IconBtn
-                title="Übersicht"
+                title={tr('Overview', 'Übersicht')}
                 className={page === 'home' ? 'lit' : ''}
                 onClick={() => show('home')}
               >
@@ -482,27 +499,30 @@ export default function App() {
                       rename(t)
                     }}
                     onClick={() => select(t.id)}
-                    title={(t.title || t.profile.name) + ' · ' + address(t.profile)}
+                    title={tabTitle(t) + ' · ' + address(t.profile)}
                   >
                     <ProtocolIcon type={t.profile.session.type} size={15} />
-                    <span className="truncate">{t.title || t.profile.name}</span>
+                    <span className="truncate">{tabTitle(t)}</span>
                     <i className={'dot ' + t.state} />
                   </button>
-                  <IconBtn title={'Tab schließen · ' + t.profile.name} onClick={() => requestClose(t.id)}>
+                  <IconBtn
+                    title={tr('Close tab · ', 'Tab schließen · ') + tabTitle(t)}
+                    onClick={() => requestClose(t.id)}
+                  >
                     <X />
                   </IconBtn>
                 </div>
               ))}
-              <IconBtn title="Lokales Terminal öffnen" onClick={localShell}>
+              <IconBtn title={tr('Open local terminal', 'Lokales Terminal öffnen')} onClick={localShell}>
                 <Plus />
               </IconBtn>
             </div>
             <div className="actions">
-              <IconBtn title="Ansicht teilen" onClick={splitOptions}>
+              <IconBtn title={tr('Split view', 'Ansicht teilen')} onClick={splitOptions}>
                 <Columns2 />
               </IconBtn>
               <IconBtn
-                title="An mehrere Terminals senden"
+                title={tr('Send to multiple terminals', 'An mehrere Terminals senden')}
                 disabled={!terminals.length}
                 onClick={() => modal('broadcast')}
               >
@@ -519,7 +539,11 @@ export default function App() {
               profiles={profiles}
               info={info}
               stars={stars}
-              recent={recent}
+              recent={recent.map((visit) =>
+                visit.profile.id === 'local' && visit.profile.session.type === 'local_shell'
+                  ? { ...visit, profile: local }
+                  : visit,
+              )}
               show={show}
               open={(p) => open(p)}
               toggle={toggle}
@@ -529,13 +553,16 @@ export default function App() {
               remove={remove}
               edit={(p) => configure({ initial: p, mode: 'edit' })}
               duplicate={(p) =>
-                configure({ initial: { ...p, id: sessionId(), name: p.name + ' (Kopie)' }, mode: 'create' })
+                configure({
+                  initial: { ...p, id: sessionId(), name: p.name + tr(' (copy)', ' (Kopie)') },
+                  mode: 'create',
+                })
               }
               clear={() =>
                 ask({
-                  title: 'Verlauf leeren?',
-                  msg: 'Deine gespeicherten Sitzungen bleiben erhalten.',
-                  label: 'Leeren',
+                  title: tr('Clear history?', 'Verlauf leeren?'),
+                  msg: tr('Saved sessions will be kept.', 'Deine gespeicherten Sitzungen bleiben erhalten.'),
+                  label: tr('Clear', 'Leeren'),
                   fn: () => visits([]),
                 })
               }
@@ -577,9 +604,12 @@ export default function App() {
                 retry={() =>
                   handles.current.get(t.id)?.hasRecording()
                     ? ask({
-                        title: 'Aufnahme verwerfen?',
-                        msg: 'Speichere die Aufnahme vor dem erneuten Verbinden, wenn du sie behalten möchtest.',
-                        label: 'Verwerfen',
+                        title: tr('Discard recording?', 'Aufnahme verwerfen?'),
+                        msg: tr(
+                          'Save your recording before reconnecting if you want to keep it.',
+                          'Speichere die Aufnahme vor dem erneuten Verbinden, wenn du sie behalten möchtest.',
+                        ),
+                        label: tr('Discard', 'Verwerfen'),
                         fn: () => open(t.profile, t.id),
                       })
                     : open(t.profile, t.id)
@@ -596,10 +626,11 @@ export default function App() {
       </main>
       <footer>
         <i className={'dot ' + (native ? 'connected' : 'opening')} />
-        {native ? 'Bereit' : 'Webvorschau'}
+        {native ? tr('Ready', 'Bereit') : tr('Web preview', 'Webvorschau')}
         <span className="divider" />
         <Monitor size={13} />
-        {count} {count === 1 ? 'aktive Sitzung' : 'aktive Sitzungen'}
+        {count}{' '}
+        {count === 1 ? tr('active session', 'aktive Sitzung') : tr('active sessions', 'aktive Sitzungen')}
         <div className="grow" />
         {info.os && (
           <>
@@ -625,7 +656,7 @@ export default function App() {
         />
       )}
       {overlay === 'more' && (
-        <Modal title="Neue Sitzung" icon={Plus} close={close} wide>
+        <Modal title={tr('New session', 'Neue Sitzung')} icon={Plus} close={close} wide>
           <div className="picker">
             {(Object.keys(protocols) as Protocol[]).map((t) => (
               <button
@@ -639,9 +670,13 @@ export default function App() {
                 <ProtocolIcon type={t} box size={19} />
                 <div>
                   <strong>
-                    {t === 'local_shell' ? 'Terminal' : t === 'serial' ? 'Seriell' : t.toUpperCase()}
+                    {t === 'local_shell'
+                      ? 'Terminal'
+                      : t === 'serial'
+                        ? tr('Serial', 'Seriell')
+                        : t.toUpperCase()}
                   </strong>
-                  <small>{protocols[t][2]}</small>
+                  <small>{protocols[t][2]()}</small>
                 </div>
               </button>
             ))}
@@ -654,7 +689,12 @@ export default function App() {
           done={async (n) => {
             await reload()
             show('profiles')
-            notify(n + ' Sitzungen hinzugefügt.')
+            notify(
+              tr(
+                n === 1 ? 'One session added.' : n + ' sessions added.',
+                n === 1 ? 'Eine Sitzung hinzugefügt.' : n + ' Sitzungen hinzugefügt.',
+              ),
+            )
           }}
         />
       )}
@@ -663,11 +703,16 @@ export default function App() {
         <Palette
           close={close}
           choices={[
-            { name: 'Lokales Terminal öffnen', hint: mod + 'T', icon: SquareTerminal, action: localShell },
-            { name: 'Neue Sitzung', hint: mod + 'N', icon: Plus, action: () => create() },
+            {
+              name: tr('Open local terminal', 'Lokales Terminal öffnen'),
+              hint: mod + 'T',
+              icon: SquareTerminal,
+              action: localShell,
+            },
+            { name: tr('New session', 'Neue Sitzung'), hint: mod + 'N', icon: Plus, action: () => create() },
             ...tabs.map((t) => ({
-              name: t.title || t.profile.name,
-              hint: 'Zum Tab wechseln',
+              name: tabTitle(t),
+              hint: tr('Switch to tab', 'Zum Tab wechseln'),
               icon: protocols[t.profile.session.type][0],
               action: () => select(t.id),
             })),
@@ -678,13 +723,13 @@ export default function App() {
               action: () => open(p),
             })),
             ...nav.map(([id, name, icon]) => ({ name, icon, action: () => show(id) })),
-            { name: 'Sitzungen importieren', icon: FileUp, action: upload },
-            { name: 'Einstellungen', icon: Settings2, action: () => show('settings') },
+            { name: tr('Import sessions', 'Sitzungen importieren'), icon: FileUp, action: upload },
+            { name: tr('Settings', 'Einstellungen'), icon: Settings2, action: () => show('settings') },
           ]}
         />
       )}
       {overlay === 'snippets' && (
-        <Modal title="Ins Terminal einfügen" icon={Braces} close={close} wide>
+        <Modal title={tr('Paste into terminal', 'Ins Terminal einfügen')} icon={Braces} close={close} wide>
           {snip}
         </Modal>
       )}
@@ -695,27 +740,32 @@ export default function App() {
           send={async (ids, data) => {
             for (const id of ids) {
               const handle = handles.current.get(id)
-              if (!handle) throw Error('Sitzung beendet.')
+              if (!handle) throw Error(tr('Session ended.', 'Sitzung beendet.'))
               await handle.write(data)
             }
-            notify('Eingabe gesendet.')
+            notify(tr('Input sent.', 'Eingabe gesendet.'))
           }}
         />
       )}
       {overlay === 'split' && (
-        <Modal title="Ansicht teilen" icon={Columns2} close={close}>
+        <Modal title={tr('Split view', 'Ansicht teilen')} icon={Columns2} close={close}>
           <div className="stack">
             <div className="segments">
               <button className={!stacked ? 'active' : ''} onClick={() => orient(false)}>
                 <Columns2 />
-                Nebeneinander
+                {tr('Side by side', 'Nebeneinander')}
               </button>
               <button className={stacked ? 'active' : ''} onClick={() => orient(true)}>
                 <Rows2 />
-                Untereinander
+                {tr('Stacked', 'Untereinander')}
               </button>
             </div>
-            <p>Bis zu acht Tabs auswählen. Ab drei Tabs wird ein Raster verwendet.</p>
+            <p>
+              {tr(
+                'Select up to eight tabs. Three or more tabs open in a grid.',
+                'Bis zu acht Tabs auswählen. Ab drei Tabs wird ein Raster verwendet.',
+              )}
+            </p>
             <div className="picklist">
               {tabs.map((t) => (
                 <label key={t.id} className="check">
@@ -726,7 +776,7 @@ export default function App() {
                       pick(e.target.checked ? [...picked, t.id] : picked.filter((id) => id !== t.id))
                     }
                   />
-                  {t.title || t.profile.name}
+                  {tabTitle(t)}
                   <small>{t.id.slice(0, 6)}</small>
                 </label>
               ))}
@@ -739,17 +789,14 @@ export default function App() {
                   close()
                   stack(stacked)
                   const id = sessionId()
-                  setTabs((ts) => [
-                    ...ts,
-                    { id, profile: local, title: local.name + ' ' + (ts.length + 1), state: 'opening' },
-                  ])
+                  setTabs((ts) => [...ts, { id, profile: local, ordinal: ts.length + 1, state: 'opening' }])
                   group([...picked, id])
                   activate(id)
                   show('terminals')
                 }}
               >
                 <Plus />
-                Terminal hinzufügen
+                {tr('Add terminal', 'Terminal hinzufügen')}
               </button>
               <button
                 className="btn primary"
@@ -763,14 +810,14 @@ export default function App() {
                 }}
               >
                 <Check />
-                Anwenden
+                {tr('Apply', 'Anwenden')}
               </button>
             </div>
           </div>
         </Modal>
       )}
       {renaming && (
-        <Modal title="Tab umbenennen" close={() => rename(undefined)}>
+        <Modal title={tr('Rename tab', 'Tab umbenennen')} close={() => rename(undefined)}>
           <form
             className="stack"
             onSubmit={(e) => {
@@ -782,29 +829,23 @@ export default function App() {
           >
             <label>
               Name
-              <input
-                name="title"
-                autoFocus
-                required
-                maxLength={100}
-                defaultValue={renaming.title || renaming.profile.name}
-              />
+              <input name="title" autoFocus required maxLength={100} defaultValue={tabTitle(renaming)} />
             </label>
-            <button className="btn primary">Umbenennen</button>
+            <button className="btn primary">{tr('Rename', 'Umbenennen')}</button>
           </form>
         </Modal>
       )}
       {confirm && (
         <Modal
           title={confirm.title}
-          icon={confirm.label === 'Löschen' ? Trash2 : undefined}
+          icon={confirm.label === tr('Delete', 'Löschen') ? Trash2 : undefined}
           close={() => ask(undefined)}
         >
           <div className="stack">
             <p>{confirm.msg}</p>
             <div className="bottom">
               <button className="btn" onClick={() => ask(undefined)}>
-                Abbrechen
+                {tr('Cancel', 'Abbrechen')}
               </button>
               <button
                 className="btn redbtn"

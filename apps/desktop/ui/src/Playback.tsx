@@ -4,6 +4,7 @@ import { Terminal, type ITerminalOptions } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import type { Preferences } from './api'
 import { Busy, Empty, IconBtn, Notice, PageHead, useTask } from './common'
+import { t, uiError } from './i18n'
 import { parseCast, maxCastBytes, type Cast } from './cast'
 import { terminalTheme } from './themes'
 import './Playback.css'
@@ -155,13 +156,17 @@ export default function Playback({ prefs, light }: Props) {
   const open = (selected: File) =>
     run(async () => {
       setRunning(false)
-      if (selected.size > maxCastBytes) throw Error('Die Aufnahme überschreitet 64 MiB.')
+      if (selected.size > maxCastBytes)
+        throw uiError('The recording exceeds 64 MiB.', 'Die Aufnahme überschreitet 64 MiB.')
       const bytes = await selected.arrayBuffer()
       let text: string
       try {
         text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
       } catch {
-        throw Error('Die Aufnahme muss als UTF-8 gespeichert sein.')
+        throw uiError(
+          'The recording must use UTF-8 encoding.',
+          'Die Aufnahme muss als UTF-8 gespeichert sein.',
+        )
       }
       const cast = parseCast(text)
       position.current = 0
@@ -171,7 +176,7 @@ export default function Playback({ prefs, light }: Props) {
   const picker = (
     <label className="btn primary cast-open">
       {busy ? <Busy /> : <FileUp />}
-      {busy ? 'Wird geladen …' : 'Aufnahme öffnen'}
+      {busy ? t('Loading…', 'Wird geladen …') : t('Open recording', 'Aufnahme öffnen')}
       <input
         type="file"
         disabled={busy}
@@ -187,21 +192,26 @@ export default function Playback({ prefs, light }: Props) {
 
   return (
     <div className="page playback">
-      <PageHead title="Aufnahmen" description="Terminalausgaben lokal wiedergeben.">
+      <PageHead
+        title={t('Recordings', 'Aufnahmen')}
+        description={t('Play terminal recordings on this device.', 'Terminalausgaben lokal wiedergeben.')}
+      >
         {file && picker}
       </PageHead>
       <div className="stack">
         <Notice>{error}</Notice>
         {!file ? (
-          <Empty icon={SquareTerminal} title="Terminalaufnahme auswählen">
+          <Empty icon={SquareTerminal} title={t('Choose a recording', 'Terminalaufnahme auswählen')}>
             <p>
-              Öffne eine .cast-Datei im Format Asciicast v2 mit bis zu 64 MiB. Bei der Wiedergabe werden keine
-              Befehle ausgeführt.
+              {t(
+                'Open an Asciicast v2 file (.cast) up to 64 MiB. Playback shows recorded output without running commands.',
+                'Öffne eine .cast-Datei im Format Asciicast v2 mit bis zu 64 MiB. Bei der Wiedergabe werden keine Befehle ausgeführt.',
+              )}
             </p>
             {picker}
           </Empty>
         ) : (
-          <section className="list cast-player" aria-label="Terminalwiedergabe">
+          <section className="list cast-player" aria-label={t('Terminal playback', 'Terminalwiedergabe')}>
             <div className="cast-bar">
               <SquareTerminal className="mint" size={16} />
               <b className="grow truncate" title={file.name}>
@@ -211,7 +221,7 @@ export default function Playback({ prefs, light }: Props) {
                 {file.cast.width} × {file.cast.height}
               </small>
               <IconBtn
-                title="Aufnahme schließen"
+                title={t('Close recording', 'Aufnahme schließen')}
                 onClick={() => {
                   setRunning(false)
                   setFile(undefined)
@@ -230,8 +240,8 @@ export default function Playback({ prefs, light }: Props) {
               <button
                 type="button"
                 className="btn primary"
-                aria-label={running ? 'Pause' : 'Abspielen'}
-                title={running ? 'Pause' : 'Abspielen'}
+                aria-label={running ? 'Pause' : t('Play', 'Abspielen')}
+                title={running ? 'Pause' : t('Play', 'Abspielen')}
                 disabled={!duration || busy}
                 onClick={() => {
                   if (time >= duration) seek(0)
@@ -241,7 +251,7 @@ export default function Playback({ prefs, light }: Props) {
                 {running ? <Pause /> : <Play />}
               </button>
               <IconBtn
-                title="Zum Anfang"
+                title={t('Back to start', 'Zum Anfang')}
                 onClick={() => {
                   setRunning(false)
                   seek(0)
@@ -252,7 +262,7 @@ export default function Playback({ prefs, light }: Props) {
               <code>{clock(time)}</code>
               <input
                 className="grow"
-                aria-label="Wiedergabeposition"
+                aria-label={t('Playback position', 'Wiedergabeposition')}
                 aria-valuetext={clock(time)}
                 type="range"
                 min={0}
@@ -266,10 +276,14 @@ export default function Playback({ prefs, light }: Props) {
                 }}
               />
               <code>{clock(duration)}</code>
-              <select aria-label="Geschwindigkeit" value={speed} onChange={(e) => setSpeed(+e.target.value)}>
+              <select
+                aria-label={t('Playback speed', 'Geschwindigkeit')}
+                value={speed}
+                onChange={(e) => setSpeed(+e.target.value)}
+              >
                 {[0.5, 1, 1.5, 2, 4].map((rate) => (
                   <option key={rate} value={rate}>
-                    {String(rate).replace('.', ',')}×
+                    {rate.toLocaleString(t('en-US', 'de-DE'))}×
                   </option>
                 ))}
               </select>

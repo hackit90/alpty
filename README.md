@@ -6,7 +6,9 @@ Alpty is an open-source alternative to PuTTY and MobaXterm for macOS and Windows
 
 ![Alpty with sample SSH and SFTP profiles and the quick connect field](docs/images/alpty.png)
 
-The interface is currently in German. The screenshot uses example hosts. [Preview the color schemes](docs/images/themes.png).
+Alpty opens in English. Select **Deutsch** in the top bar or under **Settings → Language**. Your choice is saved on this device. The screenshot uses example hosts.
+
+[Moving from MobaXterm](docs/Migration.md) · [Preview the color schemes](docs/images/themes.png)
 
 ## Install
 
@@ -28,9 +30,9 @@ Download the **windows-x64-setup.exe** file from [Releases](https://github.com/h
 
 ## Connecting
 
-Press **⌘L** on macOS or **Ctrl+L** outside the terminal on Windows to focus **Schnellverbindung**. Choose SSH, enter `alice@host.example.org:2222` and press Enter. Select password, private key, SSH agent, keyboard-interactive authentication or a vault entry. Confirm a new host fingerprint against a trusted source. Alpty blocks changed keys.
+Press **⌘L** on macOS or **Ctrl+L** outside the terminal on Windows to focus **Quick connect**. Choose SSH, enter `alice@host.example.org:2222` and press Enter. Select password, private key, SSH agent, keyboard-interactive authentication or a vault entry. Confirm a new host fingerprint against a trusted source. Alpty blocks changed keys.
 
-The home view shows up to eight entries. Click **Name**, **Protokoll** or **Ordner** to sort them. **Alle anzeigen** opens the full list.
+The home view shows up to eight entries. Click **Name**, **Protocol** or **Folder** to sort them. **Show all** opens the full list.
 
 | Action | macOS |
 | --- | --- |
@@ -43,11 +45,11 @@ The home view shows up to eight entries. Click **Name**, **Protokoll** or **Ordn
 
 ## Color schemes
 
-Use the palette menu in the top bar to change colors while a terminal or recording is open. The change takes effect immediately and Alpty remembers it. **Einstellungen → Farbschema** shows previews of **Neon** (the default), **Graphit**, **Polar**, **Violett**, **Amber**, **Hell** and **Papier**. **System** follows your OS appearance, using **Hell** in light mode and **Graphit** in dark mode.
+Use the palette menu in the top bar to change colors while a terminal or recording is open. The change takes effect immediately and Alpty remembers it. **Settings → Color scheme** shows previews of **Neon** (the default), **Graphite**, **Polar**, **Violet**, **Amber**, **Light** and **Paper**. **System** follows your OS appearance, using **Light** in light mode and **Graphite** in dark mode.
 
 ## Features
 
-- **Sessions** support folders, tags, favorites and an optional history. Import MobaXterm bookmarks, PuTTY registry exports and explicit OpenSSH host entries. JSON exports omit vault references and secrets.
+- **Sessions** support folders, tags, favorites and an optional history. Import MobaXterm bookmarks, PuTTY registry exports and explicit OpenSSH host entries. The preview flags recognized MobaXterm options that cannot be transferred. Review each warning before importing a profile. JSON exports omit vault references and secrets.
 - **Files and tunnels** share the SSH transport. Browse, rename, upload and download over SFTP. Forward a local loopback port for the lifetime of the connection.
 - **Vault** stores passwords and keys using Argon2id and AES-256-GCM. Generate Ed25519 keys or import OpenSSH, PEM and PuTTY PPK files. Profiles, snippets and recordings are outside the encrypted vault.
 - **Terminals** support explicit multi-session input, reusable snippets, output recording and local playback in asciicast v2 format. Recordings may contain sensitive output.

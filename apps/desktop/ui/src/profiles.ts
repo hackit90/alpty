@@ -1,12 +1,19 @@
-import type { SessionKind, SessionProfile, Protocol } from './api'
+import { t } from './i18n.ts'
+import type { Connection, SessionKind, SessionProfile, Protocol } from './api'
 
 export const local: SessionProfile = {
   id: 'local',
-  name: 'Lokales Terminal',
+  get name() {
+    return t('Local terminal', 'Lokales Terminal')
+  },
   tags: [],
   icon_nr: 0,
   session: { type: 'local_shell' },
 }
+export function tabTitle(tab: Connection) {
+  return tab.title || (tab.ordinal ? tab.profile.name + ' ' + tab.ordinal : tab.profile.name)
+}
+
 export const ports: Partial<Record<Protocol, number>> = {
   ssh: 22,
   sftp: 22,
@@ -20,11 +27,15 @@ export const names: Record<Protocol, string> = {
   sftp: 'SFTP',
   rdp: 'RDP',
   vnc: 'VNC',
-  serial: 'Seriell',
+  get serial() {
+    return t('Serial', 'Seriell')
+  },
   telnet: 'Telnet',
   mosh: 'Mosh',
   x11: 'X11',
-  local_shell: 'Lokal',
+  get local_shell() {
+    return t('Local', 'Lokal')
+  },
 }
 export function profile(type: Protocol, host = '', username = '', port = ports[type] || 22): SessionProfile {
   let session: SessionKind
@@ -63,18 +74,26 @@ export function quickProfile(type: Protocol, text: string) {
   const value = text.trim().replace(/^ssh\s+/i, '')
   const match = value.match(/^(?:([^@:\/\s]+)@)?(\[[0-9a-f:.]+\]|[a-z0-9_.-]+)(?::(\d{1,5}))?$/i)
   if (!match || match[2].startsWith('-'))
-    throw Error('Bitte Host oder benutzer@host:port eingeben. IPv6-Adressen in eckige Klammern setzen.')
+    throw Error(
+      t(
+        'Enter a host or user@host:port. Put IPv6 addresses in square brackets.',
+        'Bitte Host oder benutzer@host:port eingeben. IPv6-Adressen in eckige Klammern setzen.',
+      ),
+    )
   const [, username, host, port] = match
   if (host.startsWith('[')) {
     try {
       new URL('http://' + host)
     } catch {
-      throw Error('Ungültige IPv6-Adresse.')
+      throw Error(t('Invalid IPv6 address.', 'Ungültige IPv6-Adresse.'))
     }
   }
-  if (port && (+port < 1 || +port > 65535)) throw Error('Der Port muss zwischen 1 und 65535 liegen.')
+  if (port && (+port < 1 || +port > 65535))
+    throw Error(t('Port must be between 1 and 65535.', 'Der Port muss zwischen 1 und 65535 liegen.'))
   if (username && ['vnc', 'telnet'].includes(type))
-    throw Error('Für diese Verbindung nur Host und Port eingeben.')
+    throw Error(
+      t('Use only a host and port for this connection.', 'Für diese Verbindung nur Host und Port eingeben.'),
+    )
   return profile(type, host.replace(/^\[|\]$/g, ''), username, port ? Number(port) : ports[type])
 }
 export function address(p: SessionProfile) {

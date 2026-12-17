@@ -416,7 +416,10 @@ async fn disconnect(sessions: &Sessions, id: &str) {
 #[tauri::command]
 pub async fn pick_key_file() -> Option<String> {
     rfd::AsyncFileDialog::new()
-        .set_title("Privaten SSH-Schlüssel wählen")
+        .set_title(crate::ui_text(
+            "Select private SSH key",
+            "Privaten SSH-Schlüssel wählen",
+        ))
         .pick_file()
         .await
         .map(|file| file.path().to_string_lossy().into_owned())

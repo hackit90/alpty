@@ -1,9 +1,21 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Check, FileUp, FolderOpen, Plus, Save, ShieldCheck } from 'lucide-react'
+import { t } from './i18n'
+import {
+  ArrowRight,
+  Check,
+  CircleSlash,
+  FileUp,
+  FolderOpen,
+  Plus,
+  Save,
+  ShieldCheck,
+  TriangleAlert,
+} from 'lucide-react'
 import * as api from './api'
 import type { Credentials, SessionProfile, SessionKind, Protocol } from './api'
 import { Busy, Modal, Notice, ProtocolIcon, protocols, useTask } from './common'
-import { names, profile } from './profiles'
+import { local, names, profile } from './profiles'
+import './import-preview.css'
 
 export type Draft = { initial: SessionProfile; mode: 'create' | 'edit' | 'connect'; replace?: string }
 type Props = Draft & {
@@ -55,6 +67,13 @@ export function Connect(props: Props) {
   }, [unlocked, auth, setError])
   const secure = s.type === 'ssh' || s.type === 'sftp'
   const external = s.type === 'rdp' || s.type === 'vnc'
+  const serialLabels: Record<string, string> = {
+    none: t('None', 'Keine'),
+    even: t('Even', 'Gerade'),
+    odd: t('Odd', 'Ungerade'),
+    hardware: 'Hardware',
+    software: 'Software',
+  }
   const patch = (fields: Partial<SessionKind>) => set((prev) => ({ ...prev, ...fields }) as SessionKind)
   const selectProtocol = (type: Protocol) => {
     set(profile(type, 'host' in s ? s.host : '', 'username' in s ? s.username : '').session)
@@ -71,10 +90,12 @@ export function Connect(props: Props) {
       if ('host' in session) {
         session.host = session.host.trim().replace(/^\[|\]$/g, '')
         if (!session.host || /[\s@/\\?#]/.test(session.host) || session.host.startsWith('-'))
-          throw Error('Gültigen Hostnamen oder IP-Adresse eingeben.')
+          throw Error(
+            t('Enter a valid hostname or IP address.', 'Gültigen Hostnamen oder IP-Adresse eingeben.'),
+          )
         if ('username' in session) session.username = session.username?.trim() || ''
       }
-      if ('port' in session && !session.port) throw Error('Bitte einen Port angeben.')
+      if ('port' in session && !session.port) throw Error(t('Enter a port.', 'Bitte einen Port angeben.'))
       const credentials: Credentials = {}
       if (secure) {
         if (session.type === 'ssh' || session.type === 'sftp') session.auth_kind = auth
@@ -82,11 +103,12 @@ export function Connect(props: Props) {
           session.vault_id = auth === 'vault' ? vaultId : undefined
         if (auth === 'vault') {
           if (!vaultId || !unlocked || !entries.some((e) => e.id === vaultId))
-            throw Error('Bitte einen Eintrag aus dem Tresor auswählen.')
+            throw Error(t('Select a vault entry.', 'Bitte einen Eintrag aus dem Tresor auswählen.'))
           credentials.vaultId = vaultId
           credentials.passphrase = pass || undefined
         } else if (auth === 'key') {
-          if (connect && !path) throw Error('Bitte die private Schlüsseldatei auswählen.')
+          if (connect && !path)
+            throw Error(t('Select a private key file.', 'Bitte die private Schlüsseldatei auswählen.'))
           credentials.keyPath = path
           credentials.passphrase = pass || undefined
         } else if (auth === 'agent') credentials.useAgent = true
@@ -98,7 +120,7 @@ export function Connect(props: Props) {
         session,
         name:
           name.trim() ||
-          ('host' in session ? session.host : session.type === 'serial' ? session.port : 'Lokales Terminal'),
+          ('host' in session ? session.host : session.type === 'serial' ? session.port : local.name),
         folder: folder.trim() || undefined,
         tags: [
           ...new Set(
@@ -117,10 +139,10 @@ export function Connect(props: Props) {
     <Modal
       title={
         mode === 'create'
-          ? 'Neue Sitzung'
+          ? t('New session', 'Neue Sitzung')
           : mode === 'edit'
-            ? 'Sitzung bearbeiten'
-            : names[s.type] + ' verbinden'
+            ? t('Edit session', 'Sitzung bearbeiten')
+            : t('Connect via ' + names[s.type], names[s.type] + ' verbinden')
       }
       close={close}
       icon={mode === 'create' ? Plus : protocols[s.type][0]}
@@ -147,7 +169,7 @@ export function Connect(props: Props) {
           <>
             <div className="fields">
               <label>
-                Gerät
+                {t('Device', 'Gerät')}
                 <input
                   required
                   list="devices"
@@ -162,7 +184,7 @@ export function Connect(props: Props) {
                 </datalist>
               </label>
               <label>
-                Baudrate
+                {t('Baud rate', 'Baudrate')}
                 <input
                   type="number"
                   min={300}
@@ -176,10 +198,10 @@ export function Connect(props: Props) {
             <div className="fields">
               {(
                 [
-                  ['data_bits', 'Datenbits', [5, 6, 7, 8]],
-                  ['stop_bits', 'Stoppbits', ['1', '2']],
-                  ['parity', 'Parität', ['none', 'odd', 'even']],
-                  ['flow_control', 'Flusskontrolle', ['none', 'hardware', 'software']],
+                  ['data_bits', t('Data bits', 'Datenbits'), [5, 6, 7, 8]],
+                  ['stop_bits', t('Stop bits', 'Stoppbits'), ['1', '2']],
+                  ['parity', t('Parity', 'Parität'), ['none', 'odd', 'even']],
+                  ['flow_control', t('Flow control', 'Flusskontrolle'), ['none', 'hardware', 'software']],
                 ] as const
               ).map(([key, label, values]) => (
                 <label key={key}>
@@ -189,7 +211,9 @@ export function Connect(props: Props) {
                     onChange={(e) => patch({ [key]: key === 'data_bits' ? +e.target.value : e.target.value })}
                   >
                     {values.map((v) => (
-                      <option key={v}>{v}</option>
+                      <option key={v} value={v}>
+                        {serialLabels[v] ?? v}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -204,7 +228,7 @@ export function Connect(props: Props) {
           <>
             <div className="fields">
               <label style={{ flex: 3 }}>
-                Host oder IP-Adresse
+                {t('Host or IP address', 'Host oder IP-Adresse')}
                 <input
                   required
                   autoFocus={!s.host}
@@ -230,20 +254,21 @@ export function Connect(props: Props) {
             <div className="fields">
               {'username' in s && (
                 <label>
-                  Benutzername{s.type === 'rdp' ? ' (optional)' : ''}
+                  {t('Username', 'Benutzername')}
+                  {s.type === 'rdp' ? ' (optional)' : ''}
                   <input
                     autoFocus={!!s.host && !s.username}
                     autoComplete="off"
                     required={s.type !== 'rdp'}
                     value={s.username || ''}
-                    placeholder={info.username || 'Benutzer'}
+                    placeholder={info.username || t('User', 'Benutzer')}
                     onChange={(e) => patch({ username: e.target.value })}
                   />
                 </label>
               )}
               {secure && (
                 <label>
-                  Anmeldung
+                  {t('Authentication', 'Anmeldung')}
                   <select
                     value={auth}
                     onChange={(e) => {
@@ -251,11 +276,11 @@ export function Connect(props: Props) {
                       setPass('')
                     }}
                   >
-                    <option value="password">Passwort</option>
-                    <option value="key">Schlüsseldatei</option>
-                    <option value="agent">SSH-Agent</option>
-                    <option value="interactive">Interaktiv (MFA)</option>
-                    <option value="vault">Tresor</option>
+                    <option value="password">{t('Password', 'Passwort')}</option>
+                    <option value="key">{t('Private key file', 'Schlüsseldatei')}</option>
+                    <option value="agent">{t('SSH agent', 'SSH-Agent')}</option>
+                    <option value="interactive">{t('Keyboard-interactive (MFA)', 'Interaktiv (MFA)')}</option>
+                    <option value="vault">{t('Vault', 'Tresor')}</option>
                   </select>
                 </label>
               )}
@@ -272,12 +297,17 @@ export function Connect(props: Props) {
                 }
               >
                 <FolderOpen />
-                <span className="truncate">{path || 'Private Schlüsseldatei auswählen'}</span>
+                <span className="truncate">
+                  {path || t('Select a private key file', 'Private Schlüsseldatei auswählen')}
+                </span>
               </button>
             )}
             {secure && auth === 'key' && (
               <span className="hint">
-                Wähle die Datei bei jeder Anmeldung aus oder importiere den Schlüssel in den Tresor.
+                {t(
+                  'Choose the file each time you connect or import the key into the vault.',
+                  'Wähle die Datei bei jeder Anmeldung aus oder importiere den Schlüssel in den Tresor.',
+                )}
               </span>
             )}
             {secure &&
@@ -285,7 +315,7 @@ export function Connect(props: Props) {
               (!unlocked ? (
                 <div className="fields end">
                   <label>
-                    Master-Passwort
+                    {t('Master password', 'Master-Passwort')}
                     <input
                       type="password"
                       autoComplete="off"
@@ -300,19 +330,24 @@ export function Connect(props: Props) {
                     onClick={() =>
                       run(async () => {
                         if (!(await api.invoke('vault_exists')))
-                          throw Error('Zuerst unter „Tresor“ einen Tresor anlegen.')
+                          throw Error(
+                            t(
+                              'Open Vault and create a vault first.',
+                              'Zuerst unter „Tresor“ einen Tresor anlegen.',
+                            ),
+                          )
                         await props.unlock(master)
                         setMaster('')
                       })
                     }
                   >
                     <ShieldCheck />
-                    Entsperren
+                    {t('Unlock', 'Entsperren')}
                   </button>
                 </div>
               ) : (
                 <label>
-                  Zugangsdaten
+                  {t('Credentials', 'Zugangsdaten')}
                   <select
                     value={vaultId}
                     onChange={(e) => {
@@ -322,7 +357,7 @@ export function Connect(props: Props) {
                       if (entry?.username) patch({ username: entry.username })
                     }}
                   >
-                    <option value="">Eintrag auswählen</option>
+                    <option value="">{t('Select an entry', 'Eintrag auswählen')}</option>
                     {entries.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.label}
@@ -337,31 +372,46 @@ export function Connect(props: Props) {
                 auth === 'key' ||
                 (auth === 'vault' && entries.find((e) => e.id === vaultId)?.kind === 'ssh_key')) && (
                 <label>
-                  {auth === 'password' ? 'Passwort' : 'Passphrase (optional)'}
+                  {auth === 'password' ? t('Password', 'Passwort') : 'Passphrase (optional)'}
                   <input
                     value={pass}
                     autoFocus={mode === 'connect' && 'username' in s && !!s.username}
                     type="password"
                     autoComplete="off"
-                    placeholder="Nur für diese Verbindung"
+                    placeholder={t('For this connection only', 'Nur für diese Verbindung')}
                     onChange={(e) => setPass(e.target.value)}
                   />
                 </label>
               )}
             {external && (
               <div className="hint">
-                Öffnet die Verbindung im installierten {names[s.type]}-Client. Die Anmeldung erfolgt dort.
+                {t(
+                  'Sign in through the installed ' + names[s.type] + ' client.',
+                  'Öffnet die Verbindung im installierten ' +
+                    names[s.type] +
+                    '-Client. Die Anmeldung erfolgt dort.',
+                )}
               </div>
             )}
             {s.type === 'telnet' && (
-              <div className="hint warning">Telnet überträgt auch Passwörter im Klartext.</div>
+              <div className="hint warning">
+                {t('Telnet sends passwords in plain text.', 'Telnet überträgt auch Passwörter im Klartext.')}
+              </div>
             )}
             {s.type === 'mosh' && (
-              <div className="hint">Benötigt Mosh auf diesem Rechner und dem Zielsystem.</div>
+              <div className="hint">
+                {t(
+                  'Mosh must be installed on both computers.',
+                  'Benötigt Mosh auf diesem Rechner und dem Zielsystem.',
+                )}
+              </div>
             )}
             {s.type === 'x11' && (
               <div className="hint">
-                Verwendet OpenSSH mit X11-Weiterleitung. Auf macOS wird XQuartz benötigt.
+                {t(
+                  'Uses OpenSSH with X11 forwarding. macOS requires XQuartz.',
+                  'Verwendet OpenSSH mit X11-Weiterleitung. Auf macOS wird XQuartz benötigt.',
+                )}
               </div>
             )}
           </>
@@ -369,7 +419,9 @@ export function Connect(props: Props) {
         {mode !== 'edit' && (
           <label className="check">
             <input type="checkbox" checked={remember} onChange={(e) => rememberSet(e.target.checked)} />
-            {saved ? 'Profil aktualisieren' : 'Als Sitzung speichern'}
+            {saved
+              ? t('Update profile', 'Profil aktualisieren')
+              : t('Save as session', 'Als Sitzung speichern')}
           </label>
         )}
         {(remember || mode === 'edit') && (
@@ -378,16 +430,16 @@ export function Connect(props: Props) {
               Name
               <input
                 value={name}
-                placeholder={'host' in s ? s.host || 'z. B. Webserver' : names[s.type]}
+                placeholder={'host' in s ? s.host || t('e.g. Web server', 'z. B. Webserver') : names[s.type]}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
             <div className="fields">
               <label>
-                Ordner
+                {t('Folder', 'Ordner')}
                 <input
                   value={folder}
-                  placeholder="z. B. Produktion/Web"
+                  placeholder={t('e.g. Production/Web', 'z. B. Produktion/Web')}
                   list="folders"
                   onChange={(e) => setFolder(e.target.value)}
                 />
@@ -407,7 +459,7 @@ export function Connect(props: Props) {
         <Notice>{error}</Notice>
         <div className="bottom">
           <button type="button" className="btn ghost" onClick={close}>
-            Abbrechen
+            {t('Cancel', 'Abbrechen')}
           </button>
           <div className="grow" />
           {(mode === 'create' || mode === 'edit') && (
@@ -424,13 +476,17 @@ export function Connect(props: Props) {
               }
             >
               <Save />
-              Speichern
+              {t('Save', 'Speichern')}
             </button>
           )}
           {mode !== 'edit' && (
             <button type="submit" className="btn primary" disabled={busy}>
               {busy ? <Busy /> : <ArrowRight />}
-              {external ? 'Extern öffnen' : s.type === 'local_shell' ? 'Starten' : 'Verbinden'}
+              {external
+                ? t('Open externally', 'Extern öffnen')
+                : s.type === 'local_shell'
+                  ? t('Start', 'Starten')
+                  : t('Connect', 'Verbinden')}
             </button>
           )}
         </div>
@@ -439,17 +495,80 @@ export function Connect(props: Props) {
   )
 }
 
+const importable = (item: api.ImportedSession) =>
+  item.kind.type !== 'unknown' && !item.warnings?.includes('unsupported_protocol')
+const withoutWarnings = (item: api.ImportedSession) => importable(item) && !item.warnings?.length
+
+function importTarget(kind: api.ImportedSession['kind']) {
+  if (kind.type === 'unknown') return ''
+  if (kind.type === 'serial') return kind.port + ' · ' + kind.baud_rate + ' baud'
+  const host = kind.host.includes(':') ? '[' + kind.host + ']' : kind.host
+  return ('username' in kind && kind.username ? kind.username + '@' : '') + host + ':' + kind.port
+}
+
+function importWarning(item: api.ImportedSession) {
+  if (!importable(item))
+    return t('Skipped. Unsupported protocol.', 'Übersprungen. Dieses Protokoll wird nicht unterstützt.')
+  const warnings = item.warnings || []
+  const messages: string[] = []
+  const route = []
+  if (warnings.includes('gateway')) route.push(t('gateway', 'Gateway'))
+  if (warnings.includes('proxy')) route.push(t('proxy', 'Proxy'))
+  if (warnings.includes('tls_tunnel')) route.push(t('TLS tunnel', 'TLS-Tunnel'))
+  if (route.length) {
+    const omitted =
+      route.length === 1
+        ? route[0]
+        : route.slice(0, -1).join(', ') + t(' or ', ' oder ') + route[route.length - 1]
+    messages.push(
+      t(
+        'This session will connect directly without a ' + omitted + '.',
+        'Direktverbindung ohne ' + omitted + '.',
+      ),
+    )
+  }
+  if (warnings.includes('startup_command'))
+    messages.push(t('The startup command will not run.', 'Der Startbefehl wird nicht ausgeführt.'))
+  if (warnings.includes('identity_file'))
+    messages.push(
+      t(
+        'The key path is omitted. Choose a private key when connecting.',
+        'Der Schlüsselpfad entfällt. Wähle den privaten Schlüssel beim Verbinden aus.',
+      ),
+    )
+  return (
+    messages.join(' ') || t('Review this session before importing.', 'Prüfe diese Sitzung vor dem Import.')
+  )
+}
+
 export function ImportDialog({ close, done }: { close: () => void; done: (n: number) => Promise<void> }) {
   const [items, setItems] = useState<api.ImportedSession[]>([]),
-    [selected, setSelected] = useState<number[]>([]),
-    [json, setJson] = useState('')
+    [selected, setSelected] = useState(new Set<api.ImportedSession>()),
+    [backup, setBackup] = useState<{ content: string; count: number }>()
   const { busy, error, run } = useTask()
+  const supported = items.filter(importable)
+  const skipped = items.length - supported.length
+  const clean = items.filter(withoutWarnings)
+  const warned = supported.length - clean.length
+  const cleanSelected = clean.filter((item) => selected.has(item)).length
+  const toImport = supported.filter((item) => selected.has(item))
+  function toggle(rows: api.ImportedSession[], checked: boolean) {
+    setSelected((previous) => {
+      const next = new Set(previous)
+      for (const row of rows) {
+        if (checked && importable(row)) next.add(row)
+        else next.delete(row)
+      }
+      return next
+    })
+  }
   const parse = (file: File) =>
     run(async () => {
       setItems([])
-      setSelected([])
-      setJson('')
-      if (file.size > 16 * 1024 * 1024) throw Error('Die Datei ist größer als 16 MB.')
+      setSelected(new Set())
+      setBackup(undefined)
+      if (file.size > 16 * 1024 * 1024)
+        throw Error(t('The file exceeds the 16 MB limit.', 'Die Datei ist größer als 16 MB.'))
       const bytes = await file.arrayBuffer()
       let content = ''
       try {
@@ -459,27 +578,49 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
       } catch {
         content = new TextDecoder('windows-1252').decode(bytes)
       }
-      if (file.name.endsWith('.json')) {
-        const data = JSON.parse(content)
+      if (file.name.toLowerCase().endsWith('.json')) {
+        let data: unknown
+        try {
+          data = JSON.parse(content)
+        } catch {
+          throw Error(t('This file contains invalid JSON.', 'Die Datei enthält ungültiges JSON.'))
+        }
         if (!Array.isArray(data) || !data.length)
-          throw Error('Keine Alpty-Sitzungen in der Datei gefunden.')
-        setJson(content)
+          throw Error(
+            t('No Alpty sessions found in this file.', 'Keine Alpty-Sitzungen in der Datei gefunden.'),
+          )
+        setBackup({ content, count: data.length })
         return
       }
       const result = await api.invoke<api.ImportedSession[]>('import_sessions', { format: 'auto', content })
-      if (!result.length) throw Error('Keine unterstützten Sitzungen in der Datei gefunden.')
+      if (!result.length)
+        throw Error(
+          t(
+            'No supported sessions found in this file.',
+            'Keine unterstützten Sitzungen in der Datei gefunden.',
+          ),
+        )
       setItems(result)
-      setSelected(result.map((_, i) => i))
+      setSelected(new Set(result.filter(withoutWarnings)))
     })
   return (
-    <Modal title="Sitzungen importieren" icon={FileUp} close={close}>
+    <Modal
+      title={t('Import sessions', 'Sitzungen importieren')}
+      icon={FileUp}
+      close={close}
+      wide={!!items.length}
+    >
       <div className="stack">
-        <p>
-          MobaXterm (.mxtsessions, .ini), PuTTY (.reg), OpenSSH (config) oder eine Alpty-Sicherung
-          (.json). Passwörter werden nicht übernommen.
-        </p>
+        {!items.length && (
+          <p>
+            {t(
+              'Import MobaXterm (.mxtsessions, .ini), PuTTY (.reg), OpenSSH (config) or an Alpty backup (.json). Passwords are excluded.',
+              'MobaXterm (.mxtsessions, .ini), PuTTY (.reg), OpenSSH (config) oder eine Alpty-Sicherung (.json). Passwörter werden nicht übernommen.',
+            )}
+          </p>
+        )}
         <label
-          className="filedrop"
+          className={items.length ? 'filedrop import-replace' : 'filedrop'}
           onDrop={(e) => {
             e.preventDefault()
             const file = e.dataTransfer.files[0]
@@ -487,8 +628,10 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
           }}
           onDragOver={(e) => e.preventDefault()}
         >
-          <FileUp size={24} />
-          Datei auswählen oder hier ablegen
+          <FileUp size={items.length ? 16 : 24} />
+          {items.length
+            ? t('Choose another file', 'Andere Datei auswählen')
+            : t('Choose a file or drop it here', 'Datei auswählen oder hier ablegen')}
           <input
             type="file"
             disabled={busy}
@@ -499,60 +642,134 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
             }}
           />
         </label>
-        {json && (
+        {backup && (
           <p>
-            {JSON.parse(json).length} Sitzungen aus der Sicherung hinzufügen. Vorhandene Profile bleiben
-            erhalten.
+            {backup.count === 1
+              ? t('This backup contains one session.', 'Die Sicherung enthält eine Sitzung.')
+              : t(
+                  'This backup contains ' + backup.count + ' sessions.',
+                  'Die Sicherung enthält ' + backup.count + ' Sitzungen.',
+                )}{' '}
+            {t('Existing profiles will be kept.', 'Vorhandene Profile bleiben erhalten.')}
           </p>
         )}
         {!!items.length && (
-          <>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={selected.length === items.length}
-                onChange={(e) => setSelected(e.target.checked ? items.map((_, i) => i) : [])}
-              />
-              Alle auswählen ({selected.length}/{items.length})
-            </label>
-            <div className="picklist">
-              {items.map((item, i) => (
-                <label key={i} className="check">
+          <section className="import-preview" aria-label={t('Import preview', 'Importvorschau')}>
+            <div className="import-summary" role="status">
+              <strong>
+                {toImport.length}/{supported.length} {t('selected', 'ausgewählt')}
+              </strong>
+              {warned > 0 && (
+                <span className="warning">
+                  {warned} {t('with warnings', 'mit Hinweisen')}
+                </span>
+              )}
+              {skipped > 0 && (
+                <span>
+                  {skipped} {t('skipped', 'übersprungen')}
+                </span>
+              )}
+            </div>
+            {warned > 0 && (
+              <p>
+                {t(
+                  'Review the warnings and select those sessions individually.',
+                  'Prüfe die Hinweise und wähle diese Sitzungen einzeln aus.',
+                )}
+              </p>
+            )}
+            {supported.length > 0 && (
+              <div className="import-actions">
+                <label className="check">
                   <input
                     type="checkbox"
-                    checked={selected.includes(i)}
-                    onChange={(e) =>
-                      setSelected(e.target.checked ? [...selected, i] : selected.filter((x) => x !== i))
-                    }
+                    disabled={busy || !clean.length}
+                    ref={(box) => {
+                      if (box) box.indeterminate = cleanSelected > 0 && cleanSelected < clean.length
+                    }}
+                    checked={clean.length > 0 && cleanSelected === clean.length}
+                    onChange={(e) => toggle(clean, e.target.checked)}
                   />
-                  {item.folder ? item.folder + ' / ' : ''}
-                  {item.name}
-                  <small>{item.kind.type.toUpperCase()}</small>
+                  {warned
+                    ? t('Select all without warnings', 'Alle ohne Hinweise auswählen')
+                    : t('Select all', 'Alle auswählen')}
                 </label>
-              ))}
-            </div>
-          </>
+                <button
+                  className="textbutton"
+                  disabled={busy || !toImport.length}
+                  onClick={() => setSelected(new Set())}
+                >
+                  {t('Clear selection', 'Auswahl aufheben')}
+                </button>
+              </div>
+            )}
+            <ul className="import-rows">
+              {items.map((item, i) => {
+                const canSelect = importable(item)
+                const warning = !canSelect || !!item.warnings?.length
+                const details = (
+                  <span className="import-details">
+                    <span className="import-name">
+                      <strong>
+                        {item.folder ? item.folder + ' / ' : ''}
+                        {item.name}
+                      </strong>
+                      {item.kind.type !== 'unknown' && <small>{names[item.kind.type]}</small>}
+                    </span>
+                    {canSelect && <code>{importTarget(item.kind)}</code>}
+                    {warning && (
+                      <span className={canSelect ? 'import-warning warning' : 'hint'}>
+                        {canSelect && <TriangleAlert size={14} aria-hidden="true" />}
+                        {importWarning(item)}
+                      </span>
+                    )}
+                  </span>
+                )
+                return (
+                  <li key={i}>
+                    {canSelect ? (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={selected.has(item)}
+                          disabled={busy}
+                          onChange={(e) => toggle([item], e.target.checked)}
+                        />
+                        {details}
+                      </label>
+                    ) : (
+                      <div>
+                        <CircleSlash size={15} aria-hidden="true" />
+                        {details}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
         )}
         <Notice>{error}</Notice>
         <div className="bottom">
           <button className="btn" onClick={close}>
-            Abbrechen
+            {t('Cancel', 'Abbrechen')}
           </button>
           <button
             className="btn primary"
-            disabled={!(selected.length || json) || busy}
+            disabled={!(toImport.length || backup) || busy}
             onClick={() =>
               run(async () => {
                 await done(
-                  json
-                    ? await api.invoke<number>('session_import_json', { content: json })
-                    : await api.sessionImportAdd(items.filter((_, i) => selected.includes(i))),
+                  backup
+                    ? await api.invoke<number>('session_import_json', { content: backup.content })
+                    : await api.sessionImportAdd(toImport),
                 )
                 close()
               })
             }
           >
-            {busy ? <Busy /> : <Check />}Importieren
+            {busy ? <Busy /> : <Check />}
+            {t('Import', 'Importieren')}
           </button>
         </div>
       </div>

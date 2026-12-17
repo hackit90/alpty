@@ -13,35 +13,51 @@ import {
 } from 'lucide-react'
 import * as api from './api'
 import { Busy, Empty, Notice, PageHead, native, useTask } from './common'
+import { t, uiError } from './i18n'
 
-const tools = {
+const diagnosticTools = () => ({
   ping: {
-    name: 'TCP-Ping',
+    name: t('TCP ping', 'TCP-Ping'),
     icon: Activity,
-    hint: 'Misst viermal, wie lange der Verbindungsaufbau zum angegebenen TCP-Port dauert.',
+    hint: t(
+      'Measure how long it takes to connect to the specified TCP port in four attempts.',
+      'Misst viermal, wie lange der Verbindungsaufbau zum angegebenen TCP-Port dauert.',
+    ),
   },
   dns: {
     name: 'DNS',
     icon: Globe,
-    hint: 'Fragt den gewählten Eintrag beim DNS-Resolver des Systems ab.',
+    hint: t(
+      'Look up the selected record type using the system DNS resolver.',
+      'Fragt den gewählten Eintrag beim DNS-Resolver des Systems ab.',
+    ),
   },
   trace: {
     name: 'Traceroute',
     icon: Route,
-    hint: 'Zeigt die Stationen auf dem Weg zum Ziel. Manche Router antworten nicht.',
+    hint: t(
+      'Trace the route to the destination. Some routers may not respond.',
+      'Zeigt die Stationen auf dem Weg zum Ziel. Manche Router antworten nicht.',
+    ),
   },
   whois: {
     name: 'Whois',
     icon: Search,
-    hint: 'Ruft die öffentlichen Registrierungsdaten einer Domain oder IP-Adresse ab.',
+    hint: t(
+      'Look up public registration details for a domain or IP address.',
+      'Ruft die öffentlichen Registrierungsdaten einer Domain oder IP-Adresse ab.',
+    ),
   },
   netstat: {
     name: 'Netstat',
     icon: NetworkIcon,
-    hint: 'Zeigt die TCP-Verbindungen und offenen TCP-Listener auf diesem Rechner.',
+    hint: t(
+      'Show TCP connections and listening ports on this device.',
+      'Zeigt die TCP-Verbindungen und offenen TCP-Listener auf diesem Rechner.',
+    ),
   },
-}
-type Tool = keyof typeof tools
+})
+type Tool = keyof ReturnType<typeof diagnosticTools>
 type Result =
   | { tool: 'ping'; data: api.TcpPingResult }
   | { tool: 'dns'; data: api.DnsLookupResult }
@@ -50,7 +66,7 @@ type Result =
   | { tool: 'netstat'; data: api.NetstatEntry[] }
 
 const ms = (n: number) =>
-  n === 0 ? '< 1 ms' : n.toLocaleString('de-CH', { maximumFractionDigits: 3 }) + ' ms'
+  n === 0 ? '< 1 ms' : n.toLocaleString(t('en-US', 'de-CH'), { maximumFractionDigits: 3 }) + ' ms'
 
 function Results({ result }: { result: Result }) {
   const [filter, setFilter] = useState('')
@@ -64,7 +80,10 @@ function Results({ result }: { result: Result }) {
               {host} · Port {port}
             </b>
             <span>
-              {success_count} von {attempts.length} erfolgreich
+              {t(
+                `${success_count} of ${attempts.length} successful`,
+                `${success_count} von ${attempts.length} erfolgreich`,
+              )}
             </span>
             {avg_ms !== null && <b>Ø {ms(avg_ms)}</b>}
           </div>
@@ -76,8 +95,10 @@ function Results({ result }: { result: Result }) {
                 ) : (
                   <Check className="mint" size={16} />
                 )}
-                <span className="grow">Versuch {i + 1}</span>
-                <code>{rtt === null ? 'Keine Verbindung' : ms(rtt)}</code>
+                <span className="grow">
+                  {t('Attempt', 'Versuch')} {i + 1}
+                </span>
+                <code>{rtt === null ? t('Connection failed', 'Keine Verbindung') : ms(rtt)}</code>
               </div>
             ))}
           </div>
@@ -104,7 +125,7 @@ function Results({ result }: { result: Result }) {
               ))}
             </div>
           ) : (
-            <p>Keine passenden DNS-Einträge gefunden.</p>
+            <p>{t('No matching DNS records found.', 'Keine passenden DNS-Einträge gefunden.')}</p>
           )}
         </>
       )
@@ -112,14 +133,16 @@ function Results({ result }: { result: Result }) {
     case 'trace':
       return (
         <>
-          <b>Route zu {result.target}</b>
+          <b>
+            {t('Route to', 'Route zu')} {result.target}
+          </b>
           {result.data.length ? (
             <div className="list">
               {result.data.map(({ hop, ip, host, rtt_ms }, i) => (
                 <div className="row" key={i}>
                   <small>{hop}</small>
                   <span className="grow truncate" title={host || ip}>
-                    {host || ip || 'Keine Antwort'}
+                    {host || ip || t('No response', 'Keine Antwort')}
                   </span>
                   {host && ip && host !== ip && <code>{ip}</code>}
                   <code>{rtt_ms == null ? '—' : ms(rtt_ms)}</code>
@@ -127,14 +150,16 @@ function Results({ result }: { result: Result }) {
               ))}
             </div>
           ) : (
-            <p>Keine Stationen gemeldet.</p>
+            <p>{t('No hops reported.', 'Keine Stationen gemeldet.')}</p>
           )}
         </>
       )
     case 'whois':
       return (
         <>
-          <b>Whois für {result.target}</b>
+          <b>
+            {t('Whois for', 'Whois für')} {result.target}
+          </b>
           <div className="list">
             <pre
               style={{
@@ -143,7 +168,8 @@ function Results({ result }: { result: Result }) {
                 margin: 16,
               }}
             >
-              {result.data.trim() || 'Keine Registrierungsdaten verfügbar.'}
+              {result.data.trim() ||
+                t('No registration details available.', 'Keine Registrierungsdaten verfügbar.')}
             </pre>
           </div>
         </>
@@ -159,23 +185,23 @@ function Results({ result }: { result: Result }) {
         <>
           <div className="fields end">
             <label>
-              Ergebnisse filtern
+              {t('Filter results', 'Ergebnisse filtern')}
               <input
                 type="search"
-                placeholder="Adresse, Port oder Status"
+                placeholder={t('Address, port or status', 'Adresse, Port oder Status')}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               />
             </label>
             <span>
-              {visible.length} von {result.data.length}
+              {visible.length} {t('of', 'von')} {result.data.length}
             </span>
           </div>
           {visible.length ? (
             <div className="list">
               <div className="row">
-                <small className="grow">Lokal</small>
-                <small className="grow">Gegenstelle</small>
+                <small className="grow">{t('Local', 'Lokal')}</small>
+                <small className="grow">{t('Remote', 'Gegenstelle')}</small>
                 <small style={{ width: 108 }}>Status</small>
               </div>
               {visible.map((row, i) => (
@@ -192,7 +218,11 @@ function Results({ result }: { result: Result }) {
               ))}
             </div>
           ) : (
-            <p>{filter ? 'Keine Treffer.' : 'Keine TCP-Verbindungen gefunden.'}</p>
+            <p>
+              {filter
+                ? t('No matches.', 'Keine Treffer.')
+                : t('No TCP connections found.', 'Keine TCP-Verbindungen gefunden.')}
+            </p>
           )}
         </>
       )
@@ -207,15 +237,23 @@ export default function Network() {
   const [record, setRecord] = useState('A')
   const [result, setResult] = useState<Result>()
   const { busy, error, setError, run } = useTask()
+  const tools = diagnosticTools()
   const current = tools[tool]
   const local = tool === 'netstat'
   const start = () =>
     run(async () => {
       setResult(undefined)
       const host = target.trim()
-      if (!native) throw Error('Die Netzwerkdiagnose ist in der Desktop-App verfügbar.')
+      if (!native)
+        throw uiError(
+          'Network diagnostics are available in the desktop app.',
+          'Die Netzwerkdiagnose ist in der Desktop-App verfügbar.',
+        )
       if (!local && (!host || /^-|[\s/@?#\\]/.test(host)))
-        throw Error('Bitte einen einzelnen Hostnamen oder eine IP-Adresse eingeben.')
+        throw uiError(
+          'Enter a single hostname or IP address.',
+          'Bitte einen einzelnen Hostnamen oder eine IP-Adresse eingeben.',
+        )
       switch (tool) {
         case 'ping':
           setResult({
@@ -239,9 +277,15 @@ export default function Network() {
     })
   return (
     <div className="page">
-      <PageHead title="Netzwerk" description="Verbindungen prüfen und Netzwerkprobleme eingrenzen." />
+      <PageHead
+        title={t('Network', 'Netzwerk')}
+        description={t(
+          'Test connections and troubleshoot network issues.',
+          'Verbindungen prüfen und Netzwerkprobleme eingrenzen.',
+        )}
+      />
       <div className="stack">
-        <div className="segments" role="group" aria-label="Diagnosewerkzeug">
+        <div className="segments" role="group" aria-label={t('Diagnostic tool', 'Diagnosewerkzeug')}>
           {(Object.keys(tools) as Tool[]).map((id) => {
             const { name, icon: Icon } = tools[id]
             return (
@@ -271,10 +315,12 @@ export default function Network() {
           }}
         >
           {local ? (
-            <span className="grow">Lokale TCP-Verbindungen</span>
+            <span className="grow">{t('Local TCP connections', 'Lokale TCP-Verbindungen')}</span>
           ) : (
             <label style={{ flex: 3 }}>
-              {tool === 'whois' || tool === 'dns' ? 'Domain oder IP-Adresse' : 'Host oder IP-Adresse'}
+              {tool === 'whois' || tool === 'dns'
+                ? t('Domain or IP address', 'Domain oder IP-Adresse')
+                : t('Host or IP address', 'Host oder IP-Adresse')}
               <input
                 required
                 spellCheck={false}
@@ -304,7 +350,7 @@ export default function Network() {
           )}
           {tool === 'dns' && (
             <label>
-              Eintragstyp
+              {t('Record type', 'Eintragstyp')}
               <select value={record} disabled={busy} onChange={(e) => setRecord(e.target.value)}>
                 {['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'TXT'].map((r) => (
                   <option key={r}>{r}</option>
@@ -314,13 +360,19 @@ export default function Network() {
           )}
           <button type="submit" disabled={busy || (!local && !target.trim())} className="btn primary">
             {busy ? <Busy /> : local ? <RefreshCw /> : <Play />}
-            {busy ? 'Läuft …' : local ? (result ? 'Aktualisieren' : 'Anzeigen') : 'Starten'}
+            {busy
+              ? t('Running…', 'Läuft …')
+              : local
+                ? result
+                  ? t('Refresh', 'Aktualisieren')
+                  : t('Show', 'Anzeigen')
+                : t('Run', 'Starten')}
           </button>
         </form>
         <Notice>{error}</Notice>
         {busy && (
           <div className="hint" role="status">
-            {current.name} läuft …
+            {t(`Running ${current.name}…`, `${current.name} läuft …`)}
           </div>
         )}
         {result ? (

@@ -1,4 +1,5 @@
-import { Check, ChevronDown, Monitor, Palette } from 'lucide-react'
+import { language, setLanguage, t } from './i18n'
+import { Languages, Check, ChevronDown, Monitor, Palette } from 'lucide-react'
 import { choices, themeName, themes, resolveTheme, type ThemeChoice } from './themes'
 import './ThemePicker.css'
 
@@ -6,12 +7,12 @@ type Props = { value: ThemeChoice; change: (theme: ThemeChoice) => void }
 
 export function ThemeSwitch({ value, change }: Props) {
   return (
-    <label className="theme-switch" title="Farbschema wechseln">
+    <label className="theme-switch" title={t('Change color scheme', 'Farbschema wechseln')}>
       <Palette size={16} />
       <span>{themeName(value)}</span>
       <ChevronDown size={13} />
       <select
-        aria-label="Farbschema wechseln"
+        aria-label={t('Change color scheme', 'Farbschema wechseln')}
         value={value}
         onChange={(e) => change(e.target.value as ThemeChoice)}
       >
@@ -28,7 +29,7 @@ export function ThemeSwitch({ value, change }: Props) {
 export function ThemePicker({ value, change, systemLight }: Props & { systemLight: boolean }) {
   return (
     <fieldset className="themes">
-      <legend>Farbschema</legend>
+      <legend>{t('Color scheme', 'Farbschema')}</legend>
       <div className="scheme-list">
         {choices.map((id) => {
           const palette = themes[resolveTheme(id, systemLight)]
@@ -62,5 +63,30 @@ export function ThemePicker({ value, change, systemLight }: Props & { systemLigh
         })}
       </div>
     </fieldset>
+  )
+}
+
+export function LanguagePicker({ compact = false }: { compact?: boolean }) {
+  const label = t('Language', 'Sprache')
+  return (
+    <label className={compact ? 'theme-switch language-switch' : 'language-row'} title={label}>
+      {compact ? (
+        <>
+          <Languages size={16} />
+          <span>{language().toUpperCase()}</span>
+        </>
+      ) : (
+        label
+      )}
+      <select
+        data-language=""
+        aria-label={label}
+        value={language()}
+        onChange={(event) => setLanguage(event.target.value === 'de' ? 'de' : 'en')}
+      >
+        <option value="en">English</option>
+        <option value="de">Deutsch</option>
+      </select>
+    </label>
   )
 }

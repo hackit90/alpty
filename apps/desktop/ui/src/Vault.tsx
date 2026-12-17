@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { invoke, vaultEntryDelete, vaultEntryList, vaultEntrySave, type VaultEntry } from './api'
 import { Busy, Empty, IconBtn, Modal, Notice, PageHead, native, useTask } from './common'
+import { t, uiError } from './i18n'
 
 type VaultProps = {
   unlocked: boolean
@@ -31,9 +32,20 @@ export default function Vault({ unlocked, unlock, lock, notify }: VaultProps) {
     <div className="page">
       {!native ? (
         <>
-          <PageHead title="Tresor" description="Passwörter und SSH-Schlüssel für deine Sitzungen" />
-          <Empty icon={LockKeyhole} title="In der Desktop-App verfügbar">
-            <p>Öffne Alpty auf deinem Rechner, um lokale Zugangsdaten zu verwalten.</p>
+          <PageHead
+            title={t('Vault', 'Tresor')}
+            description={t(
+              'Passwords and SSH keys for your sessions',
+              'Passwörter und SSH-Schlüssel für deine Sitzungen',
+            )}
+          />
+          <Empty icon={LockKeyhole} title={t('Available in the desktop app', 'In der Desktop-App verfügbar')}>
+            <p>
+              {t(
+                'Open Alpty on your computer to manage local credentials.',
+                'Öffne Alpty auf deinem Rechner, um lokale Zugangsdaten zu verwalten.',
+              )}
+            </p>
           </Empty>
         </>
       ) : unlocked ? (
@@ -60,7 +72,8 @@ function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
       const data = new FormData(form)
       const password = String(data.get('master') || '')
       if (!password || exists === undefined) return
-      if (!exists && password !== data.get('confirm')) throw Error('Die Passwörter stimmen nicht überein.')
+      if (!exists && password !== data.get('confirm'))
+        throw uiError('Passwords do not match.', 'Die Passwörter stimmen nicht überein.')
       form.reset()
       await unlock(password)
     })
@@ -68,7 +81,13 @@ function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
 
   return (
     <>
-      <PageHead title="Tresor" description="Passwörter und SSH-Schlüssel für deine Sitzungen" />
+      <PageHead
+        title={t('Vault', 'Tresor')}
+        description={t(
+          'Passwords and SSH keys for your sessions',
+          'Passwörter und SSH-Schlüssel für deine Sitzungen',
+        )}
+      />
       <form
         className="stack"
         style={{ maxWidth: 420, margin: 'clamp(0px, 20vh - 118px, 72px) auto 0' }}
@@ -81,7 +100,7 @@ function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
             ) : (
               <button type="button" className="btn" onClick={check}>
                 <RefreshCw />
-                Erneut versuchen
+                {t('Try again', 'Erneut versuchen')}
               </button>
             )}
           </>
@@ -89,16 +108,22 @@ function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
           <>
             <div className="actions">
               <LockKeyhole className="mint" size={21} />
-              <h2>{exists ? 'Tresor gesperrt' : 'Lokalen Tresor einrichten'}</h2>
+              <h2>
+                {exists
+                  ? t('Vault locked', 'Tresor gesperrt')
+                  : t('Set up a local vault', 'Lokalen Tresor einrichten')}
+              </h2>
             </div>
             {!exists && (
               <p>
-                Bewahre das Master-Passwort gut auf. Ohne dieses Passwort lässt sich der Tresor nicht
-                wiederherstellen.
+                {t(
+                  'Keep your master password safe. You cannot recover the vault without it.',
+                  'Bewahre das Master-Passwort gut auf. Ohne dieses Passwort lässt sich der Tresor nicht wiederherstellen.',
+                )}
               </p>
             )}
             <label>
-              Master-Passwort
+              {t('Master password', 'Master-Passwort')}
               <input
                 autoFocus
                 type="password"
@@ -110,15 +135,20 @@ function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
             </label>
             {!exists && (
               <label>
-                Master-Passwort bestätigen
+                {t('Confirm master password', 'Master-Passwort bestätigen')}
                 <input type="password" required name="confirm" autoComplete="new-password" disabled={busy} />
               </label>
             )}
             <button className="btn primary" disabled={busy}>
               {busy ? <Busy /> : exists ? <UnlockKeyhole /> : <ShieldCheck />}
-              {exists ? 'Entsperren' : 'Tresor erstellen'}
+              {exists ? t('Unlock', 'Entsperren') : t('Create vault', 'Tresor erstellen')}
             </button>
-            <div className="hint">Lokal verschlüsselt mit AES-256-GCM und Argon2id.</div>
+            <div className="hint">
+              {t(
+                'Encrypted locally with AES-256-GCM and Argon2id.',
+                'Lokal verschlüsselt mit AES-256-GCM und Argon2id.',
+              )}
+            </div>
           </>
         )}
         <Notice>{error}</Notice>
@@ -151,36 +181,39 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
 
   return (
     <>
-      <PageHead title="Tresor" description="Lokal verschlüsselte Zugangsdaten">
+      <PageHead
+        title={t('Vault', 'Tresor')}
+        description={t('Locally encrypted credentials', 'Lokal verschlüsselte Zugangsdaten')}
+      >
         <button className="btn" onClick={() => run(lock)} disabled={busy}>
           <LockKeyhole />
-          Sperren
+          {t('Lock', 'Sperren')}
         </button>
         <button className="btn primary" onClick={() => setEditor({ mode: 'add' })} disabled={busy}>
           <Plus />
-          Neuer Eintrag
+          {t('New entry', 'Neuer Eintrag')}
         </button>
       </PageHead>
       <div className="stack">
         <div className="actions">
           <input
             className="grow"
-            aria-label="Einträge durchsuchen"
+            aria-label={t('Search entries', 'Einträge durchsuchen')}
             type="search"
-            placeholder="Name oder Benutzername"
+            placeholder={t('Name or username', 'Name oder Benutzername')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
           <button className="btn" disabled={busy} onClick={() => setEditor({ mode: 'generate' })}>
             <KeyRound />
-            Schlüssel erzeugen
+            {t('Generate key', 'Schlüssel erzeugen')}
           </button>
         </div>
         <Notice>{error}</Notice>
         {error && (
           <button className="btn" onClick={refresh}>
             <RefreshCw />
-            Aktualisieren
+            {t('Refresh', 'Aktualisieren')}
           </button>
         )}
         {busy && <Busy />}
@@ -196,11 +229,15 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
                     {entry.username && <div className="hint truncate">{entry.username}</div>}
                   </div>
                   <small>
-                    {isKey ? 'SSH-Schlüssel' : entry.kind === 'password' ? 'Passwort' : entry.kind}
+                    {isKey
+                      ? t('SSH key', 'SSH-Schlüssel')
+                      : entry.kind === 'password'
+                        ? t('Password', 'Passwort')
+                        : entry.kind}
                   </small>
                   {isKey && (
                     <IconBtn
-                      title="Öffentlichen Schlüssel anzeigen"
+                      title={t('Show public key', 'Öffentlichen Schlüssel anzeigen')}
                       disabled={busy}
                       onClick={() =>
                         run(async () => {
@@ -213,13 +250,13 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
                     </IconBtn>
                   )}
                   <IconBtn
-                    title={entry.label + ' bearbeiten'}
+                    title={t(`Edit ${entry.label}`, `${entry.label} bearbeiten`)}
                     onClick={() => setEditor({ mode: 'edit', entry })}
                   >
                     <Pencil />
                   </IconBtn>
                   <IconBtn
-                    title={entry.label + ' löschen'}
+                    title={t(`Delete ${entry.label}`, `${entry.label} löschen`)}
                     onClick={() => setEditor({ mode: 'delete', entry })}
                   >
                     <Trash2 />
@@ -231,11 +268,19 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
         ) : (
           !busy &&
           !error && (
-            <Empty icon={KeyRound} title={entries.length ? 'Keine Treffer' : 'Noch keine Einträge'}>
+            <Empty
+              icon={KeyRound}
+              title={
+                entries.length ? t('No matches', 'Keine Treffer') : t('No entries yet', 'Noch keine Einträge')
+              }
+            >
               <p>
                 {entries.length
-                  ? 'Ändere deinen Suchbegriff.'
-                  : 'Lege ein Passwort ab oder füge einen SSH-Schlüssel hinzu. Bei der Anmeldung kannst du dann „Tresor“ auswählen.'}
+                  ? t('Try a different search.', 'Ändere deinen Suchbegriff.')
+                  : t(
+                      'Save a password or add an SSH key, then select “Vault” when signing in.',
+                      'Lege ein Passwort ab oder füge einen SSH-Schlüssel hinzu. Bei der Anmeldung kannst du dann „Tresor“ auswählen.',
+                    )}
               </p>
             </Empty>
           )
@@ -264,16 +309,18 @@ function EntryDialog({
   }
   if (editor.mode === 'delete') {
     return (
-      <Modal title="Eintrag löschen" icon={Trash2} close={cancel}>
+      <Modal title={t('Delete entry', 'Eintrag löschen')} icon={Trash2} close={cancel}>
         <div className="stack">
           <p>
-            „{editor.entry.label}“ unwiderruflich löschen? Sitzungen, die diesen Eintrag verwenden, benötigen
-            anschließend neue Zugangsdaten.
+            {t(
+              `Permanently delete “${editor.entry.label}”? Sessions that use this entry will need new credentials.`,
+              `„${editor.entry.label}“ unwiderruflich löschen? Sitzungen, die diesen Eintrag verwenden, benötigen anschließend neue Zugangsdaten.`,
+            )}
           </p>
           <Notice>{error}</Notice>
           <div className="bottom">
             <button className="btn" onClick={cancel} disabled={busy}>
-              Abbrechen
+              {t('Cancel', 'Abbrechen')}
             </button>
             <button
               className="btn redbtn"
@@ -281,11 +328,12 @@ function EntryDialog({
               onClick={() =>
                 run(async () => {
                   await vaultEntryDelete(editor.entry.id)
-                  done('Eintrag gelöscht.')
+                  done(t('Entry deleted.', 'Eintrag gelöscht.'))
                 })
               }
             >
-              {busy ? <Busy /> : <Trash2 />}Löschen
+              {busy ? <Busy /> : <Trash2 />}
+              {t('Delete', 'Löschen')}
             </button>
           </div>
         </div>
@@ -299,26 +347,30 @@ function EntryDialog({
     const data = new FormData(form)
     const label = String(data.get('label') || '').trim()
     const username = String(data.get('username') || '').trim() || null
-    if (!label) throw Error('Bitte einen Namen angeben.')
+    if (!label) throw uiError('Enter a name.', 'Bitte einen Namen angeben.')
     if (generate) {
       const key = await invoke<PublicKey>('vault_generate_key', { label, username })
-      done('Schlüssel im Tresor gespeichert.', key)
+      done(t('Key saved to vault.', 'Schlüssel im Tresor gespeichert.'), key)
       return
     }
     if (importing) {
       const passphrase = String(data.get('passphrase') || '')
       const id = await invoke<string | null>('vault_import_key', { label, username, passphrase })
-      if (id) done('SSH-Schlüssel importiert.')
+      if (id) done(t('SSH key imported.', 'SSH-Schlüssel importiert.'))
       return
     }
     await vaultEntrySave(entry?.id ?? null, label, kind, username, String(data.get('secret') || ''))
-    done('Eintrag gespeichert.')
+    done(t('Entry saved.', 'Eintrag gespeichert.'))
   }
 
   return (
     <Modal
       title={
-        entry ? 'Eintrag bearbeiten' : editor.mode === 'generate' ? 'SSH-Schlüssel erzeugen' : 'Neuer Eintrag'
+        entry
+          ? t('Edit entry', 'Eintrag bearbeiten')
+          : editor.mode === 'generate'
+            ? t('Generate SSH key', 'SSH-Schlüssel erzeugen')
+            : t('New entry', 'Neuer Eintrag')
       }
       icon={KeyRound}
       close={cancel}
@@ -333,11 +385,11 @@ function EntryDialog({
       >
         {editor.mode === 'add' && (
           <label>
-            Typ
+            {t('Type', 'Typ')}
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              <option value="password">Passwort</option>
-              <option value="ssh_key">SSH-Schlüssel importieren</option>
-              <option value="generate">SSH-Schlüssel erzeugen</option>
+              <option value="password">{t('Password', 'Passwort')}</option>
+              <option value="ssh_key">{t('Import SSH key', 'SSH-Schlüssel importieren')}</option>
+              <option value="generate">{t('Generate SSH key', 'SSH-Schlüssel erzeugen')}</option>
             </select>
           </label>
         )}
@@ -349,35 +401,41 @@ function EntryDialog({
             name="label"
             autoComplete="off"
             defaultValue={entry?.label}
-            placeholder="z. B. Heimserver"
+            placeholder={t('e.g. Home server', 'z. B. Heimserver')}
           />
         </label>
         <label>
-          Benutzername (optional)
+          {t('Username (optional)', 'Benutzername (optional)')}
           <input name="username" autoComplete="off" defaultValue={entry?.username} />
         </label>
         {generate ? (
           <div className="hint">
-            Der private Ed25519-Schlüssel bleibt im Tresor. Den öffentlichen Schlüssel kannst du anschließend
-            kopieren.
+            {t(
+              'The private Ed25519 key stays in the vault. You can copy the public key once it is generated.',
+              'Der private Ed25519-Schlüssel bleibt im Tresor. Den öffentlichen Schlüssel kannst du anschließend kopieren.',
+            )}
           </div>
         ) : importing ? (
           <>
             <label>
-              Passphrase der Schlüsseldatei (optional)
+              {t('Key file passphrase (optional)', 'Passphrase der Schlüsseldatei (optional)')}
               <input key="passphrase" type="password" name="passphrase" autoComplete="off" />
             </label>
             <div className="hint">
-              Wähle im nächsten Schritt eine OpenSSH-, PEM- oder PuTTY-Datei (.ppk) aus. Die Passphrase dient
-              zur Prüfung und wird nicht gespeichert.
+              {t(
+                'Next, choose an OpenSSH, PEM or PuTTY (.ppk) file. Alpty verifies the key with your passphrase and does not store the passphrase.',
+                'Wähle im nächsten Schritt eine OpenSSH-, PEM- oder PuTTY-Datei (.ppk) aus. Die Passphrase dient zur Prüfung und wird nicht gespeichert.',
+              )}
             </div>
           </>
         ) : kind === 'ssh_key' ? (
-          <div className="hint">Der private Schlüssel bleibt unverändert.</div>
+          <div className="hint">
+            {t('The private key will stay the same.', 'Der private Schlüssel bleibt unverändert.')}
+          </div>
         ) : (
           <>
             <label>
-              {entry ? 'Neues Passwort' : 'Passwort'}
+              {entry ? t('New password', 'Neues Passwort') : t('Password', 'Passwort')}
               <input
                 key="password"
                 name="secret"
@@ -387,18 +445,27 @@ function EntryDialog({
               />
             </label>
             {entry && (
-              <div className="hint">Lass das Passwortfeld leer, um den bisherigen Wert zu behalten.</div>
+              <div className="hint">
+                {t(
+                  'Leave the password field blank to keep the current password.',
+                  'Lass das Passwortfeld leer, um den bisherigen Wert zu behalten.',
+                )}
+              </div>
             )}
           </>
         )}
         <Notice>{error}</Notice>
         <div className="bottom">
           <button type="button" className="btn" onClick={cancel} disabled={busy}>
-            Abbrechen
+            {t('Cancel', 'Abbrechen')}
           </button>
           <button className="btn primary" disabled={busy}>
             {busy ? <Busy /> : <Check />}
-            {generate ? 'Erzeugen' : importing ? 'Datei auswählen' : 'Speichern'}
+            {generate
+              ? t('Generate', 'Erzeugen')
+              : importing
+                ? t('Choose file', 'Datei auswählen')
+                : t('Save', 'Speichern')}
           </button>
         </div>
       </form>
@@ -417,13 +484,15 @@ function PublicKeyDialog({
 }) {
   const { busy, error, run } = useTask()
   return (
-    <Modal title="Öffentlicher Schlüssel" close={close} icon={KeyRound}>
+    <Modal title={t('Public key', 'Öffentlicher Schlüssel')} close={close} icon={KeyRound}>
       <div className="stack">
         <p>
-          Füge diese Zeile auf dem Zielsystem in <code>~/.ssh/authorized_keys</code> ein.
+          {t('On the target system, add this line to ', 'Füge diese Zeile auf dem Zielsystem in ')}
+          <code>~/.ssh/authorized_keys</code>
+          {t('.', ' ein.')}
         </p>
         <textarea
-          aria-label="Öffentlicher Schlüssel"
+          aria-label={t('Public key', 'Öffentlicher Schlüssel')}
           rows={4}
           readOnly
           value={value}
@@ -432,7 +501,7 @@ function PublicKeyDialog({
         <Notice>{error}</Notice>
         <div className="bottom">
           <button className="btn" onClick={close}>
-            Fertig
+            {t('Done', 'Fertig')}
           </button>
           <button
             className="btn primary"
@@ -440,13 +509,13 @@ function PublicKeyDialog({
             onClick={() =>
               run(async () => {
                 await navigator.clipboard.writeText(value)
-                notify('Öffentlicher Schlüssel kopiert.')
+                notify(t('Public key copied.', 'Öffentlicher Schlüssel kopiert.'))
                 close()
               })
             }
           >
             <Copy />
-            Kopieren
+            {t('Copy', 'Kopieren')}
           </button>
         </div>
       </div>

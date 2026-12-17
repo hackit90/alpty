@@ -1,8 +1,16 @@
-import { test, expect } from '@playwright/test'
+import { test as base, expect } from '@playwright/test'
+
+const test = base.extend({ seedGerman: [true, { option: true }] })
 
 // Exercise real React, xterm, focus and layout. All native events stay in this
 // isolated page. No live servers, user files or credentials are required.
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, seedGerman }) => {
+  if (seedGerman) {
+    await page.addInitScript(() => {
+      if (localStorage.getItem('alpty.language') === null)
+        localStorage.setItem('alpty.language', JSON.stringify('de'))
+    })
+  }
   await page.addInitScript(() => {
     window.isTauri = true
     window.calls = []
@@ -32,7 +40,7 @@ test.beforeEach(async ({ page }) => {
               home: '/Users/alice',
             }
           case 'app_version':
-            return '0.2.0'
+            return '0.2.1'
           case 'snippet_list':
           case 'serial_list_ports':
           case 'tunnel_list':
@@ -73,8 +81,68 @@ test.beforeEach(async ({ page }) => {
     }
   })
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Schnellverbindung' })).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: seedGerman ? 'Schnellverbindung' : 'Quick connect' }),
+  ).toBeVisible()
 })
+
+test.describe('language', () => {
+  // A German system locale must not override the default on a clean installation.
+  test.use({ seedGerman: false, locale: 'de-CH' })
+
+  test('first launch is English and the header switch preserves a connection target', async ({ page }) => {
+    const language = page.locator('header select[data-language]')
+    await expect(language).toHaveValue('en')
+    await expect(language.locator('option[value=en]')).toHaveText('English')
+    await expect(language.locator('option[value=de]')).toHaveText('Deutsch')
+    await expect(page.getByTitle('New SSH session')).toBeVisible()
+    await expect(page.locator('.navlink[aria-label="Sessions"]')).toBeVisible()
+    const address = 'alice@lab.test:2222'
+    await page.getByLabel('Connection target').fill(address)
+    await language.selectOption('de')
+    await expect(page.getByLabel('Verbindungsziel')).toHaveValue(address)
+    await page.getByLabel('Verbindungsziel').press('Enter')
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByLabel('Host oder IP-Adresse')).toHaveValue('lab.test')
+    await expect(dialog.getByLabel('Benutzername')).toHaveValue('alice')
+    await expect(dialog.getByLabel('Port', { exact: true })).toHaveValue('2222')
+    await page.keyboard.press('Escape')
+    await page.reload()
+    await expect(page.getByRole('heading', { name: 'Schnellverbindung' })).toBeVisible()
+    await expect(language).toHaveValue('de')
+  })
+
+  test('settings and header stay in sync while the same shell remains usable', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 610 })
+    await page.keyboard.press('Meta+t')
+    const screen = await page.locator('.termwrap .xterm-rows').elementHandle()
+    await page.locator('.navlink[aria-label="Settings"]').click()
+    const settings = page.locator('.settings select[data-language]')
+    const header = page.locator('header select[data-language]')
+    await expect(settings).toHaveValue('en')
+    await settings.selectOption('de')
+    await expect(header).toHaveValue('de')
+    await expect(page.locator('.navlink[aria-label="Einstellungen"]')).toBeVisible()
+    await expect(settings.locator('option[value=en]')).toHaveText('English')
+    await expect(settings.locator('option[value=de]')).toHaveText('Deutsch')
+    await header.selectOption('en')
+    await expect(settings).toHaveValue('en')
+    await page.locator('.tabname').click()
+    expect(await screen.evaluate((el) => el.isConnected)).toBe(true)
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+    await page.keyboard.type('ok')
+    const calls = await page.evaluate(() => window.calls)
+    expect(calls.filter(([cmd]) => cmd === 'pty_spawn')).toHaveLength(1)
+    expect(calls.some(([cmd]) => cmd === 'pty_kill')).toBe(false)
+    expect(
+      calls
+        .filter(([cmd]) => cmd === 'pty_write')
+        .map(([, args]) => args.data)
+        .join(''),
+    ).toBe('ok')
+  })
+})
+
 test('keyboard, panes, resizing and independent terminal lifetimes', async ({ page }) => {
   await page.keyboard.press('Meta+k')
   await expect(page.getByRole('searchbox')).toBeFocused()
@@ -121,6 +189,12 @@ test('store, find, favorite and delete profile without secrets', async ({ page }
   await page.locator('.navlink[aria-label="Sitzungen"]').click()
   await page.getByRole('searchbox').fill('nas')
   await expect(page.locator('.sessionrow')).toHaveCount(1)
+  const language = page.locator('header select[data-language]')
+  await language.selectOption('en')
+  await expect(page.getByRole('heading', { name: 'Sessions', exact: true })).toBeVisible()
+  await expect(page.getByRole('searchbox')).toHaveValue('nas')
+  await expect(page.locator('.sessionrow')).toContainText('alice@host.test')
+  await language.selectOption('de')
   await page.getByTitle('Zu Favoriten hinzufügen').click()
   await page.locator('.navlink[aria-label="Favoriten"]').click()
   await expect(page.locator('.sessionrow')).toHaveCount(1)
@@ -261,4 +335,153 @@ test('quick address, sorting and pinned navigation work at minimum size', async 
   await page.locator('.navlink[aria-label="Einstellungen"]').click()
   await page.keyboard.press('Meta+l')
   await expect(page.getByLabel('Verbindungsziel')).toBeFocused()
+})
+
+test.describe('import preview', () => {
+  test.use({ seedGerman: false })
+  const upload = async (page, preview) => {
+    await page.evaluate((rows) => {
+      const api = window.__TAURI_INTERNALS__
+      const invoke = api.invoke
+      api.invoke = async (cmd, args) => {
+        if (cmd === 'import_sessions') return rows
+        if (cmd === 'session_import_add') {
+          window.imported = args.imported
+          return args.imported.length
+        }
+        return invoke(cmd, args)
+      }
+    }, preview)
+    await page.locator('dialog input[type=file]').setInputFiles({
+      name: 'bookmarks.mxtsessions',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('[Bookmarks]'),
+    })
+    await expect(page.locator('.import-rows li')).toHaveCount(preview.length)
+  }
+  const ssh = { name: 'Staging', icon_nr: 109, kind: { type: 'ssh', host: 'staging.example.org', port: 22 } }
+  const skipped = {
+    name: 'Unsupported',
+    icon_nr: 0,
+    kind: { type: 'unknown' },
+    warnings: ['unsupported_protocol'],
+  }
+  const warning = {
+    name: 'Bastion',
+    folder: 'Infra',
+    icon_nr: 109,
+    kind: { type: 'ssh', username: 'alice', host: '2001:db8::1', port: 2222 },
+    warnings: ['gateway', 'startup_command', 'identity_file'],
+  }
+  test('select all skips unsupported sessions and requires individual consent for omitted settings', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 610 })
+    await page.getByTitle('Import sessions').click()
+    const dialog = page.getByRole('dialog')
+    const submit = dialog.getByRole('button', { name: 'Import', exact: true })
+    const rows = [
+      ssh,
+      warning,
+      skipped,
+      {
+        name: 'Desktop',
+        icon_nr: 0,
+        kind: { type: 'vnc', host: 'desktop.example.org', port: 5900 },
+        warnings: ['proxy', 'tls_tunnel'],
+      },
+      { ...ssh, name: 'Test', warnings: [] },
+    ]
+    await upload(page, rows)
+    const selectAll = dialog.getByRole('checkbox', { name: 'Select all without warnings' })
+    const session = (name) => dialog.getByRole('checkbox', { name })
+    await expect(dialog.getByRole('status')).toContainText('2/4 selected')
+    await expect(dialog.getByRole('status')).toContainText('1 skipped')
+    await expect(
+      dialog.getByRole('listitem').filter({ hasText: 'Unsupported protocol' }).getByRole('checkbox'),
+    ).toHaveCount(0)
+    await expect(dialog).toContainText('alice@[2001:db8::1]:2222')
+    await expect(dialog).toContainText('connect directly without a gateway')
+    await expect(dialog).toContainText('startup command')
+    await expect(dialog).toContainText('key path')
+    await expect(dialog).toContainText('proxy or TLS tunnel')
+    await expect(selectAll).toBeChecked()
+    await expect(session(/Bastion/)).not.toBeChecked()
+    await expect(session(/Desktop/)).not.toBeChecked()
+    await session(/Staging/).uncheck()
+    await expect(selectAll).toHaveJSProperty('indeterminate', true)
+    await dialog.getByRole('button', { name: 'Clear selection' }).click()
+    await expect(submit).toBeDisabled()
+    await selectAll.check()
+    await expect(session(/Bastion/)).not.toBeChecked()
+    await expect(session(/Desktop/)).not.toBeChecked()
+    await session(/Bastion/).check()
+    await selectAll.uncheck()
+    await expect(session(/Bastion/)).toBeChecked()
+    await session(/Staging/).check()
+    await submit.click()
+    await expect(dialog).toHaveCount(0)
+    expect(await page.evaluate(() => window.imported)).toEqual([ssh, warning])
+  })
+
+  test('replacing the file clears earlier consent and unsupported records cannot be saved', async ({
+    page,
+  }) => {
+    await page.locator('header select[data-language]').selectOption('de')
+    await page.getByTitle('Sitzungen importieren').click()
+    const dialog = page.getByRole('dialog')
+    const submit = dialog.getByRole('button', { name: 'Importieren', exact: true })
+    await upload(page, [warning])
+    await expect(dialog).toContainText('Direktverbindung ohne Gateway')
+    await expect(submit).toBeDisabled()
+    await dialog.getByRole('checkbox', { name: /Bastion/ }).check()
+    await expect(submit).toBeEnabled()
+    await upload(page, [skipped])
+    await expect(dialog).toContainText('Dieses Protokoll wird nicht unterstützt.')
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+    await expect(submit).toBeDisabled()
+    await dialog.getByRole('button', { name: 'Abbrechen' }).click()
+    await expect(dialog).toHaveCount(0)
+    await page.getByTitle('Sitzungen importieren').click()
+    await expect(dialog.locator('.import-preview')).toHaveCount(0)
+    await expect(submit).toBeDisabled()
+    expect(await page.evaluate(() => window.imported)).toBeUndefined()
+  })
+})
+
+test('quick connect keeps the invalid target and translates the alert immediately', async ({ page }) => {
+  const address = page.getByLabel('Verbindungsziel')
+  await address.fill('host.test:65536')
+  await address.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('Der Port')
+  await page.locator('header select[data-language]').selectOption('en')
+  await expect(page.getByRole('alert')).toContainText('Port must be between')
+  const target = page.getByLabel('Connection target')
+  await expect(target).toHaveValue('host.test:65536')
+  await target.fill('host.test:22')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('switching languages updates split titles, local history and inline validation', async ({ page }) => {
+  const switcher = page.locator('header select[data-language]')
+  await page.keyboard.press('Meta+t')
+  await page.keyboard.press('Meta+d')
+  await expect(page.locator('.tabname')).toHaveCount(2)
+  await switcher.selectOption('en')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await expect(page.locator('.tabname').last()).toHaveText('Local terminal 2')
+  await expect(page.getByTitle('Close tab · Local terminal 2')).toBeVisible()
+  await expect(page.getByLabel('Terminal input', { exact: true })).toHaveCount(2)
+  await page.locator('.navlink[aria-label="History"]').click()
+  await expect(page.locator('.sessionrow').first()).toContainText('Local terminal')
+  await page.locator('.navlink[aria-label="Network"]').click()
+  const target = page.locator('.workspace input').first()
+  await target.fill('two hosts')
+  await target.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('single hostname')
+  await switcher.selectOption('de')
+  await expect(page.getByRole('alert')).toContainText('einzelnen Hostnamen')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'de')
+  await expect(page.locator('.tabname').last()).toHaveText('Lokales Terminal 2')
+  await expect(page.getByLabel('Terminaleingabe', { exact: true })).toHaveCount(2)
 })

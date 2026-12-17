@@ -1,6 +1,23 @@
-import { invoke } from '@tauri-apps/api/core'
-import { Channel } from '@tauri-apps/api/core'
-export { invoke }
+import { invoke as tauriInvoke, Channel, type InvokeArgs, type InvokeOptions } from '@tauri-apps/api/core'
+import { nativeError } from './nativeErrors'
+
+// Keep the original error while a disconnected tab is visible so that a
+// language switch can update its notice without reconnecting.
+class CommandError extends Error {
+  constructor(original: string) {
+    super(original)
+  }
+  override toString() {
+    return String(nativeError(this.message))
+  }
+}
+
+export function invoke<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
+  // Localize app-owned failures only. Host replies and PTY data are never rewritten.
+  return tauriInvoke<T>(cmd, args, options).catch((error) => {
+    throw typeof error === 'string' ? new CommandError(error) : error
+  })
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Domain Types (must match Rust serde shapes)
@@ -38,6 +55,9 @@ export interface ImportedSession {
   name: string
   icon_nr: number
   folder?: string
+  warnings?: (
+    'gateway' | 'proxy' | 'tls_tunnel' | 'startup_command' | 'identity_file' | 'unsupported_protocol'
+  )[]
   kind:
     | { type: 'ssh'; host: string; port: number; username?: string }
     | { type: 'sftp'; host: string; port: number; username?: string }
@@ -45,7 +65,7 @@ export interface ImportedSession {
     | { type: 'vnc'; host: string; port: number }
     | { type: 'serial'; port: string; baud_rate: number }
     | { type: 'telnet'; host: string; port: number }
-    | { type: 'unknown'; raw: string }
+    | { type: 'unknown' }
 }
 
 export interface SshConnectResult {
@@ -325,6 +345,7 @@ export interface Connection {
   id: string
   profile: SessionProfile
   title?: string
+  ordinal?: number
   credentials?: Credentials
   state: 'opening' | 'connected' | 'closed'
   backendId?: string

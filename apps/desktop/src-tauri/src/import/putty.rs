@@ -139,6 +139,7 @@ impl Record {
             folder: None,
             icon_nr,
             kind,
+            warnings: Vec::new(),
         })
     }
 }

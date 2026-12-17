@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { useRef, useEffect, useState, type ReactNode, type ComponentProps } from 'react'
 import {
   AlertCircle,
@@ -20,16 +21,16 @@ import type { Protocol } from './api'
 export const native = isTauri()
 export const mac = navigator.platform.toLowerCase().includes('mac')
 export const mod = mac ? '⌘' : 'Ctrl+'
-export const protocols: Record<Protocol, [LucideIcon, string, string]> = {
-  ssh: [Terminal, 'mint', 'Secure Shell'],
-  sftp: [FolderOpen, 'blue', 'Dateitransfer'],
-  rdp: [Monitor, 'purple', 'Remote Desktop'],
-  vnc: [ScreenShare, 'orange', 'Bildschirmfreigabe'],
-  serial: [Cable, 'rose', 'Serielle Konsole'],
-  telnet: [Waypoints, 'yellow', 'Unverschlüsselt'],
-  mosh: [Radio, 'mint', 'Mobile Shell'],
-  x11: [PanelsTopLeft, 'purple', 'SSH mit X11'],
-  local_shell: [SquareTerminal, 'mint', 'Lokale Shell'],
+export const protocols: Record<Protocol, [LucideIcon, string, () => string]> = {
+  ssh: [Terminal, 'mint', () => t('Secure Shell', 'Secure Shell')],
+  sftp: [FolderOpen, 'blue', () => t('File transfer', 'Dateitransfer')],
+  rdp: [Monitor, 'purple', () => t('Remote Desktop', 'Remote Desktop')],
+  vnc: [ScreenShare, 'orange', () => t('Screen sharing', 'Bildschirmfreigabe')],
+  serial: [Cable, 'rose', () => t('Serial console', 'Serielle Konsole')],
+  telnet: [Waypoints, 'yellow', () => t('Unencrypted', 'Unverschlüsselt')],
+  mosh: [Radio, 'mint', () => t('Mobile Shell', 'Mobile Shell')],
+  x11: [PanelsTopLeft, 'purple', () => t('SSH with X11', 'SSH mit X11')],
+  local_shell: [SquareTerminal, 'mint', () => t('Local shell', 'Lokale Shell')],
 }
 export function ProtocolIcon({
   type,
@@ -103,7 +104,7 @@ export function Modal({
         <div className="modalhead">
           {Icon && <Icon size={19} />}
           <h2>{title}</h2>
-          <IconBtn title="Dialog schließen" onClick={close}>
+          <IconBtn title={t('Close dialog', 'Dialog schließen')} onClick={close}>
             <X />
           </IconBtn>
         </div>
@@ -125,7 +126,7 @@ export function Busy() {
 }
 export function useTask() {
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
+    [failure, setError] = useState<string | Error>('')
   const run = async (fn: () => Promise<void>) => {
     if (busy) return
     setBusy(true)
@@ -133,11 +134,12 @@ export function useTask() {
     try {
       await fn()
     } catch (e) {
-      setError(String(e).replace(/^Error: /, ''))
+      setError(e instanceof Error ? e : String(e))
     } finally {
       setBusy(false)
     }
   }
+  const error = String(failure).replace(/^Error: /, '')
   return { busy, error, run, setError }
 }
 export function useStored<T>(name: string, initial: T) {

@@ -10,6 +10,48 @@ mod putty;
 
 pub const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
 
+/// Preview-only notices. Never return the omitted commands, proxy credentials,
+/// key paths or gateway addresses to the WebView.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportWarning {
+    Gateway,
+    Proxy,
+    TlsTunnel,
+    StartupCommand,
+    IdentityFile,
+}
+
+/// Unsupported records can be shown in the preview but cannot be deserialized
+/// as ImportedSession by the command that actually saves selected profiles.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum ImportPreview {
+    Session(ImportedSession),
+    Unsupported {
+        name: String,
+        icon_nr: i32,
+        folder: Option<String>,
+        kind: PreviewOnlyKind,
+        warnings: [&'static str; 1],
+    },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PreviewOnlyKind {
+    Unknown,
+}
+
+impl ImportPreview {
+    fn into_session(self) -> Option<ImportedSession> {
+        match self {
+            Self::Session(session) => Some(session),
+            Self::Unsupported { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportedSession {
@@ -17,6 +59,8 @@ pub struct ImportedSession {
     pub icon_nr: i32,
     pub folder: Option<String>,
     pub kind: ImportedSessionKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<ImportWarning>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -159,33 +203,55 @@ pub fn merge(profiles: &mut Vec<SessionProfile>, items: Vec<SessionProfile>) -> 
 }
 
 pub fn parse(content: &str, format: &str) -> Result<Vec<ImportedSession>, String> {
+    Ok(preview(content, format)?
+        .into_iter()
+        .filter_map(ImportPreview::into_session)
+        .collect())
+}
+
+pub fn preview(content: &str, format: &str) -> Result<Vec<ImportPreview>, String> {
     if content.len() > MAX_IMPORT_BYTES {
-        return Err("Die Datei ist größer als 16 MiB.".into());
+        return Err(crate::ui_text(
+            "The file exceeds 16 MiB.",
+            "Die Datei ist größer als 16 MiB.",
+        )
+        .into());
     }
     let content = content.trim_start_matches('\u{feff}');
-    match format {
-        "mobaxterm" => Ok(parse_mxtsessions(content)),
-        "openssh" => Ok(parse_openssh(content)),
-        "putty" => Ok(putty::parse(content)),
-        "auto" if putty::looks_like_registry(content) => Ok(putty::parse(content)),
+    let sessions = match format {
+        "mobaxterm" => return Ok(preview_bookmarks(content)),
+        "openssh" => parse_openssh(content),
+        "putty" => putty::parse(content),
+        "auto" if putty::looks_like_registry(content) => putty::parse(content),
         "auto" => {
             // A MobaXterm.ini file can contain unrelated sensitive sections.
             if content
                 .lines()
-                .any(|s| s.trim_start().starts_with('[') || parse_session_line(s).is_some())
+                .any(|s| s.trim_start().starts_with('[') || bookmark_fields(s).is_some())
             {
-                Ok(parse_mxtsessions(content))
-            } else {
-                Ok(parse_openssh(content))
+                return Ok(preview_bookmarks(content));
             }
+            parse_openssh(content)
         }
-        _ => Err("Unbekanntes Importformat.".into()),
-    }
+        _ => {
+            return Err(
+                crate::ui_text("Unknown import format.", "Unbekanntes Importformat.").into(),
+            )
+        }
+    };
+    Ok(sessions.into_iter().map(ImportPreview::Session).collect())
 }
 
 /// Supports .mxtsessions, the Bookmarks sections of MobaXterm.ini, and
 /// individual .moba exports. Ignore all non-bookmark INI sections.
 pub fn parse_mxtsessions(content: &str) -> Vec<ImportedSession> {
+    preview_bookmarks(content)
+        .into_iter()
+        .filter_map(ImportPreview::into_session)
+        .collect()
+}
+
+fn preview_bookmarks(content: &str) -> Vec<ImportPreview> {
     let mut sessions = Vec::new();
     let mut in_bookmarks = true;
     let mut folder = None;
@@ -213,8 +279,7 @@ pub fn parse_mxtsessions(content: &str) -> Vec<ImportedSession> {
                 continue;
             }
         }
-        if let Some(mut session) = parse_session_line(line) {
-            session.folder.clone_from(&folder);
+        if let Some(session) = preview_bookmark(line, folder.as_deref()) {
             sessions.push(session);
         }
     }
@@ -234,16 +299,59 @@ fn valid_host(host: &str) -> bool {
         && !host.contains(|c: char| c.is_control() || c.is_whitespace())
 }
 
-fn parse_session_line(line: &str) -> Option<ImportedSession> {
+// MobaXterm connection options use different zero-based field offsets for each
+// protocol. Only inspect known positions in the first group. In particular the
+// default proxy *port* is populated even when a proxy is disabled.
+fn bookmark_warnings(code: &str, settings: &str) -> Vec<ImportWarning> {
+    use ImportWarning::*;
+    let mut warnings = Vec::new();
+    for (index, raw) in settings.split('%').take(21).enumerate().skip(4) {
+        let Some(value) = field(raw).filter(|v| !v.eq_ignore_ascii_case("<none>")) else {
+            continue;
+        };
+        let warning = match (code, index) {
+            ("0", 8) | ("4", 13 | 20) | ("5", 5) => Gateway,
+            ("0", 19) | ("5", 13) | ("7", 10) if value.parse::<u8>().is_ok_and(|n| n > 0) => Proxy,
+            ("5", 11) if value == "-1" => TlsTunnel,
+            ("0", 7) | ("4", 12) => StartupCommand,
+            ("0", 14) | ("7", 9) => IdentityFile,
+            _ => continue,
+        };
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
+    warnings
+}
+
+fn bookmark_fields(line: &str) -> Option<(&str, i32, &str, &str)> {
     let mut parts = line.split('#');
     let prefix = parts.next()?.trim();
     let name = prefix.split_once('=').map_or(prefix, |(n, _)| n).trim();
-    if name.is_empty() || name.len() > 1024 {
+    if name.is_empty() || name.len() > 1024 || name.contains(char::is_control) {
         return None;
     }
     let icon_nr = parts.next()?.trim().parse::<i32>().ok()?;
-    let mut fields = parts.next()?.trim().split('%');
-    let code = fields.next()?;
+    let settings = parts.next()?.trim();
+    let (code, _) = settings.split_once('%')?;
+    if code.is_empty() || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((name, icon_nr, code, settings))
+}
+
+fn preview_bookmark(line: &str, folder: Option<&str>) -> Option<ImportPreview> {
+    let (name, icon_nr, code, settings) = bookmark_fields(line)?;
+    if !matches!(code, "0" | "1" | "4" | "5" | "7" | "8") {
+        return Some(ImportPreview::Unsupported {
+            name: name.into(),
+            icon_nr,
+            folder: folder.map(str::to_owned),
+            kind: PreviewOnlyKind::Unknown,
+            warnings: ["unsupported_protocol"],
+        });
+    }
+    let mut fields = settings.split('%').skip(1);
     let host = field(fields.next()?)?.to_owned();
     if code != "8" && !valid_host(&host) {
         return None;
@@ -308,12 +416,13 @@ fn parse_session_line(line: &str) -> Option<ImportedSession> {
         }
         _ => return None,
     };
-    Some(ImportedSession {
+    Some(ImportPreview::Session(ImportedSession {
         name: name.into(),
-        folder: None,
+        folder: folder.map(str::to_owned),
         icon_nr: if icon_nr > 0 { icon_nr } else { icon },
         kind,
-    })
+        warnings: bookmark_warnings(code, settings),
+    }))
 }
 
 /// Parse literal OpenSSH aliases and global defaults, preserving first values.
@@ -411,6 +520,7 @@ fn parse_openssh<'a>(content: &'a str) -> Vec<ImportedSession> {
                 name: alias.to_owned(),
                 icon_nr: 109,
                 folder: None,
+                warnings: Vec::new(),
                 kind: ImportedSessionKind::Ssh {
                     host,
                     port,
@@ -423,6 +533,10 @@ fn parse_openssh<'a>(content: &'a str) -> Vec<ImportedSession> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_session_line(line: &str) -> Option<ImportedSession> {
+        preview_bookmark(line, None)?.into_session()
+    }
 
     // T1: Basic SSH session parses correctly
     #[test]
@@ -573,6 +687,75 @@ server3#128#5%host3%5901%%
         let imported = parse_mxtsessions("[Bookmarks]\nBrowser= #313#11%https://example.test%1\nBad= #109#0%host%99999\nEmpty= #109#0%%%\nValid= #98#1%router%23");
         assert_eq!(imported.len(), 1);
         assert_eq!(imported[0].name, "Valid");
+    }
+
+    #[test]
+    fn moba_preview_warns_without_exposing_omitted_fields() {
+        let input = concat!(
+            "[Bookmarks]\nSubRep=Servers\\Test\n",
+            "Jump= #109#0%app.test%22%alex%%-1%-1%private-command%private-gateway%22%private-user%0%0%0%private-path%%-1%0%0%2%private-proxy%1080#private-font\n",
+            "Web= #313#11%https://private-url.test/%private-data\n",
+            "[Credentials]\nprivate-bookmark= #109#0%hidden%22%user\n"
+        );
+        let rows = serde_json::to_value(preview(input, "auto").unwrap()).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 2);
+        assert_eq!(
+            rows[0]["warnings"],
+            serde_json::json!(["startup_command", "gateway", "identity_file", "proxy"])
+        );
+        assert_eq!(rows[0]["kind"]["host"], "app.test");
+        assert_eq!(
+            rows[1],
+            serde_json::json!({
+                "name":"Web", "icon_nr":313, "folder":"Servers/Test",
+                "kind":{"type":"unknown"}, "warnings":["unsupported_protocol"]
+            })
+        );
+        assert!(!rows.to_string().contains("private-"));
+        assert_eq!(parse(input, "auto").unwrap().len(), 1);
+        let selected: ImportedSession = serde_json::from_value(rows[0].clone()).unwrap();
+        let stored = serde_json::to_value(SessionProfile::from(selected)).unwrap();
+        assert!(stored.get("warnings").is_none());
+        assert!(serde_json::from_value::<ImportedSession>(rows[1].clone()).is_err());
+    }
+
+    #[test]
+    fn warnings_follow_per_protocol_options_and_ignore_defaults() {
+        use ImportWarning::*;
+        let sample = |code: &str, options: &[(usize, &str)]| {
+            let mut fields = [""; 22];
+            fields[0] = code;
+            fields[1] = "host.test";
+            for (index, value) in options {
+                fields[*index] = value;
+            }
+            parse_session_line(&format!("Test= #109#{}", fields.join("%"))).unwrap()
+        };
+        let defaults = sample(
+            "0",
+            &[(7, "<none>"), (8, "<default>"), (19, "0"), (21, "1080")],
+        );
+        let legacy = serde_json::to_value(&defaults).unwrap();
+        assert!(legacy.get("warnings").is_none());
+        assert_eq!(
+            serde_json::from_value::<ImportedSession>(legacy).unwrap(),
+            defaults
+        );
+        assert_eq!(
+            sample("4", &[(12, "cmd"), (13, "jump"), (20, "rdg")]).warnings,
+            [StartupCommand, Gateway]
+        );
+        assert_eq!(
+            sample("5", &[(5, "jump"), (11, "-1"), (13, "1")]).warnings,
+            [Gateway, TlsTunnel, Proxy]
+        );
+        let sftp = sample(
+            "7",
+            &[(9, "private-key"), (10, "2"), (14, "private-password")],
+        );
+        assert_eq!(sftp.warnings, [IdentityFile, Proxy]);
+        assert!(!serde_json::to_string(&sftp).unwrap().contains("private-"));
+        assert!(sample("7", &[(10, "0"), (12, "1080")]).warnings.is_empty());
     }
 
     #[test]

@@ -183,8 +183,11 @@ async fn session_delete(state: State<'_, AppState>, id: String) -> Result<(), St
 }
 
 #[tauri::command]
-async fn import_sessions(content: String, format: String) -> Result<Vec<ImportedSession>, String> {
-    import::parse(&zeroize::Zeroizing::new(content), &format)
+async fn import_sessions(
+    content: String,
+    format: String,
+) -> Result<Vec<import::ImportPreview>, String> {
+    import::preview(&zeroize::Zeroizing::new(content), &format)
 }
 
 #[tauri::command]
@@ -219,9 +222,12 @@ async fn session_export(state: State<'_, AppState>) -> Result<bool, String> {
     profiles.iter_mut().for_each(import::strip_credentials);
     let data = serde_json::to_vec_pretty(&profiles).map_err(|e| e.to_string())?;
     let Some(file) = rfd::AsyncFileDialog::new()
-        .set_title("Sitzungen exportieren")
+        .set_title(crate::ui_text("Export sessions", "Sitzungen exportieren"))
         .add_filter("JSON", &["json"])
-        .set_file_name("Alpty-Sitzungen.json")
+        .set_file_name(crate::ui_text(
+            "Alpty-Sessions.json",
+            "Alpty-Sitzungen.json",
+        ))
         .save_file()
         .await
     else {
@@ -350,7 +356,10 @@ async fn vault_import_key(
 ) -> Result<Option<String>, String> {
     let phrase = zeroize::Zeroizing::new(passphrase.unwrap_or_default());
     let Some(file) = rfd::AsyncFileDialog::new()
-        .set_title("Privaten SSH-Schlüssel importieren")
+        .set_title(crate::ui_text(
+            "Import private SSH key",
+            "Privaten SSH-Schlüssel importieren",
+        ))
         .pick_file()
         .await
     else {
@@ -505,6 +514,22 @@ async fn netstat_cmd() -> Result<Vec<NetstatEntry>, String> {
 // App info command
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Dialog titles use the same locale as the webview. This process has one UI.
+static USE_GERMAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+fn set_ui_language(language: String) {
+    USE_GERMAN.store(language == "de", std::sync::atomic::Ordering::Relaxed);
+}
+
+fn ui_text(english: &'static str, german: &'static str) -> &'static str {
+    if USE_GERMAN.load(std::sync::atomic::Ordering::Relaxed) {
+        german
+    } else {
+        english
+    }
+}
+
 #[tauri::command]
 fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -597,8 +622,9 @@ pub fn run() {
             serial::serial_open,
             serial::serial_write,
             serial::serial_close,
-            // App (1)
+            // App
             app_version,
+            set_ui_language,
         ])
         .run(tauri::generate_context!())
         .expect("Error running Alpty");

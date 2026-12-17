@@ -169,7 +169,7 @@ pub async fn sftp_upload(
     path: String,
 ) -> Result<Option<u64>, String> {
     let selected = rfd::AsyncFileDialog::new()
-        .set_title("Datei hochladen")
+        .set_title(crate::ui_text("Upload file", "Datei hochladen"))
         .pick_file()
         .await;
     let Some(file) = selected else {
@@ -232,7 +232,7 @@ pub async fn sftp_download(
     path: String,
 ) -> Result<Option<u64>, String> {
     let selected = rfd::AsyncFileDialog::new()
-        .set_title("Datei herunterladen")
+        .set_title(crate::ui_text("Download file", "Datei herunterladen"))
         .set_file_name(suggested_name(&path))
         .save_file()
         .await;

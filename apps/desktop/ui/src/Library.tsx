@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { t } from './i18n'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -47,44 +48,55 @@ type Props = {
 function QuickConnect({ open, create }: Props) {
   const [type, setType] = useState<Protocol>('ssh'),
     [host, setHost] = useState(''),
-    [error, setError] = useState('')
+    [invalid, setInvalid] = useState(false)
   const types: Protocol[] = ['ssh', 'sftp', 'rdp', 'vnc', 'telnet', 'x11']
+  // Recompute a submitted validation error in the current language.
+  let error = ''
+  if (invalid) {
+    try {
+      quickProfile(type, host)
+    } catch (err) {
+      error = (err as Error).message
+    }
+  }
   return (
     <section className="quick" aria-labelledby="quick-title">
       <div className="quick-head">
-        <h1 id="quick-title">Schnellverbindung</h1>
+        <h1 id="quick-title">{t('Quick connect', 'Schnellverbindung')}</h1>
         <button className="local-start" onClick={() => open(local)}>
-          <SquareTerminal size={16} /> Lokales Terminal <kbd>{mod}T</kbd>
+          <SquareTerminal size={16} /> {t('Local terminal', 'Lokales Terminal')} <kbd>{mod}T</kbd>
         </button>
       </div>
       <form
         className="quickform"
         onSubmit={(e) => {
           e.preventDefault()
-          try {
-            if (!host.trim()) {
-              create(type)
-              return
-            }
-            open(quickProfile(type, host))
-            setError('')
-          } catch (err) {
-            setError((err as Error).message)
+          if (!host.trim()) {
+            create(type)
+            return
           }
+          let target
+          try {
+            target = quickProfile(type, host)
+          } catch {
+            setInvalid(true)
+            return
+          }
+          open(target)
         }}
       >
         <div className="quicktype">
           <select
-            aria-label="Protokoll"
+            aria-label={t('Protocol', 'Protokoll')}
             value={type}
             onChange={(e) => {
               setType(e.target.value as Protocol)
-              setError('')
+              setInvalid(false)
             }}
           >
-            {types.map((t) => (
-              <option value={t} key={t}>
-                {names[t]}
+            {types.map((protocol) => (
+              <option value={protocol} key={protocol}>
+                {names[protocol]}
               </option>
             ))}
           </select>
@@ -92,43 +104,55 @@ function QuickConnect({ open, create }: Props) {
         </div>
         <input
           id="quick"
-          aria-label="Verbindungsziel"
+          aria-label={t('Connection target', 'Verbindungsziel')}
+          aria-invalid={invalid}
           autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
-          placeholder={type === 'telnet' || type === 'vnc' ? 'host:port' : 'benutzer@host:port'}
+          placeholder={
+            type === 'telnet' || type === 'vnc' ? 'host:port' : t('user@host:port', 'benutzer@host:port')
+          }
           value={host}
           onChange={(e) => {
             setHost(e.target.value)
-            setError('')
+            setInvalid(false)
           }}
         />
         {!host && <kbd>{mod}L</kbd>}
-        <button className="btn primary" type="submit" aria-label="Verbinden">
-          Verbinden <CornerDownLeft size={16} />
+        <button className="btn primary" type="submit" aria-label={t('Connect', 'Verbinden')}>
+          {t('Connect', 'Verbinden')} <CornerDownLeft size={16} />
         </button>
       </form>
       {error && <Notice>{error}</Notice>}
-      <div className="protocols" role="group" aria-label="Sitzung anlegen">
-        {(['ssh', 'sftp', 'rdp', 'vnc', 'serial'] as const).map((t) => (
+      <div className="protocols" role="group" aria-label={t('Create session', 'Sitzung anlegen')}>
+        {(['ssh', 'sftp', 'rdp', 'vnc', 'serial'] as const).map((protocol) => (
           <button
-            key={t}
-            onClick={() => create(t)}
-            title={t === 'serial' ? 'Neue serielle Sitzung' : 'Neue ' + names[t] + '-Sitzung'}
+            key={protocol}
+            onClick={() => create(protocol)}
+            title={
+              protocol === 'serial'
+                ? t('New serial session', 'Neue serielle Sitzung')
+                : t('New ' + names[protocol] + ' session', 'Neue ' + names[protocol] + '-Sitzung')
+            }
           >
-            <ProtocolIcon type={t} size={16} /> {names[t]}
+            <ProtocolIcon type={protocol} size={16} /> {names[protocol]}
           </button>
         ))}
-        <button onClick={() => create()} title="Weitere Protokolle">
+        <button onClick={() => create()} title={t('More protocols', 'Weitere Protokolle')}>
           <Ellipsis size={16} />
-          Mehr
+          {t('More', 'Mehr')}
         </button>
       </div>
     </section>
   )
 }
-const titles = { home: 'Meine Sitzungen', profiles: 'Sitzungen', favorites: 'Favoriten', recent: 'Verlauf' }
 export default function Library(props: Props) {
+  const titles = {
+    home: t('My sessions', 'Meine Sitzungen'),
+    profiles: t('Sessions', 'Sitzungen'),
+    favorites: t('Favorites', 'Favoriten'),
+    recent: t('History', 'Verlauf'),
+  }
   const {
     profiles,
     page,
@@ -207,7 +231,7 @@ export default function Library(props: Props) {
           <span className="protocol-tag">{names[type]}</span>
           <span className="truncate session-extra">
             {page === 'recent' && time
-              ? new Date(time).toLocaleString('de-CH', {
+              ? new Date(time).toLocaleString(t('en-GB', 'de-CH'), {
                   day: '2-digit',
                   month: '2-digit',
                   hour: '2-digit',
@@ -220,16 +244,23 @@ export default function Library(props: Props) {
           {isSaved && (
             <IconBtn
               className={favorite ? 'favorite' : ''}
-              title={favorite ? 'Aus Favoriten entfernen' : 'Zu Favoriten hinzufügen'}
+              title={
+                favorite
+                  ? t('Remove from favorites', 'Aus Favoriten entfernen')
+                  : t('Add to favorites', 'Zu Favoriten hinzufügen')
+              }
               onClick={() => toggle(p)}
             >
               <Star fill={favorite ? 'currentColor' : 'none'} />
             </IconBtn>
           )}
-          <IconBtn title="Sitzungsmenü" onClick={popup}>
+          <IconBtn title={t('Session menu', 'Sitzungsmenü')} onClick={popup}>
             <Ellipsis />
           </IconBtn>
-          <IconBtn title={type === 'local_shell' ? 'Terminal öffnen' : 'Verbinden'} onClick={() => open(p)}>
+          <IconBtn
+            title={type === 'local_shell' ? t('Open terminal', 'Terminal öffnen') : t('Connect', 'Verbinden')}
+            onClick={() => open(p)}
+          >
             <ArrowUpRight />
           </IconBtn>
         </div>
@@ -255,7 +286,8 @@ export default function Library(props: Props) {
     home && order
       ? [...filtered].sort(
           (a, b) =>
-            (sort?.descending ? -1 : 1) * sortLabel(a).localeCompare(sortLabel(b), 'de', { numeric: true }),
+            (sort?.descending ? -1 : 1) *
+            sortLabel(a).localeCompare(sortLabel(b), t('en', 'de'), { numeric: true }),
         )
       : filtered
   const visible = home ? sorted.slice(0, 8) : sorted
@@ -269,7 +301,7 @@ export default function Library(props: Props) {
             <div className="grow" />
             {profiles.length > 0 && (
               <button type="button" className="textbutton" onClick={() => show('profiles')}>
-                Alle anzeigen <ArrowRight />
+                {t('Show all', 'Alle anzeigen')} <ArrowRight />
               </button>
             )}
           </div>
@@ -281,21 +313,21 @@ export default function Library(props: Props) {
               <>
                 <button className="btn" disabled={!profiles.length} onClick={download}>
                   <FileDown />
-                  Exportieren
+                  {t('Export', 'Exportieren')}
                 </button>
                 <button className="btn" onClick={upload}>
                   <FileUp />
-                  Importieren
+                  {t('Import', 'Importieren')}
                 </button>
                 <button className="btn primary" onClick={() => create()}>
                   <Plus />
-                  Neue Sitzung
+                  {t('New session', 'Neue Sitzung')}
                 </button>
               </>
             ) : page === 'recent' ? (
               <button disabled={!recent.length} className="btn" onClick={clear}>
                 <Trash2 />
-                Verlauf leeren
+                {t('Clear history', 'Verlauf leeren')}
               </button>
             ) : null}
           </PageHead>
@@ -304,17 +336,25 @@ export default function Library(props: Props) {
               <Search />
               <input
                 type="search"
-                aria-label="Sitzungen suchen"
+                aria-label={t('Search sessions', 'Sitzungen suchen')}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Name, Host, Ordner oder Tag suchen"
+                placeholder={t('Search by name, host, folder or tag', 'Name, Host, Ordner oder Tag suchen')}
               />
             </div>
             <div className="segments">
-              <IconBtn title="Liste" className={!grid ? 'active' : ''} onClick={() => useGrid(false)}>
+              <IconBtn
+                title={t('List', 'Liste')}
+                className={!grid ? 'active' : ''}
+                onClick={() => useGrid(false)}
+              >
                 <List />
               </IconBtn>
-              <IconBtn title="Raster" className={grid ? 'active' : ''} onClick={() => useGrid(true)}>
+              <IconBtn
+                title={t('Grid', 'Raster')}
+                className={grid ? 'active' : ''}
+                onClick={() => useGrid(true)}
+              >
                 <LayoutGrid />
               </IconBtn>
             </div>
@@ -328,8 +368,8 @@ export default function Library(props: Props) {
               {(
                 [
                   ['name', 'Name'],
-                  ['protocol', 'Protokoll'],
-                  ['folder', 'Ordner'],
+                  ['protocol', t('Protocol', 'Protokoll')],
+                  ['folder', t('Folder', 'Ordner')],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -338,10 +378,10 @@ export default function Library(props: Props) {
                   aria-pressed={order === id}
                   title={
                     order !== id
-                      ? 'Aufsteigend sortieren'
+                      ? t('Sort ascending', 'Aufsteigend sortieren')
                       : sort?.descending
-                        ? 'Sortierung zurücksetzen'
-                        : 'Absteigend sortieren'
+                        ? t('Reset sorting', 'Sortierung zurücksetzen')
+                        : t('Sort descending', 'Absteigend sortieren')
                   }
                   onClick={() => cycle(id)}
                 >
@@ -362,15 +402,25 @@ export default function Library(props: Props) {
         <Empty
           icon={query ? Search : page === 'favorites' ? Star : page === 'recent' ? Clock3 : Server}
           title={
-            query ? 'Keine Treffer' : page === 'favorites' ? 'Noch keine Favoriten' : 'Noch keine Sitzungen'
+            query
+              ? t('No matches', 'Keine Treffer')
+              : page === 'favorites'
+                ? t('No favorites yet', 'Noch keine Favoriten')
+                : t('No sessions yet', 'Noch keine Sitzungen')
           }
         >
           <p>
             {query
-              ? 'Versuche einen anderen Suchbegriff.'
+              ? t('Try another search term.', 'Versuche einen anderen Suchbegriff.')
               : page === 'favorites'
-                ? 'Markiere eine Sitzung mit dem Stern.'
-                : 'Hier erscheinen deine zuletzt verwendeten Verbindungen.'}
+                ? t(
+                    'Click the star next to a session to add it to favorites.',
+                    'Markiere eine Sitzung mit dem Stern.',
+                  )
+                : t(
+                    'Your recent connections will appear here.',
+                    'Hier erscheinen deine zuletzt verwendeten Verbindungen.',
+                  )}
           </p>
         </Empty>
       )}
@@ -378,8 +428,10 @@ export default function Library(props: Props) {
         <button className="importpanel" onClick={upload}>
           <FileUp size={17} />
           <div>
-            <strong>Sitzungen importieren</strong>
-            <small>Aus MobaXterm, PuTTY, OpenSSH oder Alpty</small>
+            <strong>{t('Import sessions', 'Sitzungen importieren')}</strong>
+            <small>
+              {t('From MobaXterm, PuTTY, OpenSSH or Alpty', 'Aus MobaXterm, PuTTY, OpenSSH oder Alpty')}
+            </small>
           </div>
           <ChevronRight size={18} />
         </button>
@@ -388,28 +440,32 @@ export default function Library(props: Props) {
         <div className="popup" style={{ left: menu.x, top: menu.y }}>
           <button onClick={() => open(menu.p)}>
             <FolderOpen />
-            Öffnen
+            {t('Open', 'Öffnen')}
           </button>
           {profiles.some((p) => p.id === menu.p.id) && (
             <button onClick={() => edit(menu.p)}>
               <Pencil />
-              Bearbeiten
+              {t('Edit', 'Bearbeiten')}
             </button>
           )}
           <button onClick={() => duplicate(menu.p)}>
             <Copy />
-            {all.some((p) => p.id === menu.p.id) ? 'Duplizieren' : 'Als Profil speichern'}
+            {all.some((p) => p.id === menu.p.id)
+              ? t('Duplicate', 'Duplizieren')
+              : t('Save as profile', 'Als Profil speichern')}
           </button>
           {all.some((p) => p.id === menu.p.id) && (
             <button onClick={() => toggle(menu.p)}>
               <Star />
-              {stars.includes(menu.p.id) ? 'Stern entfernen' : 'Favorit markieren'}
+              {stars.includes(menu.p.id)
+                ? t('Remove from favorites', 'Stern entfernen')
+                : t('Add to favorites', 'Favorit markieren')}
             </button>
           )}
           {profiles.some((p) => p.id === menu.p.id) && (
             <button className="danger" onClick={() => remove(menu.p)}>
               <Trash2 />
-              Löschen
+              {t('Delete', 'Löschen')}
             </button>
           )}
         </div>

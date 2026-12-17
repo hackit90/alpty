@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import * as api from './api'
 import { Busy, IconBtn, Modal, Notice } from './common'
+import { t } from './i18n'
 import { address, names, remoteDirectory } from './profiles'
 import { terminalTheme } from './themes'
 import Files from './Files'
@@ -72,7 +73,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const [finding, setFinding] = useState(false),
     [query, setQuery] = useState(''),
     [miss, setMiss] = useState(false)
-  const [failure, fail] = useState(''),
+  const [failure, fail] = useState<() => string>(),
     [hostKey, setHostKey] = useState('')
   const [challenge, ask] = useState<Challenge>()
   const pending = useRef<string>()
@@ -90,7 +91,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const current = useRef(props)
   current.current = props
   const write = useRef<(text: string) => Promise<void>>(async () => {
-    throw Error('Sitzung geschlossen')
+    throw Error(t('Session closed', 'Sitzung geschlossen'))
   })
   useImperativeHandle(ref, () => ({
     hasRecording: () => !!recording.current,
@@ -104,14 +105,14 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   }))
 
   const startRecording = () => {
-    const t = term.current!
+    const xterm = term.current!
     recording.current = {
       start: performance.now(),
       lines: [
         JSON.stringify({
           version: 2,
-          width: t.cols,
-          height: t.rows,
+          width: xterm.cols,
+          height: xterm.rows,
           timestamp: Math.floor(Date.now() / 1000),
         }),
       ],
@@ -128,7 +129,12 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     if (rec.bytes > 63 * 1024 * 1024 || rec.lines.length > 500000) {
       rec.start = -1
       setRecordingState('pending')
-      notify('Aufnahmelimit erreicht. Bitte Aufnahme speichern.')
+      notify(
+        t(
+          'Recording limit reached. Save the recording.',
+          'Aufnahmelimit erreicht. Bitte Aufnahme speichern.',
+        ),
+      )
       return
     }
     rec.lines.push(line)
@@ -139,7 +145,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     if (rec.lines.length === 1) {
       recording.current = undefined
       setRecordingState('off')
-      notify('Keine Ausgabe aufgezeichnet.')
+      notify(t('No output recorded.', 'Keine Ausgabe aufgezeichnet.'))
       return
     }
     rec.start = -1
@@ -148,7 +154,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       if (await api.invoke<boolean>('recording_save', { content: rec.lines.join('\n') + '\n' })) {
         recording.current = undefined
         setRecordingState('off')
-        notify('Aufnahme gespeichert.')
+        notify(t('Recording saved.', 'Aufnahme gespeichert.'))
         return
       }
     } catch (e) {
@@ -160,7 +166,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     let disposed = false,
       ended = false,
       id = ''
-    const t = (term.current = filesOnly
+    const xterm = (term.current = filesOnly
       ? undefined
       : new Terminal({
           fontFamily: font(prefs),
@@ -177,12 +183,12 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     const ssh = type === 'ssh' || filesOnly
     const cleanup = (key: string) =>
       ssh ? api.sshDisconnect(key) : type === 'serial' ? api.serialClose(key) : api.ptyKill(key)
-    function end(message: string) {
+    function end(message: string | (() => string)) {
       if (disposed || ended) return
       ended = true
       ask(undefined)
       pending.current = undefined
-      fail(message)
+      fail(() => (typeof message === 'function' ? message : () => message))
       current.current.update()
       if (recording.current?.start !== undefined && recording.current.start >= 0) {
         recording.current.start = -1
@@ -194,61 +200,68 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       if (disposed || ended) return
       if (event.event === 'data') {
         capture('o', event.data.data)
-        t?.write(event.data.data)
+        xterm?.write(event.data.data)
       } else
-        end(event.event === 'error' ? event.data.message : 'Sitzung beendet · Exit-Code ' + event.data.code)
+        end(() =>
+          event.event === 'error'
+            ? event.data.message
+            : t('Session ended · Exit code ', 'Sitzung beendet · Exit-Code ') + event.data.code,
+        )
     }
     let queue = Promise.resolve()
     write.current = (data) => {
-      if (!id || disposed || ended) return Promise.reject(Error('Sitzung ist nicht aktiv.'))
+      if (!id || disposed || ended)
+        return Promise.reject(Error(t('The session is inactive.', 'Sitzung ist nicht aktiv.')))
       const task = queue.then(() =>
         api.invoke<void>(type === 'ssh' ? 'ssh_write' : type === 'serial' ? 'serial_write' : 'pty_write', {
           id,
           data,
         }),
       )
-      queue = task.catch((e) => end(String(e)))
+      queue = task.catch((e) => end(() => String(e)))
       return task
     }
     function resize({ cols, rows }: { cols: number; rows: number }) {
       if (id && !ended && type !== 'serial') {
         capture('r', cols + 'x' + rows)
-        api.invoke(ssh ? 'ssh_resize' : 'pty_resize', { id, cols, rows }).catch((e) => end(String(e)))
+        api.invoke(ssh ? 'ssh_resize' : 'pty_resize', { id, cols, rows }).catch((e) => end(() => String(e)))
       }
     }
     function adjust() {
       if (view.current?.clientWidth && view.current.clientHeight) fitter.fit()
     }
     const observer = new ResizeObserver(adjust)
-    if (t && view.current) {
-      t.loadAddon(fitter)
-      t.loadAddon(finder)
+    if (xterm && view.current) {
+      xterm.loadAddon(fitter)
+      xterm.loadAddon(finder)
       // Do not let remote terminal escapes replace the system clipboard.
-      t.parser.registerOscHandler(52, () => true)
-      t.parser.registerOscHandler(8, () => true)
+      xterm.parser.registerOscHandler(52, () => true)
+      xterm.parser.registerOscHandler(8, () => true)
       if (type === 'ssh')
-        t.parser.registerOscHandler(7, (value) => {
+        xterm.parser.registerOscHandler(7, (value) => {
           setDirectory(remoteDirectory(value))
           return true
         })
-      t.loadAddon(
+      xterm.loadAddon(
         new WebLinksAddon((event, url) => {
           if ((event.metaKey || event.ctrlKey) && /^https?:\/\//i.test(url))
             openUrl(url).catch((e) => notify(String(e)))
         }),
       )
-      t.open(view.current)
+      xterm.open(view.current)
       adjust()
       observer.observe(view.current)
-      t.onData((s) => {
+      xterm.onData((s) => {
         if (id && !ended) write.current(s).catch(() => {})
       })
-      t.onResize(resize)
-      t.attachCustomKeyEventHandler((e) => {
+      xterm.onResize(resize)
+      xterm.attachCustomKeyEventHandler((e) => {
         if (e.type === 'keydown' && (e.metaKey || (e.ctrlKey && e.shiftKey))) {
           const k = e.key.toLowerCase()
-          if (k === 'c' && t.hasSelection()) {
-            navigator.clipboard.writeText(t.getSelection()).catch(() => notify('Kopieren fehlgeschlagen.'))
+          if (k === 'c' && xterm.hasSelection()) {
+            navigator.clipboard
+              .writeText(xterm.getSelection())
+              .catch(() => notify(t('Could not copy the selection.', 'Kopieren fehlgeschlagen.')))
             return false
           }
           if (['f', 'k', 't', 'w', 'n', 'd', 'b'].includes(k)) return false
@@ -257,8 +270,8 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       })
     }
     const start = async () => {
-      const cols = t?.cols || 80,
-        rows = t?.rows || 24
+      const cols = xterm?.cols || 80,
+        rows = xterm?.rows || 24
       if (session.type === 'ssh' || session.type === 'sftp') {
         const { interactive, ...auth } = tab.credentials || {}
         const prompt = (q: Challenge) => {
@@ -292,12 +305,13 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           if (disposed) return
           setHostKey('')
           if (!accept) {
-            end('Hostschlüssel nicht bestätigt.')
+            end(() => t('Host key not confirmed.', 'Hostschlüssel nicht bestätigt.'))
             return
           }
           response = await login(response.fingerprint)
         }
-        if (!response.id) throw Error('SSH-Verbindung nicht hergestellt.')
+        if (!response.id)
+          throw Error(t('Could not establish the SSH connection.', 'SSH-Verbindung nicht hergestellt.'))
         id = response.id
       } else if (session.type === 'serial') id = await api.serialOpen(session, onEvent)
       else if (session.type === 'local_shell') id = await api.ptySpawn(cols, rows, null, onEvent)
@@ -313,14 +327,14 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         return
       }
       current.current.update(id)
-      if (t) {
+      if (xterm) {
         adjust()
-        if (current.current.active) t.focus()
-        resize(t)
+        if (current.current.active) xterm.focus()
+        resize(xterm)
       }
     }
     start()
-      .catch((e) => end(String(e)))
+      .catch((e) => end(() => String(e)))
       .finally(() => {
         // Do not retain secrets in callbacks that live for the entire terminal lifetime.
         if (tab.credentials) {
@@ -334,7 +348,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             api
               .sshList()
               .then((ids) => {
-                if (!ids.includes(id)) end('Verbindung getrennt.')
+                if (!ids.includes(id)) end(() => t('Disconnected.', 'Verbindung getrennt.'))
               })
               .catch(() => {})
         }, 5000)
@@ -346,16 +360,20 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       trust.current?.(false)
       observer.disconnect()
       if (id && !ended) cleanup(id).catch(() => {})
-      t?.dispose()
+      xterm?.dispose()
     }
   }, [])
+  const inputLabel = t('Terminal input', 'Terminaleingabe')
+  useEffect(() => {
+    term.current?.textarea?.setAttribute('aria-label', inputLabel)
+  }, [inputLabel])
   useEffect(() => {
     if (term.current) term.current.options.theme = theme
   }, [theme])
   useEffect(() => {
-    const t = term.current
-    if (!t) return
-    t.options = {
+    const xterm = term.current
+    if (!xterm) return
+    xterm.options = {
       fontFamily: font(prefs),
       fontSize: prefs.fontSize,
       scrollback: prefs.scrollback,
@@ -390,17 +408,21 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         {!filesOnly && (
           <>
             {type === 'ssh' && (
-              <IconBtn title="SFTP-Dateien" className={files ? 'lit' : ''} onClick={() => setFiles(!files)}>
+              <IconBtn
+                title={t('SFTP files', 'SFTP-Dateien')}
+                className={files ? 'lit' : ''}
+                onClick={() => setFiles(!files)}
+              >
                 <FolderOpen />
               </IconBtn>
             )}
-            <IconBtn title="Snippets einfügen" onClick={snippets}>
+            <IconBtn title={t('Insert snippet', 'Snippets einfügen')} onClick={snippets}>
               <ClipboardList />
             </IconBtn>
-            <IconBtn title="Durchsuchen" onClick={() => setFinding(!finding)}>
+            <IconBtn title={t('Find in terminal', 'Durchsuchen')} onClick={() => setFinding(!finding)}>
               <Search />
             </IconBtn>
-            <IconBtn title="Terminal leeren" onClick={() => term.current?.clear()}>
+            <IconBtn title={t('Clear terminal', 'Terminal leeren')} onClick={() => term.current?.clear()}>
               <Trash2 />
             </IconBtn>
             <IconBtn
@@ -408,7 +430,11 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
                 recordingState === 'saving' || (tab.state !== 'connected' && recordingState === 'off')
               }
               className={recordingState === 'off' ? '' : 'danger'}
-              title={recordingState === 'off' ? 'Ausgabe aufzeichnen' : 'Aufnahme speichern'}
+              title={
+                recordingState === 'off'
+                  ? t('Record output', 'Ausgabe aufzeichnen')
+                  : t('Save recording', 'Aufnahme speichern')
+              }
               onClick={() => (recordingState === 'off' ? promptRecord(true) : saveRecording())}
             >
               {recordingState === 'off' ? (
@@ -416,13 +442,13 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
               ) : (
                 <>
                   <Square fill="currentColor" />
-                  {recordingState === 'record' ? 'REC' : 'Speichern'}
+                  {recordingState === 'record' ? 'REC' : t('Save', 'Speichern')}
                 </>
               )}
             </IconBtn>
           </>
         )}
-        <IconBtn title="Sitzung schließen" onClick={close}>
+        <IconBtn title={t('Close session', 'Sitzung schließen')} onClick={close}>
           <X />
         </IconBtn>
       </div>
@@ -433,24 +459,24 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             {finding && (
               <div className="find">
                 <input
-                  aria-label="Terminal durchsuchen"
+                  aria-label={t('Find in terminal', 'Terminal durchsuchen')}
                   autoFocus
                   value={query}
-                  placeholder="Suchen"
+                  placeholder={t('Find', 'Suchen')}
                   onChange={(e) => find(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') find(query, e.shiftKey)
                     if (e.key === 'Escape') setFinding(false)
                   }}
                 />
-                {miss && <small>0 Treffer</small>}
-                <IconBtn title="Zurück" onClick={() => find(query, true)}>
+                {miss && <small>{t('No matches', '0 Treffer')}</small>}
+                <IconBtn title={t('Previous match', 'Zurück')} onClick={() => find(query, true)}>
                   <ArrowUp />
                 </IconBtn>
-                <IconBtn title="Weiter" onClick={() => find(query)}>
+                <IconBtn title={t('Next match', 'Weiter')} onClick={() => find(query)}>
                   <ArrowDown />
                 </IconBtn>
-                <IconBtn title="Suche schließen" onClick={() => setFinding(false)}>
+                <IconBtn title={t('Close search', 'Suche schließen')} onClick={() => setFinding(false)}>
                   <X />
                 </IconBtn>
               </div>
@@ -472,13 +498,13 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
                 answer(challenge.prompts.map((_, i) => String(data.get('a' + i) ?? '')))
               }}
             >
-              <h2>SSH-Anmeldung</h2>
+              <h2>{t('SSH authentication', 'SSH-Anmeldung')}</h2>
               <strong>{address(tab.profile)}</strong>
               {challenge.name && <p>{challenge.name}</p>}
               {challenge.instructions && <p>{challenge.instructions}</p>}
               {challenge.prompts.map(({ prompt, echo }, i) => (
                 <label key={i}>
-                  {prompt || 'Antwort'}
+                  {prompt || t('Response', 'Antwort')}
                   <input
                     autoFocus={i === 0 && active}
                     name={'a' + i}
@@ -489,9 +515,9 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
               ))}
               <div className="bottom">
                 <button type="button" className="btn" onClick={() => answer(null)}>
-                  Abbrechen
+                  {t('Cancel', 'Abbrechen')}
                 </button>
-                <button className="btn primary">Antwort senden</button>
+                <button className="btn primary">{t('Send response', 'Antwort senden')}</button>
               </div>
             </form>
           </div>
@@ -499,26 +525,28 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         {tab.state === 'opening' && !challenge && !hostKey && (
           <div className="connecting">
             <Busy />
-            Verbindung wird aufgebaut …
+            {t('Connecting…', 'Verbindung wird aufgebaut …')}
           </div>
         )}
         {hostKey && (
           <div className="connecting">
             <div className="trust stack">
               <ShieldCheck size={26} />
-              <h2>Unbekannter SSH-Host</h2>
+              <h2>{t('Unknown SSH host', 'Unbekannter SSH-Host')}</h2>
               <p>
-                Prüfe den Fingerabdruck von {address(tab.profile)} über einen unabhängigen Kanal, bevor du ihm
-                vertraust.
+                {t(
+                  `Verify the fingerprint for ${address(tab.profile)} through a separate, trusted channel before connecting.`,
+                  `Prüfe den Fingerabdruck von ${address(tab.profile)} über einen unabhängigen Kanal, bevor du ihm vertraust.`,
+                )}
               </p>
               <code>{hostKey}</code>
               <div className="actions">
                 <button className="btn" onClick={() => trust.current?.(false)}>
-                  Abbrechen
+                  {t('Cancel', 'Abbrechen')}
                 </button>
                 <button className="btn primary" onClick={() => trust.current?.(true)}>
                   <Check />
-                  Vertrauen und verbinden
+                  {t('Trust and connect', 'Vertrauen und verbinden')}
                 </button>
               </div>
             </div>
@@ -527,23 +555,24 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       </div>
       {failure && (
         <div className="errline">
-          <Notice>{failure}</Notice>
+          <Notice>{failure()}</Notice>
           <button className="btn" onClick={retry}>
             <RefreshCw />
-            Erneut verbinden
+            {t('Reconnect', 'Erneut verbinden')}
           </button>
         </div>
       )}
       {recordPrompt && (
-        <Modal title="Ausgabe aufzeichnen" close={() => promptRecord(false)}>
+        <Modal title={t('Record output', 'Ausgabe aufzeichnen')} close={() => promptRecord(false)}>
           <div className="stack">
             <p>
-              Alle angezeigten Terminaldaten können sensible Informationen enthalten. Eingaben werden nur
-              erfasst, wenn sie im Terminal erscheinen. Beende die Aufnahme zum Speichern als .cast-Datei.
-              Beim Schließen des Tabs geht eine ungespeicherte Aufnahme verloren.
+              {t(
+                'Terminal output can contain sensitive data. Input is recorded only when it appears on screen. Stop the recording to save a .cast file. Closing the tab discards unsaved recordings.',
+                'Alle angezeigten Terminaldaten können sensible Informationen enthalten. Eingaben werden nur erfasst, wenn sie im Terminal erscheinen. Beende die Aufnahme zum Speichern als .cast-Datei. Beim Schließen des Tabs geht eine ungespeicherte Aufnahme verloren.',
+              )}
             </p>
             <button className="btn primary" onClick={startRecording}>
-              Aufnahme starten
+              {t('Start recording', 'Aufnahme starten')}
             </button>
           </div>
         </Modal>

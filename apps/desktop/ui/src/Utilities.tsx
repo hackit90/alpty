@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { t } from './i18n'
+import { tabTitle } from './profiles'
 import {
   Braces,
   Check,
@@ -12,7 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Modal, PageHead, IconBtn, Empty, mod, Notice, useTask } from './common'
-import { ThemePicker } from './ThemePicker'
+import { LanguagePicker, ThemePicker } from './ThemePicker'
 import * as api from './api'
 
 export function Snippets({
@@ -41,18 +43,26 @@ export function Snippets({
     <div className="page">
       <PageHead
         title="Snippets"
-        description="Textbausteine für deine Terminals. Inhalte werden lokal im Klartext gespeichert."
+        description={t(
+          'Reusable text for your terminals. Snippets are stored locally in plain text.',
+          'Textbausteine für deine Terminals. Inhalte werden lokal im Klartext gespeichert.',
+        )}
       >
         <button className="btn primary" onClick={create}>
           <Plus />
-          Neues Snippet
+          {t('New snippet', 'Neues Snippet')}
         </button>
       </PageHead>
       {snippets.length > 0 && (
         <div className="filterbar">
           <div className="searchfield">
             <Search />
-            <input placeholder="Snippets durchsuchen" value={q} onChange={(e) => query(e.target.value)} />
+            <input
+              aria-label={t('Search snippets', 'Snippets durchsuchen')}
+              placeholder={t('Search snippets', 'Snippets durchsuchen')}
+              value={q}
+              onChange={(e) => query(e.target.value)}
+            />
           </div>
         </div>
       )}
@@ -66,23 +76,26 @@ export function Snippets({
                 <code className="truncate">{s.content}</code>
               </div>
               {paste && (
-                <IconBtn title="In aktives Terminal einfügen" onClick={() => paste(s.content)}>
+                <IconBtn
+                  title={t('Paste into active terminal', 'In aktives Terminal einfügen')}
+                  onClick={() => paste(s.content)}
+                >
                   <ClipboardPaste />
                 </IconBtn>
               )}
               <IconBtn
-                title="Kopieren"
+                title={t('Copy', 'Kopieren')}
                 onClick={() =>
                   navigator.clipboard.writeText(s.content).then(
-                    () => notify('Kopiert.'),
-                    () => notify('Kopieren nicht möglich.'),
+                    () => notify(t('Copied.', 'Kopiert.')),
+                    () => notify(t('Could not copy to the clipboard.', 'Kopieren nicht möglich.')),
                   )
                 }
               >
                 <Copy />
               </IconBtn>
               <IconBtn
-                title="Bearbeiten"
+                title={t('Edit', 'Bearbeiten')}
                 onClick={() => {
                   task.setError('')
                   set(s)
@@ -91,7 +104,7 @@ export function Snippets({
                 <Pencil />
               </IconBtn>
               <IconBtn
-                title="Löschen"
+                title={t('Delete', 'Löschen')}
                 onClick={() => {
                   task.setError('')
                   remove(s)
@@ -103,10 +116,13 @@ export function Snippets({
           ))}
         </div>
       ) : (
-        <Empty icon={Braces} title={q ? 'Keine Treffer' : 'Noch keine Snippets'}>
+        <Empty
+          icon={Braces}
+          title={q ? t('No matches', 'Keine Treffer') : t('No snippets yet', 'Noch keine Snippets')}
+        >
           {!q && (
             <button className="btn" onClick={create}>
-              Snippet erstellen
+              {t('Create snippet', 'Snippet erstellen')}
             </button>
           )}
         </Empty>
@@ -134,7 +150,7 @@ export function Snippets({
               />
             </label>
             <label>
-              Inhalt
+              {t('Content', 'Inhalt')}
               <textarea
                 rows={6}
                 required
@@ -145,15 +161,20 @@ export function Snippets({
             </label>
             <Notice>{task.error}</Notice>
             <button disabled={task.busy || !draft.name.trim()} className="btn primary">
-              Speichern
+              {t('Save', 'Speichern')}
             </button>
           </form>
         </Modal>
       )}
       {deleting && (
-        <Modal title="Snippet löschen?" close={() => remove(undefined)}>
+        <Modal title={t('Delete snippet?', 'Snippet löschen?')} close={() => remove(undefined)}>
           <div className="stack">
-            <p>„{deleting.name}“ wird dauerhaft gelöscht.</p>
+            <p>
+              {t(
+                'This will permanently delete “' + deleting.name + '”.',
+                '„' + deleting.name + '“ wird dauerhaft gelöscht.',
+              )}
+            </p>
             <Notice>{task.error}</Notice>
             <button
               className="btn redbtn"
@@ -165,7 +186,7 @@ export function Snippets({
                 })
               }
             >
-              Löschen
+              {t('Delete', 'Löschen')}
             </button>
           </div>
         </Modal>
@@ -198,19 +219,20 @@ export function Settings({
   const patch = (obj: Partial<api.Preferences>) => set({ ...prefs, ...obj })
   return (
     <div className="page settings">
-      <PageHead title="Einstellungen">
+      <PageHead title={t('Settings', 'Einstellungen')}>
         <button className="btn" onClick={shortcuts}>
           <Keyboard />
-          Tastenkürzel
+          {t('Keyboard shortcuts', 'Tastenkürzel')}
         </button>
       </PageHead>
+      <LanguagePicker />
       <ThemePicker value={prefs.theme} change={(theme) => patch({ theme })} systemLight={systemLight} />
       <h2>Terminal</h2>
       <section className="list">
         <div className="row">
-          <span>Terminalschrift</span>
+          <span>{t('Terminal font', 'Terminalschrift')}</span>
           <select
-            aria-label="Terminalschrift"
+            aria-label={t('Terminal font', 'Terminalschrift')}
             value={prefs.font}
             onChange={(e) => patch({ font: e.target.value })}
           >
@@ -220,10 +242,10 @@ export function Settings({
           </select>
         </div>
         <div className="row">
-          <span>Schriftgröße</span>
+          <span>{t('Font size', 'Schriftgröße')}</span>
           <div className="actions">
             <input
-              aria-label="Schriftgröße"
+              aria-label={t('Font size', 'Schriftgröße')}
               type="range"
               value={prefs.fontSize}
               min={10}
@@ -241,8 +263,8 @@ export function Settings({
             onChange={(e) => patch({ cursor: e.target.value as api.Preferences['cursor'] })}
           >
             <option value="block">Block</option>
-            <option value="bar">Linie</option>
-            <option value="underline">Unterstrich</option>
+            <option value="bar">{t('Bar', 'Linie')}</option>
+            <option value="underline">{t('Underline', 'Unterstrich')}</option>
           </select>
         </div>
         <div className="row">
@@ -254,21 +276,32 @@ export function Settings({
           >
             {[1000, 5000, 10000, 50000, 100000].map((v) => (
               <option key={v} value={v}>
-                {v} Zeilen
+                {v} {t('lines', 'Zeilen')}
               </option>
             ))}
           </select>
         </div>
       </section>
-      <h2>Sitzungen und Sicherheit</h2>
+      <h2>{t('Sessions and security', 'Sitzungen und Sicherheit')}</h2>
       <section className="list">
         <label className="row">
-          <span>Bei SSH automatisch den SFTP-Browser öffnen</span>
+          <span>
+            {t(
+              'Open the SFTP browser automatically for SSH sessions',
+              'Bei SSH automatisch den SFTP-Browser öffnen',
+            )}
+          </span>
           <input type="checkbox" checked={prefs.sftp} onChange={(e) => patch({ sftp: e.target.checked })} />
         </label>
         <label className="row">
           <span>
-            Verlauf lokal speichern<small>Beim Deaktivieren wird der bisherige Verlauf gelöscht.</small>
+            {t('Save history locally', 'Verlauf lokal speichern')}
+            <small>
+              {t(
+                'Turning this off clears your existing history.',
+                'Beim Deaktivieren wird der bisherige Verlauf gelöscht.',
+              )}
+            </small>
           </span>
           <input
             type="checkbox"
@@ -277,42 +310,42 @@ export function Settings({
           />
         </label>
         <div className="row">
-          <span>Tresor bei Inaktivität sperren</span>
+          <span>{t('Lock vault when idle', 'Tresor bei Inaktivität sperren')}</span>
           <select
-            aria-label="Tresor bei Inaktivität sperren"
+            aria-label={t('Lock vault when idle', 'Tresor bei Inaktivität sperren')}
             value={prefs.autoLock}
             onChange={(e) => patch({ autoLock: +e.target.value })}
           >
             {[1, 5, 15, 30, 60].map((v) => (
               <option key={v} value={v}>
-                Nach {v} Min.
+                {t('After ' + v + ' min', 'Nach ' + v + ' Min.')}
               </option>
             ))}
           </select>
         </div>
       </section>
       <button className="btn" onClick={() => set(defaults)}>
-        Standardwerte wiederherstellen
+        {t('Restore defaults', 'Standardwerte wiederherstellen')}
       </button>
     </div>
   )
 }
 export function Shortcuts({ close }: { close: () => void }) {
   return (
-    <Modal title="Tastenkürzel" icon={Keyboard} close={close}>
+    <Modal title={t('Keyboard shortcuts', 'Tastenkürzel')} icon={Keyboard} close={close}>
       <div className="shortcuts">
         {Object.entries({
-          K: 'Befehlspalette',
-          L: 'Schnellverbindung',
-          N: 'Neue Sitzung',
-          T: 'Lokales Terminal',
-          B: 'Seitenleiste umschalten',
-          F: 'Im Terminal suchen',
-          D: 'Terminal teilen',
-          W: 'Aktiven Tab schließen',
-          ',': 'Einstellungen',
-          '1–9': 'Zum Tab wechseln',
-          '+ / −': 'Schrift vergrößern oder verkleinern',
+          K: t('Command palette', 'Befehlspalette'),
+          L: t('Quick connect', 'Schnellverbindung'),
+          N: t('New session', 'Neue Sitzung'),
+          T: t('Local terminal', 'Lokales Terminal'),
+          B: t('Toggle sidebar', 'Seitenleiste umschalten'),
+          F: t('Find in terminal', 'Im Terminal suchen'),
+          D: t('Split terminal', 'Terminal teilen'),
+          W: t('Close active tab', 'Aktiven Tab schließen'),
+          ',': t('Settings', 'Einstellungen'),
+          '1–9': t('Switch to tab', 'Zum Tab wechseln'),
+          '+ / −': t('Increase or decrease font size', 'Schrift vergrößern oder verkleinern'),
         }).map(([k, v]) => (
           <div key={k}>
             <span>{v}</span>
@@ -341,14 +374,14 @@ export function Palette({ choices, close }: { choices: Choice[]; close: () => vo
     document.querySelector('.choices .chosen')?.scrollIntoView({ block: 'nearest' })
   }, [index])
   return (
-    <Modal title="Sitzungen und Befehle" icon={Search} close={close}>
+    <Modal title={t('Sessions and commands', 'Sitzungen und Befehle')} icon={Search} close={close}>
       <div className="stack">
         <input
           type="text"
           role="searchbox"
-          aria-label="Sitzungen und Befehle suchen"
+          aria-label={t('Search sessions and commands', 'Sitzungen und Befehle suchen')}
           autoFocus
-          placeholder="Suchen …"
+          placeholder={t('Search…', 'Suchen …')}
           value={q}
           onChange={(e) => {
             set(e.target.value)
@@ -376,7 +409,7 @@ export function Palette({ choices, close }: { choices: Choice[]; close: () => vo
               <small className="truncate">{hint}</small>
             </button>
           ))}
-          {!results.length && <p>Keine Treffer</p>}
+          {!results.length && <p>{t('No matches', 'Keine Treffer')}</p>}
         </div>
       </div>
     </Modal>
@@ -396,7 +429,7 @@ export function Broadcast({
     [execute, setExecute] = useState(false)
   const { busy, error, run } = useTask()
   return (
-    <Modal title="An mehrere Terminals senden" close={close}>
+    <Modal title={t('Send to multiple terminals', 'An mehrere Terminals senden')} close={close}>
       <form
         className="stack"
         onSubmit={(e) => {
@@ -407,7 +440,12 @@ export function Broadcast({
           })
         }}
       >
-        <p>Wähle die Ziele für diese einzelne Eingabe. Jedes Terminal erhält denselben Text.</p>
+        <p>
+          {t(
+            'Choose the terminals for this message. Each one receives the same text.',
+            'Wähle die Ziele für diese einzelne Eingabe. Jedes Terminal erhält denselben Text.',
+          )}
+        </p>
         <div className="picklist">
           {tabs.map((t) => (
             <label className="check" key={t.id}>
@@ -416,7 +454,7 @@ export function Broadcast({
                 checked={ids.includes(t.id)}
                 onChange={(e) => set(e.target.checked ? [...ids, t.id] : ids.filter((id) => id !== t.id))}
               />
-              {t.title || t.profile.name}
+              {tabTitle(t)}
               <small>{t.profile.id === t.id ? '' : t.id.slice(0, 6)}</small>
             </label>
           ))}
@@ -427,12 +465,14 @@ export function Broadcast({
         </label>
         <label className="check">
           <input type="checkbox" checked={execute} onChange={(e) => setExecute(e.target.checked)} />
-          Mit Eingabetaste ausführen
+          {t('Press Enter after sending', 'Mit Eingabetaste ausführen')}
         </label>
         <Notice>{error}</Notice>
         <button disabled={!ids.length || busy} className={'btn ' + (execute ? 'redbtn' : 'primary')}>
           <Check />
-          An {ids.length} Terminal(s) senden
+          {ids.length === 1
+            ? t('Send to 1 terminal', 'An 1 Terminal senden')
+            : t('Send to ' + ids.length + ' terminals', 'An ' + ids.length + ' Terminals senden')}
         </button>
       </form>
     </Modal>
