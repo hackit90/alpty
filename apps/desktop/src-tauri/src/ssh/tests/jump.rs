@@ -442,6 +442,7 @@ async fn multiple_hops_verify_in_order_and_recheck_each_route_prefix() -> Result
     assert_eq!(chain.counts(), [3, 2, 1]);
     let shell = session(&state, &opened.id).unwrap();
     assert_eq!(shell.gateways.len(), 2);
+    assert!(shell.route.iter().map(|peer| &peer.fingerprint).eq(&keys));
     let (observer, mut sftp_events) = terminal();
     let sftp = chain
         .login(&state, &[], Some(Output::Sftp(observer.events)))

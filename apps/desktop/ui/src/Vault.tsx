@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Check,
   Copy,
@@ -6,15 +6,70 @@ import {
   KeyRound,
   LockKeyhole,
   Pencil,
+  RotateCw,
   Plus,
   RefreshCw,
   ShieldCheck,
   Trash2,
   UnlockKeyhole,
 } from 'lucide-react'
-import { invoke, vaultEntryDelete, vaultEntryList, vaultEntrySave, type VaultEntry } from './api'
+import { invoke, vaultEntryDelete, vaultEntryList, vaultEntrySave, vaultLock, type VaultEntry } from './api'
 import { Busy, Empty, IconBtn, Modal, Notice, PageHead, native, useTask } from './common'
 import { t, uiError } from './i18n'
+
+// The native vault also expires when this WebView is suspended. A status
+// poll or a focus event must never prolong the lifetime of a credential.
+export function useVaultTimeout(
+  unlocked: boolean,
+  minutes: number,
+  onLock: () => void,
+  report: (error: unknown) => void,
+) {
+  const locked = useRef(onLock)
+  locked.current = onLock
+  useEffect(() => {
+    if (!native || !unlocked) return
+    let stopped = false
+    let sent = -Infinity
+    const duration = [1, 5, 15, 30, 60].includes(minutes) ? minutes : 15
+    const check = (active: boolean) => {
+      if (stopped) return
+      invoke<boolean>('vault_activity', { minutes: duration, active })
+        .then((open) => {
+          if (!stopped && open === false) {
+            stopped = true
+            locked.current()
+          }
+        })
+        .catch((error) => {
+          if (stopped) return
+          stopped = true
+          locked.current()
+          void vaultLock().catch(report)
+          report(error)
+        })
+    }
+    const status = () => check(false)
+    const input = (event: Event) => {
+      if (!event.isTrusted || performance.now() - sent < 500) return
+      sent = performance.now()
+      check(true)
+    }
+    const events = ['keydown', 'pointerdown', 'wheel']
+    events.forEach((event) => window.addEventListener(event, input, true))
+    window.addEventListener('focus', status)
+    document.addEventListener('visibilitychange', status)
+    const timer = window.setInterval(status, 2000)
+    status()
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+      window.removeEventListener('focus', status)
+      document.removeEventListener('visibilitychange', status)
+      events.forEach((event) => window.removeEventListener(event, input, true))
+    }
+  }, [unlocked, minutes, report])
+}
 
 type VaultProps = {
   unlocked: boolean
@@ -160,6 +215,7 @@ function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
 function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
   const [entries, setEntries] = useState<VaultEntry[]>([])
   const [editor, setEditor] = useState<Editor>()
+  const [changing, setChanging] = useState(false)
   const [key, setKey] = useState<PublicKey>()
   const [search, setSearch] = useState('')
   const { busy, error, run } = useTask()
@@ -185,6 +241,10 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
         title={t('Vault', 'Tresor')}
         description={t('Locally encrypted credentials', 'Lokal verschlüsselte Zugangsdaten')}
       >
+        <button className="btn" onClick={() => setChanging(true)} disabled={busy}>
+          <RotateCw />
+          {t('Change password', 'Passwort ändern')}
+        </button>
         <button className="btn" onClick={() => run(lock)} disabled={busy}>
           <LockKeyhole />
           {t('Lock', 'Sperren')}
@@ -286,9 +346,90 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
           )
         )}
       </div>
+      {changing && (
+        <ChangePassword
+          close={() => setChanging(false)}
+          done={() => {
+            setChanging(false)
+            notify(t('Master password changed.', 'Master-Passwort geändert.'))
+          }}
+        />
+      )}
       {editor && <EntryDialog editor={editor} close={() => setEditor(undefined)} done={saved} />}
       {key && <PublicKeyDialog value={key.public_key} close={() => setKey(undefined)} notify={notify} />}
     </>
+  )
+}
+
+function ChangePassword({ close, done }: { close: () => void; done: () => void }) {
+  const { busy, error, run } = useTask()
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    void run(async () => {
+      const data = new FormData(form)
+      const currentPassword = String(data.get('current') || '')
+      const newPassword = String(data.get('next') || '')
+      if (newPassword !== data.get('confirm')) {
+        form.querySelector<HTMLInputElement>('[name=confirm]')?.select()
+        throw uiError('Passwords do not match.', 'Die Passwörter stimmen nicht überein.')
+      }
+      if (currentPassword === newPassword) {
+        form.querySelector<HTMLInputElement>('[name=next]')?.select()
+        throw uiError('Choose a different master password.', 'Wähle ein anderes Master-Passwort.')
+      }
+      form.reset()
+      await invoke('vault_change_password', { currentPassword, newPassword })
+      done()
+    })
+  }
+
+  return (
+    <Modal
+      title={t('Change master password', 'Master-Passwort ändern')}
+      icon={LockKeyhole}
+      close={() => {
+        if (!busy) close()
+      }}
+    >
+      <form className="stack" onSubmit={submit}>
+        <label>
+          {t('Current master password', 'Aktuelles Master-Passwort')}
+          <input
+            autoFocus
+            type="password"
+            name="current"
+            required
+            autoComplete="current-password"
+            disabled={busy}
+          />
+        </label>
+        <label>
+          {t('New master password', 'Neues Master-Passwort')}
+          <input type="password" name="next" required autoComplete="new-password" disabled={busy} />
+        </label>
+        <label>
+          {t('Confirm new master password', 'Neues Master-Passwort bestätigen')}
+          <input type="password" name="confirm" required autoComplete="new-password" disabled={busy} />
+        </label>
+        <p className="hint">
+          {t(
+            'You’ll need the new password to unlock this vault. Older backups still require their original password.',
+            'Zum Entsperren brauchst du künftig das neue Passwort. Ältere Sicherungen benötigen weiterhin ihr ursprüngliches Passwort.',
+          )}
+        </p>
+        <Notice>{error}</Notice>
+        <div className="bottom">
+          <button type="button" className="btn" disabled={busy} onClick={close}>
+            {t('Cancel', 'Abbrechen')}
+          </button>
+          <button className="btn primary" disabled={busy}>
+            {busy ? <Busy /> : <Check />}
+            {t('Change password', 'Passwort ändern')}
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 
@@ -349,7 +490,11 @@ function EntryDialog({
     const username = String(data.get('username') || '').trim() || null
     if (!label) throw uiError('Enter a name.', 'Bitte einen Namen angeben.')
     if (generate) {
-      const key = await invoke<PublicKey>('vault_generate_key', { label, username })
+      const key = await invoke<PublicKey>('vault_generate_key', {
+        label,
+        username,
+        algorithm: data.get('algorithm'),
+      })
       done(t('Key saved to vault.', 'Schlüssel im Tresor gespeichert.'), key)
       return
     }
@@ -386,7 +531,7 @@ function EntryDialog({
         {editor.mode === 'add' && (
           <label>
             {t('Type', 'Typ')}
-            <select value={kind} onChange={(e) => setKind(e.target.value)}>
+            <select disabled={busy} value={kind} onChange={(e) => setKind(e.target.value)}>
               <option value="password">{t('Password', 'Passwort')}</option>
               <option value="ssh_key">{t('Import SSH key', 'SSH-Schlüssel importieren')}</option>
               <option value="generate">{t('Generate SSH key', 'SSH-Schlüssel erzeugen')}</option>
@@ -400,21 +545,40 @@ function EntryDialog({
             required
             name="label"
             autoComplete="off"
+            disabled={busy}
             defaultValue={entry?.label}
             placeholder={t('e.g. Home server', 'z. B. Heimserver')}
           />
         </label>
         <label>
           {t('Username (optional)', 'Benutzername (optional)')}
-          <input name="username" autoComplete="off" defaultValue={entry?.username} />
+          <input name="username" autoComplete="off" disabled={busy} defaultValue={entry?.username} />
         </label>
         {generate ? (
-          <div className="hint">
-            {t(
-              'The private Ed25519 key stays in the vault. You can copy the public key once it is generated.',
-              'Der private Ed25519-Schlüssel bleibt im Tresor. Den öffentlichen Schlüssel kannst du anschließend kopieren.',
-            )}
-          </div>
+          <>
+            <label>
+              {t('Key type', 'Schlüsseltyp')}
+              <select name="algorithm" disabled={busy} defaultValue="ed25519">
+                <option value="ed25519">Ed25519</option>
+                <option value="ecdsa-p256">ECDSA P-256</option>
+                <option value="ecdsa-p384">ECDSA P-384</option>
+                <option value="ecdsa-p521">ECDSA P-521</option>
+                <option value="rsa3072">RSA 3072</option>
+                <option value="rsa4096">RSA 4096</option>
+              </select>
+            </label>
+            <div className="hint" role="status">
+              {busy
+                ? t(
+                    'Generating your key. RSA can take a moment.',
+                    'Schlüssel wird erzeugt. RSA kann etwas dauern.',
+                  )
+                : t(
+                    'The private key stays in the vault. You can copy the public key when it’s ready.',
+                    'Der private Schlüssel bleibt im Tresor. Den öffentlichen Schlüssel kannst du anschließend kopieren.',
+                  )}
+            </div>
+          </>
         ) : importing ? (
           <>
             <label>

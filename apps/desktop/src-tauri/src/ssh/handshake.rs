@@ -70,7 +70,28 @@ pub(super) enum Handshake {
     Ready(Verified),
 }
 
+fn keepalive(seconds: Option<u16>) -> Result<Option<Duration>> {
+    match seconds.unwrap_or(15) {
+        0 => Ok(None),
+        n @ 1..=300 => Ok(Some(Duration::from_secs(n.into()))),
+        _ => bail!(ui_text(
+            "Invalid SSH keepalive interval.",
+            "Ungültiges SSH-Keepalive-Intervall."
+        )),
+    }
+}
+
+#[test]
+fn keepalive_defaults_disabled_and_limits() -> Result<()> {
+    assert_eq!(keepalive(None)?, Some(Duration::from_secs(15)));
+    assert_eq!(keepalive(Some(0))?, None);
+    assert_eq!(keepalive(Some(300))?, Some(Duration::from_secs(300)));
+    assert!(keepalive(Some(301)).is_err());
+    Ok(())
+}
+
 struct Step<'a> {
+    keepalive: Option<Duration>,
     previous: Option<&'a Transport>,
     endpoint: String,
     hop: Option<usize>,
@@ -121,7 +142,7 @@ async fn verify(
         lifetime: Some(lifetime),
     };
     let config = Arc::new(client::Config {
-        keepalive_interval: Some(Duration::from_secs(15)),
+        keepalive_interval: step.keepalive,
         keepalive_max: 3,
         nodelay: true,
         ..Default::default()
@@ -233,8 +254,10 @@ pub(super) async fn open(
     username: &str,
     approved: Option<String>,
     jump: Option<JumpRoute<Jump>>,
-) -> Result<(Handshake, Vec<Transport>)> {
+    keepalive_secs: Option<u16>,
+) -> Result<(Handshake, Vec<Transport>, Vec<tunnel::Peer>)> {
     let host = validate(host, port, username)?;
+    let keepalive = keepalive(keepalive_secs)?;
     let target_key = trust::endpoint(host, port);
     let route = jump.map(|route| route.0).unwrap_or_default();
     // Validate the complete request before opening any connection. A malformed
@@ -247,6 +270,7 @@ pub(super) async fn open(
     )?;
 
     let mut handles = Vec::with_capacity(route.len());
+    let mut peers = Vec::with_capacity(route.len() + 1);
     let mut prefix = String::new();
     for (index, mut jump) in route.into_iter().enumerate() {
         let fingerprint = jump.trust_fingerprint.take();
@@ -259,6 +283,7 @@ pub(super) async fn open(
             jump.port,
             fingerprint,
             Step {
+                keepalive,
                 previous: handles.last(),
                 endpoint: prefix.clone(),
                 hop: Some(index),
@@ -267,7 +292,7 @@ pub(super) async fn open(
         .await
         .with_context(|| hop_label(index, &endpoint))?;
         let Handshake::Ready(mut verified) = handshake else {
-            return Ok((handshake, Vec::new()));
+            return Ok((handshake, Vec::new(), Vec::new()));
         };
         let auth = Credentials {
             agent: jump
@@ -297,6 +322,11 @@ pub(super) async fn open(
             ))
         })
         .with_context(|| hop_label(index, &endpoint))?;
+        peers.push(tunnel::Peer {
+            endpoint,
+            username: jump.username,
+            fingerprint: verified.result.fingerprint,
+        });
         handles.push(verified.handle);
     }
 
@@ -306,11 +336,19 @@ pub(super) async fn open(
         port,
         approved,
         Step {
+            keepalive,
             previous: handles.last(),
             endpoint: routed(target_key, &prefix),
             hop: None,
         },
     )
     .await?;
-    Ok((target, handles))
+    if let Handshake::Ready(verified) = &target {
+        peers.push(tunnel::Peer {
+            endpoint: trust::endpoint(host, port),
+            username: username.to_owned(),
+            fingerprint: verified.result.fingerprint.clone(),
+        });
+    }
+    Ok((target, handles, peers))
 }

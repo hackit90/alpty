@@ -1,3 +1,6 @@
+import { useWorkspace, Restored, TabActions, type Layout } from './Workspace'
+import { Parameters } from './ParameterDialog'
+import { parameterNames } from './parameters'
 import Macros, { labelFor, type Operation } from './Macros'
 import MacroDock from './MacroDock'
 import { logoSrc } from './Marks'
@@ -13,6 +16,7 @@ import {
   Check,
   Clock3,
   Columns2,
+  LayoutGrid,
   CopyPlus,
   FileUp,
   House,
@@ -45,7 +49,7 @@ import DesktopPane from './DesktopPane'
 import TerminalPane, { type PaneHandle } from './TerminalPane'
 import Tunnels from './Tunnels'
 import Network from './Network'
-import Vault from './Vault'
+import Vault, { useVaultTimeout } from './Vault'
 import Playback from './Playback'
 import { language, subscribeLanguage, t as tr } from './i18n'
 import { LanguagePicker, ThemeSwitch } from './ThemePicker'
@@ -102,9 +106,18 @@ export default function App() {
   const [tabs, setTabs] = useState<Connection[]>([]),
     [active, activate] = useState('')
   const [split, group] = useState<string[]>([]),
-    [vertical, stack] = useState(false)
+    [layout, stack] = useState<Layout>('auto')
   const [picked, pick] = useState<string[]>([]),
-    [stacked, orient] = useState(false)
+    [preset, orient] = useState<Layout>('auto')
+  const [loaded, setLoaded] = useState(false)
+  const [options, tabMenu] = useState<string>()
+  const optionTab = tabs.find((tab) => tab.id === options)
+  useWorkspace(!!prefs.restore, profiles, loaded, { tabs, active, layout, split }, (v) => {
+    setTabs(v.tabs)
+    activate(v.active)
+    group(v.split)
+    stack(v.layout)
+  })
   const [toast, message] = useState('')
   const [renaming, rename] = useState<Connection>()
   const openTabs = useRef(tabs)
@@ -121,14 +134,37 @@ export default function App() {
     document.documentElement.lang = locale
     if (native) api.invoke('set_ui_language', { language: locale }).catch(report)
   }, [locale, report])
-  const reload = useCallback(async () => setProfiles(await api.sessionList()), [])
+  const reload = useCallback(async () => {
+    const updated = await api.sessionList()
+    setProfiles(updated)
+    setLoaded(true)
+    // Refresh idle tabs by profile ID. Never change a live connection in place.
+    const saved = new Map([local, ...updated].map((p) => [p.id, p]))
+    const obsolete = new Set(
+      openTabs.current.filter((t) => t.dormant && !saved.has(t.profile.id)).map((t) => t.id),
+    )
+    const kept = openTabs.current.filter((t) => !obsolete.has(t.id))
+    if (obsolete.size) {
+      group((ids) => {
+        const valid = ids.filter((id) => !obsolete.has(id))
+        return valid.length >= 2 ? valid : []
+      })
+      activate((id) => (obsolete.has(id) ? kept[0]?.id || '' : id))
+      if (!kept.length) show((prev) => (prev === 'terminals' ? 'home' : prev))
+    }
+    setTabs((prev) =>
+      prev
+        .filter((t) => !obsolete.has(t.id))
+        .map((t) => (t.dormant ? { ...t, profile: saved.get(t.profile.id) ?? t.profile } : t)),
+    )
+  }, [])
   const refresh = useCallback(async () => setSnippets(await api.snippetList()), [])
   const lock = useCallback(async () => {
     await api.vaultLock()
     setUnlocked(false)
   }, [])
   const unlock = async (pw: string) => {
-    await api.vaultUnlock(pw)
+    await api.vaultUnlock(pw, prefs.autoLock ?? 15)
     setUnlocked(true)
   }
   const current = tabs.find((t) => t.id === active)
@@ -164,29 +200,15 @@ export default function App() {
     q.addEventListener('change', change)
     return () => q.removeEventListener('change', change)
   }, [])
-  useEffect(() => {
-    if (!unlocked) return
-    let idle = Date.now()
-    const check = () => {
-      if (Date.now() - idle >= prefs.autoLock * 60000)
-        lock()
-          .then(() => notify(tr('Vault locked automatically.', 'Tresor automatisch gesperrt.')))
-          .catch(report)
-    }
-    const reset = () => {
-      check()
-      idle = Date.now()
-    }
-    const events = ['keydown', 'pointerdown', 'wheel']
-    events.forEach((e) => window.addEventListener(e, reset, true))
-    const interval = setInterval(check, 5000)
-    window.addEventListener('focus', check)
-    return () => {
-      clearInterval(interval)
-      window.removeEventListener('focus', check)
-      events.forEach((e) => window.removeEventListener(e, reset, true))
-    }
-  }, [prefs.autoLock, unlocked, lock, notify, report])
+  useVaultTimeout(
+    unlocked,
+    prefs.autoLock,
+    () => {
+      setUnlocked(false)
+      notify(tr('Vault locked automatically.', 'Tresor automatisch gesperrt.'))
+    },
+    report,
+  )
   useEffect(() => {
     if (page === 'terminals')
       document.getElementById('tab-' + active)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -261,8 +283,16 @@ export default function App() {
     while (tabs.some((t) => tabTitle(t) === p.name + ' ' + number)) number++
     const old = tabs.find((t) => t.id === replace)
     const ordinal = old ? old.ordinal : duplicates.length ? number : undefined
-    const next: Connection = { id, profile: p, title: old?.title, ordinal, credentials: c, state: 'opening' }
-    setTabs((prev) => [...prev.filter((t) => t.id !== replace), next])
+    const next: Connection = {
+      id,
+      profile: p,
+      title: old?.title,
+      label: old?.label,
+      ordinal,
+      credentials: c,
+      state: 'opening',
+    }
+    setTabs((prev) => (old ? prev.map((t) => (t.id === replace ? next : t)) : [...prev, next]))
     if (add && active) group([...(split.length ? split : [active]), id])
     else if (replace && split.includes(replace)) group(split.map((key) => (key === replace ? id : key)))
     else group([])
@@ -363,12 +393,18 @@ export default function App() {
   }
   const splitOptions = () => {
     pick(split.length ? split : [active])
-    orient(vertical)
+    orient(layout)
     modal('split')
   }
-  const paste = (text: string) => {
+  const [template, fill] = useState<{ text: string; id: string; backend: string; label: string }>()
+  const paste = (text: string, reviewed = false) => {
     const original = current?.backendId
     if (!original) return
+    if (!reviewed && parameterNames([text]).length) {
+      close()
+      fill({ text, id: active, backend: original, label: labelFor(current) })
+      return
+    }
     show('terminals')
     close()
     requestAnimationFrame(() => {
@@ -489,13 +525,15 @@ export default function App() {
   const columns =
     shown.length < 2
       ? 1
-      : shown.length === 2 && vertical
-        ? 1
-        : shown.length <= 4
-          ? 2
-          : shown.length <= 6
-            ? 3
-            : 4
+      : layout === 'stack'
+        ? Math.ceil(shown.length / 3)
+        : layout === 'columns'
+          ? Math.min(4, shown.length)
+          : shown.length <= 4
+            ? 2
+            : shown.length <= 6
+              ? 3
+              : 4
   const snip = (
     <Snippets
       refresh={refresh}
@@ -606,11 +644,18 @@ export default function App() {
                     onDoubleClick={() => rename(t)}
                     onContextMenu={(e) => {
                       e.preventDefault()
-                      rename(t)
+                      tabMenu(t.id)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                        e.preventDefault()
+                        tabMenu(t.id)
+                      }
                     }}
                     onClick={() => select(t.id)}
                     title={tabTitle(t) + ' · ' + address(t.profile)}
                   >
+                    {t.label && <i className="tab-label" style={{ background: 'var(--' + t.label + ')' }} />}
                     <ProtocolIcon type={t.profile.session.type} size={15} />
                     <span className="truncate">{tabTitle(t)}</span>
                     {t.activity && (
@@ -704,12 +749,14 @@ export default function App() {
             />
           )}
           {page === 'macros' && (
-            <Macros tabs={terminals} active={active} notify={notify} start={startMacro} />
+            <Macros snippets={snippets} tabs={terminals} active={active} notify={notify} start={startMacro} />
           )}
           {page === 'snippets' && snip}
           {page === 'playback' && <Playback prefs={prefs} light={light} />}
           {page === 'network' && <Network />}
-          {page === 'tunnels' && <Tunnels tabs={tabs} connect={() => create('ssh')} />}
+          {page === 'tunnels' && (
+            <Tunnels tabs={tabs} profiles={profiles} connect={(p) => (p ? open(p) : create('ssh'))} />
+          )}
           {page === 'vault' && <Vault unlocked={unlocked} unlock={unlock} lock={lock} notify={notify} />}
           {page === 'settings' && (
             <Settings
@@ -728,7 +775,17 @@ export default function App() {
             style={{ gridTemplateColumns: 'repeat(' + columns + ',minmax(0,1fr))' }}
           >
             {tabs.map((t) =>
-              ['rdp', 'vnc'].includes(t.profile.session.type) ? (
+              t.dormant ? (
+                shown.includes(t.id) && (
+                  <Restored
+                    key={t.id}
+                    tab={t}
+                    active={t.id === active}
+                    select={() => activate(t.id)}
+                    connect={() => open(t.profile, t.id)}
+                  />
+                )
+              ) : ['rdp', 'vnc'].includes(t.profile.session.type) ? (
                 <DesktopPane
                   key={t.id}
                   tab={t}
@@ -794,7 +851,7 @@ export default function App() {
               )
             }
             focus={() => handles.current.get(operation.target.tab)?.focus()}
-            write={async (data, signal) => {
+            write={async (data, signal, waitFor) => {
               const { tab, backend } = operation.target
               const handle = handles.current.get(tab)
               if (
@@ -805,7 +862,7 @@ export default function App() {
                 )
               )
                 throw Error(tr('Session changed.', 'Sitzung hat sich geändert.'))
-              await handle.write(data, signal)
+              await handle.write(data, signal, waitFor)
             }}
             close={(message) => {
               operate(undefined)
@@ -926,6 +983,18 @@ export default function App() {
           ]}
         />
       )}
+      {template && (
+        <Parameters
+          lines={[template.text]}
+          target={template.label}
+          ready={active === template.id && current?.backendId === template.backend}
+          close={() => fill(undefined)}
+          apply={([text]) => {
+            fill(undefined)
+            paste(text, true)
+          }}
+        />
+      )}
       {overlay === 'snippets' && (
         <Modal title={tr('Paste into terminal', 'Ins Terminal einfügen')} icon={Braces} close={close} wide>
           {snip}
@@ -949,19 +1018,23 @@ export default function App() {
         <Modal title={tr('Split view', 'Ansicht teilen')} icon={Columns2} close={close}>
           <div className="stack">
             <div className="segments">
-              <button className={!stacked ? 'active' : ''} onClick={() => orient(false)}>
+              <button className={preset === 'auto' ? 'active' : ''} onClick={() => orient('auto')}>
+                <LayoutGrid />
+                {tr('Grid', 'Raster')}
+              </button>
+              <button className={preset === 'columns' ? 'active' : ''} onClick={() => orient('columns')}>
                 <Columns2 />
                 {tr('Side by side', 'Nebeneinander')}
               </button>
-              <button className={stacked ? 'active' : ''} onClick={() => orient(true)}>
+              <button className={preset === 'stack' ? 'active' : ''} onClick={() => orient('stack')}>
                 <Rows2 />
                 {tr('Stacked', 'Untereinander')}
               </button>
             </div>
             <p>
               {tr(
-                'Select up to eight tabs. Three or more tabs open in a grid.',
-                'Bis zu acht Tabs auswählen. Ab drei Tabs wird ein Raster verwendet.',
+                'Select up to eight tabs. Use up to four columns or three rows.',
+                'Bis zu acht Tabs auswählen. Maximal vier Spalten oder drei Zeilen.',
               )}
             </p>
             <div className="picklist">
@@ -985,7 +1058,7 @@ export default function App() {
                 disabled={!picked.length || picked.length >= 8}
                 onClick={() => {
                   close()
-                  stack(stacked)
+                  stack(preset)
                   const id = sessionId()
                   setTabs((ts) => [...ts, { id, profile: local, ordinal: ts.length + 1, state: 'opening' }])
                   group([...picked, id])
@@ -1000,7 +1073,7 @@ export default function App() {
                 className="btn primary"
                 disabled={!picked.length || picked.length > 8}
                 onClick={() => {
-                  stack(stacked)
+                  stack(preset)
                   group(picked.length > 1 ? picked : [])
                   activate(picked[0])
                   show('terminals')
@@ -1013,6 +1086,27 @@ export default function App() {
             </div>
           </div>
         </Modal>
+      )}
+      {optionTab && (
+        <TabActions
+          tab={optionTab}
+          total={tabs.length}
+          index={tabs.indexOf(optionTab)}
+          close={() => tabMenu(undefined)}
+          rename={() => rename(optionTab)}
+          duplicate={() => open(optionTab.profile)}
+          remove={() => requestClose(optionTab.id)}
+          move={(delta) =>
+            setTabs((prev) => {
+              const index = prev.findIndex((t) => t.id === optionTab.id)
+              if (index < 0 || !prev[index + delta]) return prev
+              const next = [...prev]
+              next.splice(index + delta, 0, ...next.splice(index, 1))
+              return next
+            })
+          }
+          color={(label) => setTabs((prev) => prev.map((t) => (t.id === optionTab.id ? { ...t, label } : t)))}
+        />
       )}
       {renaming && (
         <Modal title={tr('Rename tab', 'Tab umbenennen')} close={() => rename(undefined)}>

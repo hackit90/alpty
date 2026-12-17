@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use crate::{SessionKind, SessionProfile};
 
 mod putty;
+mod xml;
 
 pub const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
 
@@ -20,6 +21,7 @@ pub enum ImportWarning {
     TlsTunnel,
     StartupCommand,
     IdentityFile,
+    OmittedFields,
 }
 
 /// Unsupported records can be shown in the preview but cannot be deserialized
@@ -139,11 +141,14 @@ impl From<ImportedSession> for SessionProfile {
                 stop_bits: "1".into(),
                 parity: "none".into(),
                 flow_control: None,
+                eol: None,
             },
             Telnet { host, port } => SessionKind::Telnet { host, port },
         };
         SessionProfile {
             reconnect: None,
+            keepalive_secs: None,
+            retry_secs: None,
             gateway: None,
             id: String::new(),
             name: item.name,
@@ -233,6 +238,8 @@ pub fn preview(content: &str, format: &str) -> Result<Vec<ImportPreview>, String
     }
     let content = content.trim_start_matches('\u{feff}');
     let sessions = match format {
+        "xml" => return xml::preview(content),
+        "auto" if content.trim_start().starts_with('<') => return xml::preview(content),
         "mobaxterm" => return Ok(preview_bookmarks(content)),
         "openssh" => parse_openssh(content),
         "putty" => putty::parse(content),

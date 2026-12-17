@@ -95,6 +95,7 @@ struct Endpoint {
     port: u16,
     username: String,
     password: Zeroizing<String>,
+    vault: Option<(Arc<crate::vault::VaultSlot>, String)>,
     auto_reconnect: bool,
     keyboard_layout: u32,
     width: u16,
@@ -255,12 +256,14 @@ impl Drop for Client {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn rdp_open(
+    app: State<'_, crate::AppState>,
     state: State<'_, Sessions>,
     id: String,
     host: String,
     port: u16,
     username: String,
-    password: String,
+    password: Option<String>,
+    vault_id: Option<String>,
     auto_reconnect: Option<bool>,
     keyboard_layout: Option<u32>,
     width: u16,
@@ -268,7 +271,14 @@ pub fn rdp_open(
     on_event: Channel<Event>,
     on_frame: Channel<Response>,
 ) -> Result<(), String> {
-    let password = Zeroizing::new(password);
+    if password.is_some() == vault_id.is_some() {
+        return Err(ui_text(
+            "Choose a single RDP password source.",
+            "Wähle eine einzelne RDP-Passwortquelle.",
+        )
+        .into());
+    }
+    let password = Zeroizing::new(password.unwrap_or_default());
     let host = host_name(host.trim(), port)
         .map_err(|_| ui_text("Invalid RDP address.", "Ungültige RDP-Adresse."))?
         .to_owned();
@@ -284,6 +294,7 @@ pub fn rdp_open(
         || username.chars().any(char::is_control)
         || username.starts_with('\\')
         || username.ends_with('\\')
+        || (vault_id.is_none() && password.is_empty())
         || password.len() > 4096
         || password.contains('\0')
     {
@@ -298,6 +309,7 @@ pub fn rdp_open(
         port,
         username,
         password,
+        vault: vault_id.map(|id| (app.vault.clone(), id)),
         auto_reconnect: auto_reconnect.unwrap_or(false),
         keyboard_layout,
         width: width.clamp(800, 2560) & !3,

@@ -1,8 +1,14 @@
-# Alpine Ty 0.6.0 im Alltag
+# Alpine Ty 0.7.0 im Alltag
 
 ## Sprache wählen
 
 Alpine Ty startet standardmäßig auf Englisch. Wähle oben im Sprachmenü **Deutsch** oder öffne **Settings → Language → Deutsch**. Offene Terminals und deine Eingaben bleiben erhalten. Alpine Ty merkt sich die Auswahl auf diesem Gerät. Shell-Ausgaben, Servermeldungen und selbst vergebene Namen bleiben im Original.
+
+## Neuerungen in 0.7.0
+
+- **Tabs** lassen sich per Rechtsklick oder mit **Umschalt+F10** verschieben, benennen, markieren und duplizieren. Aktiviere unter **Einstellungen → Sitzungen und Sicherheit** die Wiederherstellung. Beim nächsten Start öffnet Alpine Ty bis zu 128 lokale Tabs und gespeicherte Profile offline. Jeder Tab benötigt eine neue Verbindung. Reihenfolge, Namen und Aufteilung bleiben gespeichert. Bildschirminhalte und Prozesse werden verworfen.
+- **Seriell** aktualisiert die Geräteliste im Dialog. Wähle CR, LF oder CR+LF als Zeilenende für Enter. **Break senden** fragt vor dem 250-ms-Signal nach.
+- **Importieren** unterstützt zusätzlich ein [XML-Austauschformat](Migration.md#session-xml). Namenskonflikte im gleichen Ordner erfordern eine Einzelbestätigung. Das bestehende Profil bleibt erhalten.
 
 ## Umstieg von Alpty
 
@@ -37,7 +43,7 @@ Im Windows-Terminal ergänzt du bei einfachen Strg-Kürzeln die Umschalttaste. S
 - **Importieren** liest MobaXterm-Lesezeichen aus .mxtsessions, .moba und .ini, PuTTY-Sitzungen aus .reg sowie einfache, explizite Host-Einträge aus einer OpenSSH-Konfiguration. Wähle die gewünschten Profile in der Vorschau. Die Vorschau zeigt erkannte MobaXterm-Optionen, die Alpine Ty auslässt. Dazu zählen Gateways, Proxys, TLS-Tunnel, Startbefehle und Schlüsselpfade. Einträge mit Warnung musst du einzeln auswählen. Nicht unterstützte Protokolle sind gesperrt. Kennwörter, automatisierte Anmeldeskripte und externe Include-Dateien werden nicht übernommen.
 - Prüfe die ursprüngliche Route auch bei Einträgen ohne Warnung. Ein aus MobaXterm importiertes Profil spricht den Zielhost direkt an. Richte alle erforderlichen SSH Jump Hosts vor der ersten Verbindung von Hand ein. Lass Einträge abgewählt, wenn du die benötigte Route nicht nachbilden kannst. [Vergleich und Umstieg](Migration.md)
 - Unter **Sitzungen → Exportieren** erstellst du eine JSON-Sicherung ohne Tresorverweise und ohne automatische Wiederverbindung. Der Import fügt neue Profile mit eigenen IDs hinzu. Exakte Duplikate werden übersprungen.
-- Im **Tresor** kannst du Passwörter hinterlegen, Schlüssel aus OpenSSH-, PEM- oder PPK-Dateien übernehmen und Ed25519-Schlüssel erzeugen. Im Profil wählst du danach die Anmeldeart „Tresor“. Einmalig eingegebene Passwörter und der Pfad einer separat gewählten privaten Schlüsseldatei werden nicht im Profil gespeichert. Die interaktive Anmeldung verarbeitet mehrere Serverabfragen. Eine kombinierte Anmeldung mit Schlüssel und anschließender zweiter Methode fehlt.
+- Im **Tresor** kannst du Passwörter hinterlegen, Schlüssel aus OpenSSH-, PEM- oder PPK-Dateien übernehmen und Ed25519-, ECDSA- (P-256, P-384, P-521) oder RSA-Schlüssel (3072, 4096 Bit) erzeugen. **Passwort ändern** prüft dein bisheriges Master-Passwort und verschlüsselt den Tresor neu. Die automatische Sperre arbeitet auch bei inaktiver Oberfläche. Im Profil wählst du danach die Anmeldeart „Tresor“. Einmalig eingegebene Passwörter und der Pfad einer separat gewählten privaten Schlüsseldatei werden nicht im Profil gespeichert. Die interaktive Anmeldung verarbeitet mehrere Serverabfragen. Eine kombinierte Anmeldung mit Schlüssel und anschließender zweiter Methode fehlt.
 - Der Kreis im Terminal startet eine Ausgabeaufnahme. Das Stoppsymbol öffnet den Speicherdialog. Unter **Aufnahmen** kannst du lokale .cast-Dateien abspielen. Sichtbare Ausgaben können sensible Inhalte enthalten. Nicht gespeicherte Aufnahmen gehen beim Beenden verloren.
 - **Netzwerk** bietet TCP-Ping für einen Zielport, DNS, Traceroute, Whois und lokale TCP-Verbindungen. **⌘,** öffnet die Einstellungen. **⌘B** blendet die Seitenleiste aus.
 
@@ -48,6 +54,12 @@ Im Windows-Terminal ergänzt du bei einfachen Strg-Kürzeln die Umschalttaste. S
 Über das Pulssymbol im SSH- oder X11-Tab blendest du die Systemlast über 1, 5 und 15 Minuten, den Arbeitsspeicher und die Laufzeit ein. Die Anzeige ist standardmäßig aus. Solange der Tab sichtbar ist, liest Alpine Ty alle 15 Sekunden die drei Dateien `/proc/loadavg`, `/proc/meminfo` und `/proc/uptime` über SFTP. Sind sie nicht erreichbar, pausiert die Abfrage bis zum manuellen Neuversuch.
 
 ## Dateien über SFTP übertragen
+
+**Lokalen Ordner wählen** öffnet die zweite Dateiansicht für diese Sitzung. Ziehe Dateien oder Ordner zwischen den Ansichten und bestätige das Ziel. Bei aktiver **SHA-256**-Prüfung liest Alpine Ty jede temporäre Zieldatei vor der endgültigen Umbenennung erneut. Beim Hochladen brauchst du dafür Leserechte auf dem Server und etwa doppelt so viel Datenverkehr.
+
+![Lokale und entfernte SFTP-Ansicht mit Beispieldaten](images/sftp.png)
+
+Mit **⌘A** oder **Strg+A** markierst du gefilterte Einträge. **Esc** hebt die Auswahl auf. **F2** benennt um, **Alt+Enter** öffnet die Rechte und **Entf** fordert eine Löschbestätigung an. **Rechte der Auswahl** ändert nur die markierten Einträge. Entziehst du dir Lese- oder Ordnerzugriffsrechte, musst du diese eventuell außerhalb der App wiederherstellen.
 
 Klicke im SSH-Tab auf das Ordnersymbol **SFTP-Dateien** oder starte eine eigene SFTP-Sitzung. Unter **Einstellungen → Sitzungen und Sicherheit** legst du fest, ob sich der Browser bei SSH automatisch öffnet. Mit **Dateien filtern** grenzt du die Liste im aktuellen Ordner ein.
 
@@ -79,7 +91,11 @@ Zum Ersetzen muss der Server atomisches Umbenennen unterstützen. Alpine Ty prü
 
 ## Makros aufnehmen und importieren
 
-[Zwei Beispielmakros herunterladen](https://github.com/hackit90/alpty/releases/download/v0.6.0/Alpine-Ty-0.6.0-macros.json)
+Mit `%projekt%` fragst du vor dem Einfügen eines Snippets oder Abspielen eines Makros einen Wert ab. Prüfe den vollständigen Befehl. Verwende keine Geheimnisse. Mit **Snippet einfügen** übernimmst du einen einzeiligen Baustein ohne Enter in den Makroeditor.
+
+Über das Uhrsymbol wählst du **Auf Ausgabe warten**. Der Schritt wartet bis zu 30 Sekunden auf einen genauen Texttreffer in neuer Ausgabe. Auch ein Befehlsecho kann den Treffer auslösen. Bleibt der Treffer aus, stoppt die Wiedergabe.
+
+[Zwei Beispielmakros herunterladen](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-macros.json)
 
 1. Öffne das gewünschte Terminal. Wähle **Makros**, kontrolliere die Auswahl unter **Terminal** und klicke auf **Makro aufnehmen**. Mit **⌘⇧G** bzw. **Strg+Umschalt+G** startest du direkt im aktiven Terminal.
 2. Gib im Feld **Makrobefehl** eine Zeile ein. **Senden und aufnehmen** sendet sie sofort mit Enter an das Terminal. Nur Eingaben über dieses Feld werden aufgenommen. Verwende **Pause** für Eingaben direkt im Terminal. Gib im Makrofeld keine Zugangsdaten ein.
@@ -101,7 +117,7 @@ Wähle unter **SSH-Tunnel → Neuer Tunnel** eine offene SSH-, SFTP- oder X11-Ve
 - **Entfernt** leitet einen Loopback-Port des Servers an einen Loopback-Port deines Geräts weiter. Mit Port `0` lässt du den Server den Port wählen. Auch andere Benutzer auf dem Server können ihn erreichen.
 - **Dynamisch** startet einen lokalen SOCKS5-Proxy für TCP. Verwende im Client den Benutzernamen `alpty` und das für den Tunnel gewählte Passwort mit 12 bis 255 UTF-8-Bytes.
 
-Alle Tunnel enden mit der Verbindung. Richte sie nach einem Verbindungsabbruch erneut ein.
+Wähle bei einer Verbindung mit gespeichertem Profil **Tunnel speichern**. Für lokale und entfernte Weiterleitungen kannst du die Wiederherstellung nach automatischer SSH-Wiederverbindung im selben Tab aktivieren. Das setzt dieselbe geprüfte Route voraus. In neuen Tabs öffnest du gespeicherte Tunnel von Hand. SOCKS5 verlangt bei jedem Start ein Passwort. Die Zähler zeigen die Nutzdaten seit dem Öffnen an.
 
 ## Grafische Anwendungen und Desktops
 
@@ -127,20 +143,22 @@ VNC überträgt den Desktop im klassischen Verfahren unverschlüsselt. Läuft VN
 
 ## Automatisch neu verbinden
 
-Aktiviere **Automatisch neu verbinden** im Verbindungsdialog. Nach einem Verbindungsabbruch wartet Alpine Ty vor den drei Versuchen jeweils 2, 4 und 8 Sekunden. Bei Anmeldefehlern oder geänderter Serveridentität stoppt Alpine Ty.
+Aktiviere **Automatisch neu verbinden** im Verbindungsdialog. Nach einem Verbindungsabbruch wartet Alpine Ty vor den drei Versuchen standardmäßig 2, 4 und 8 Sekunden. Unter **SSH-Zeitintervalle** stellst du die erste Wartezeit (1–60 Sekunden) und Keepalive (0–300 Sekunden, 0 deaktiviert) ein. Die Wartezeit verdoppelt sich bei jedem Versuch. Bei Anmeldefehlern oder geänderter Serveridentität stoppt Alpine Ty.
 
 - Für SSH, SFTP und X11 brauchst du am Ziel und an jedem Jump Host einen SSH-Agenten oder einen entsperrten Tresor ohne zusätzliche Passphrase. Die neue Sitzung wiederholt keine Befehle.
-- Bei integriertem RDP bleibt mit dieser Option das Passwort bis zum Sitzungsende im Arbeitsspeicher von Alpine Ty. Die automatische Verbindung setzt exakt dasselbe Serverzertifikat voraus.
+- Bei integriertem RDP bleibt mit dieser Option ein manuell eingegebenes Passwort bis zum Sitzungsende im Arbeitsspeicher. Bei der Anmeldung über **Tresor** muss der Tresor bei jedem Versuch entsperrt sein. Die automatische Verbindung setzt exakt dasselbe Serverzertifikat voraus.
 
 ## Farbschema wechseln
 
 Über das Palettensymbol in der oberen Leiste änderst du die Farben auch bei geöffnetem Terminal oder während der Wiedergabe einer Aufnahme. Die Sitzung bleibt verbunden und die Wiedergabe behält ihre Position. Alpine Ty speichert deine Auswahl für den nächsten Start.
 
-Unter **Einstellungen → Farbschema** siehst du eine Vorschau aller sieben Varianten. Beim ersten Start ist **Neon** aktiv. Zur Auswahl stehen außerdem **Graphit**, **Polar**, **Violett**, **Amber**, **Hell** und **Papier**. Mit **System** wechselt Alpine Ty automatisch zwischen **Hell** im hellen und **Graphit** im dunklen Modus deines Betriebssystems.
+Unter **Einstellungen → Farbschema** siehst du eine Vorschau aller elf Varianten. Beim ersten Start ist **System** aktiv. Zur Auswahl stehen **Neon**, **Graphit**, **Polar**, **Violett**, **Amber**, **Fjord**, **Rose**, **Kontrast**, **Eis**, **Hell** und **Papier**. Mit **System** wechselt Alpine Ty automatisch zwischen **Hell** im hellen und **Graphit** im dunklen Modus deines Betriebssystems.
+
+Unter **Einstellungen → Terminal → Farben anpassen** kannst du eine eigene Palette erstellen oder Windows-Terminal-JSON und RGB-Dateien im Format `.itermcolors` importieren. Maximalgröße ist 256 KiB. Die Palette gilt für das Terminal und die Wiedergabe von Aufnahmen. Den Zeilenabstand stellst du separat ein.
 
 ## Logo in der Kopfleiste
 
-**Ascent** ist das App-Symbol und das Standardlogo in der Kopfleiste. Unter **Einstellungen → Logo in der Kopfleiste** kannst du auch **Original** oder ein anderes Motiv wählen. Das App-Symbol bleibt dabei unverändert. [Die fünf Logos für 0.6.0 als ZIP herunterladen](https://github.com/hackit90/alpty/releases/download/v0.6.0/Alpine-Ty-0.6.0-logos.zip).
+**Ascent** ist das App-Symbol und das Standardlogo in der Kopfleiste. Unter **Einstellungen → Logo in der Kopfleiste** kannst du auch **Original** oder ein anderes Motiv wählen. Das App-Symbol bleibt dabei unverändert. [Die fünf Logos für 0.7.0 als ZIP herunterladen](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-logos.zip).
 
 ![Die fünf Motive Ascent, Glacier, Signal, Dusk und Traverse](images/marks.png)
 

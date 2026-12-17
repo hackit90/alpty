@@ -22,8 +22,48 @@ use crate::{
 
 type Devices = Arc<Mutex<HashMap<String, SerialSession>>>;
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum LineEnding {
+    #[default]
+    Cr,
+    Lf,
+    Crlf,
+}
+
+// Preserve Input's cancellation boundary between the command and Enter.
+// A logical CR emitted by xterm can produce either one or two device bytes.
+struct SerialWriter<'a, W>(&'a mut W, LineEnding);
+impl<W: std::io::Write> std::io::Write for SerialWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if matches!(self.1, LineEnding::Cr) {
+            return self.0.write(buf);
+        }
+        match buf.iter().position(|&b| b == b'\r') {
+            Some(0) => {
+                if matches!(self.1, LineEnding::Crlf) {
+                    self.0.write_all(b"\r\n")?;
+                } else {
+                    self.0.write_all(b"\n")?;
+                }
+                Ok(if buf.get(1) == Some(&b'\n') { 2 } else { 1 })
+            }
+            Some(n) => self.0.write(&buf[..n]),
+            None => self.0.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+enum Action {
+    Data(Input),
+    Break(tokio::sync::oneshot::Sender<Result<(), String>>),
+}
+
 pub struct SerialSession {
-    input: mpsc::SyncSender<Input>,
+    input: mpsc::SyncSender<Action>,
     worker: JoinHandle<()>,
 }
 
@@ -58,6 +98,8 @@ pub fn serial_list_ports() -> Result<Vec<SerialPortInfo>, String> {
 
 #[derive(Deserialize)]
 pub struct SerialConfig {
+    #[serde(default)]
+    eol: LineEnding,
     port: String,
     baud_rate: u32,
     data_bits: Option<u8>,
@@ -116,11 +158,12 @@ pub async fn serial_open(
                 "Anschluss nicht verfügbar. Bitte die Geräteliste aktualisieren.".to_owned(),
             );
         }
+        let eol = config.eol;
         let port = config
             .builder()?
             .open()
             .map_err(|e| format!("Anschluss nicht verfügbar: {e}"))?;
-        register(port, &devices, on_event)
+        register(port, &devices, on_event, eol)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -130,10 +173,11 @@ fn register(
     mut port: Box<dyn SerialPort>,
     devices: &Devices,
     events: Channel<PtyEvent>,
+    eol: LineEnding,
 ) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let key = id.clone();
-    let (input, rx) = mpsc::sync_channel::<Input>(512);
+    let (input, rx) = mpsc::sync_channel::<Action>(512);
     let mut guard = devices.lock();
     let registry = Arc::downgrade(devices);
     let worker = std::thread::Builder::new()
@@ -144,8 +188,23 @@ fn register(
             let result = 'pump: loop {
                 loop {
                     match rx.try_recv() {
-                        Ok(data) => {
-                            if let Err(e) = data.write(&mut port) {
+                        Ok(Action::Break(reply)) => {
+                            if reply.is_closed() {
+                                continue;
+                            }
+                            if let Err(e) = port.set_break() {
+                                let _ = reply.send(Err(e.to_string()));
+                                continue;
+                            }
+                            std::thread::sleep(Duration::from_millis(250));
+                            if let Err(e) = port.clear_break() {
+                                let _ = reply.send(Err(e.to_string()));
+                                break 'pump Err(std::io::Error::other(e));
+                            }
+                            let _ = reply.send(Ok(()));
+                        }
+                        Ok(Action::Data(data)) => {
+                            if let Err(e) = data.write(&mut SerialWriter(&mut port, eol)) {
                                 break 'pump Err(e);
                             }
                         }
@@ -194,8 +253,25 @@ pub(crate) fn enqueue(state: &AppState, id: &str, data: Input) -> Result<(), Str
         .get(id)
         .ok_or("Anschluss geschlossen")?
         .input
-        .try_send(data)
+        .try_send(Action::Data(data))
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn serial_break(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let (reply, result) = tokio::sync::oneshot::channel();
+    state
+        .serial_sessions
+        .lock()
+        .get(&id)
+        .ok_or("Anschluss geschlossen")?
+        .input
+        .try_send(Action::Break(reply))
+        .map_err(|e| e.to_string())?;
+    tokio::time::timeout(Duration::from_secs(3), result)
+        .await
+        .map_err(|_| crate::ui_text("Break timed out.", "Zeitüberschreitung beim Break-Signal."))?
+        .map_err(|_| "Anschluss geschlossen")?
 }
 
 #[tauri::command]
@@ -219,6 +295,20 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn serial_enter_translation_preserves_commands_and_existing_crlf() {
+        for (eol, expected) in [
+            (LineEnding::Cr, "a\rb\r\n"),
+            (LineEnding::Lf, "a\nb\n"),
+            (LineEnding::Crlf, "a\r\nb\r\n"),
+        ] {
+            let mut out = Vec::new();
+            Input::from("a\rb\r\n")
+                .write(&mut SerialWriter(&mut out, eol))
+                .unwrap();
+            assert_eq!(out, expected.as_bytes());
+        }
+    }
+    #[test]
     fn rejects_unsupported_options() {
         for invalid in [
             r#"{"port":"one","baud_rate":0}"#,
@@ -239,13 +329,13 @@ mod tests {
         let state = AppState::new(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
         let devices = state.serial_sessions.clone();
         let (events, rx) = crate::pty::test_channel();
-        let id = register(Box::new(port), &devices, events).unwrap();
+        let id = register(Box::new(port), &devices, events, LineEnding::Cr).unwrap();
         devices
             .lock()
             .get(&id)
             .unwrap()
             .input
-            .send("hello".into())
+            .send(Action::Data("hello".into()))
             .unwrap();
         let mut data = [0; 5];
         peer.read_exact(&mut data).unwrap();

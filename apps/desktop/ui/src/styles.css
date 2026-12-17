@@ -1926,3 +1926,47 @@ dialog.wide {
     margin: 11px 13px 6px;
   }
 }
+
+.parameter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  max-height: 26vh;
+  overflow: auto;
+}
+.parameter-grid label {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  font: 12px var(--mono);
+  color: var(--brand);
+  overflow-wrap: anywhere;
+}
+.parameter-grid input {
+  min-width: 0;
+  width: 100%;
+}
+.stack details summary {
+  color: var(--body);
+  cursor: pointer;
+}
+.stack details[open] summary {
+  margin-bottom: 10px;
+}
+
+/* Keep connection controls visible when the route or sign-in form grows. */
+dialog:has(.connection-form) {
+  scroll-padding-block: 72px 84px;
+}
+.connection-form {
+  gap: 13px;
+}
+.connection-form > .bottom {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 24px;
+  margin: 3px -24px -24px;
+  border-top: 1px solid var(--edge);
+  background: var(--panel);
+  z-index: 1;
+}

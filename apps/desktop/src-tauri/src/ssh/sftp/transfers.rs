@@ -1,5 +1,7 @@
 //! Native pickers issue single-use transfer IDs. A renderer can start or
 //! cancel a ticket, but cannot choose a local path or retarget a picked file.
+mod integrity;
+pub mod local;
 mod tree;
 
 use std::{
@@ -12,6 +14,7 @@ use anyhow::{bail, ensure, Context, Result};
 use parking_lot::Mutex;
 use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::{
     ipc::{Channel, InvokeBody, Request},
     State,
@@ -43,6 +46,12 @@ pub struct DroppedFile {
 pub enum Selection {
     Upload,
     UploadFolder,
+    Pane {
+        grant: Uuid,
+        download: bool,
+        names: Vec<String>,
+        folders: std::collections::HashSet<String>,
+    },
     Drop {
         files: Vec<DroppedFile>,
     },
@@ -55,6 +64,7 @@ pub enum Selection {
 
 #[derive(Serialize)]
 pub struct Ticket {
+    verify: bool,
     id: Uuid,
     name: String,
     folder: bool,
@@ -71,10 +81,12 @@ enum Local {
 }
 
 struct Job {
+    verify: bool,
     ssh_id: String,
     directory: String,
     name: String,
     local: Local,
+    bound: Option<local::Bound>,
 }
 
 enum Transfer {
@@ -87,7 +99,10 @@ enum Transfer {
 }
 
 #[derive(Default)]
-pub struct Transfers(Mutex<HashMap<Uuid, Transfer>>);
+pub struct Transfers {
+    jobs: Mutex<HashMap<Uuid, Transfer>>,
+    folders: local::Folders,
+}
 
 #[tauri::command]
 pub async fn sftp_prepare(
@@ -96,9 +111,26 @@ pub async fn sftp_prepare(
     ssh_id: String,
     path: String,
     selection: Selection,
+    verify: Option<bool>,
 ) -> Result<Vec<Ticket>, String> {
     session(&state, &ssh_id)?;
+    let mut scope = None;
+    let verify = verify.unwrap_or(false);
     let selected: Vec<_> = match selection {
+        Selection::Pane {
+            grant,
+            download,
+            names,
+            folders,
+        } => {
+            let view = transfers.folders.get(&ssh_id, grant).map_err(error)?;
+            let selection = view
+                .selection(download, names, folders)
+                .await
+                .map_err(error)?;
+            scope = Some(view);
+            selection
+        }
         Selection::Upload => {
             let files = rfd::AsyncFileDialog::new()
                 .set_title(ui_text("Upload files", "Dateien hochladen"))
@@ -154,12 +186,25 @@ pub async fn sftp_prepare(
             .map(|file| (file.name, Local::Dropped(file.size)))
             .collect(),
     };
+    // Bind selected items before the renderer displays the confirmation. No
+    // path can be supplied later when the reviewed ticket starts.
+    let mut prepared = Vec::with_capacity(selected.len());
+    for (name, local) in selected {
+        let bound = match &scope {
+            Some(view) => Some(view.bound(&local).await.map_err(error)?),
+            None => None,
+        };
+        prepared.push((name, local, bound));
+    }
     // The connection could have closed while the native dialog was up.
     session(&state, &ssh_id)?;
-    let mut queue = transfers.0.lock();
-    Ok(selected
+    if let Some(view) = scope {
+        transfers.folders.get(&ssh_id, view.id()).map_err(error)?;
+    }
+    let mut queue = transfers.jobs.lock();
+    Ok(prepared
         .into_iter()
-        .map(|(name, local)| {
+        .map(|(name, local, bound)| {
             let id = Uuid::new_v4();
             let folder = matches!(local, Local::UploadFolder(_) | Local::DownloadFolder(_));
             let parent = match &local {
@@ -171,13 +216,16 @@ pub async fn sftp_prepare(
             queue.insert(
                 id,
                 Transfer::Queued(Job {
+                    verify,
                     ssh_id: ssh_id.clone(),
                     directory: path.clone(),
                     name: name.clone(),
+                    bound,
                     local,
                 }),
             );
             Ticket {
+                verify,
                 id,
                 name,
                 folder,
@@ -189,7 +237,7 @@ pub async fn sftp_prepare(
 
 #[tauri::command]
 pub fn sftp_transfer_cancel(transfers: State<'_, Transfers>, id: Uuid) {
-    transfers.0.lock().remove(&id);
+    transfers.jobs.lock().remove(&id);
 }
 
 // One chunk per request. Neither the webview nor Rust needs to buffer a whole
@@ -211,7 +259,7 @@ pub fn sftp_transfer_chunk(
         }
         _ => return Err(INCOMPLETE.into()),
     };
-    match transfers.0.lock().get(&id) {
+    match transfers.jobs.lock().get(&id) {
         Some(Transfer::Active {
             chunks: Some(tx), ..
         }) => tx.try_send(bytes).map_err(|_| INCOMPLETE.into()),
@@ -221,6 +269,7 @@ pub fn sftp_transfer_chunk(
 
 #[derive(Serialize)]
 pub struct Progress {
+    verifying: bool,
     bytes: u64,
     total: Option<u64>,
     request: usize,
@@ -238,7 +287,7 @@ pub async fn sftp_transfer(
     let (cancel, mut cancelled) = oneshot::channel();
     let (tx, mut chunks) = mpsc::channel(1);
     let job = {
-        let mut queue = transfers.0.lock();
+        let mut queue = transfers.jobs.lock();
         let Some(entry @ Transfer::Queued(_)) = queue.get_mut(&id) else {
             return Err(INCOMPLETE.into());
         };
@@ -273,7 +322,7 @@ pub async fn sftp_transfer(
             .map_err(error)
     }
     .await;
-    transfers.0.lock().remove(&id);
+    transfers.jobs.lock().remove(&id);
     result
 }
 
@@ -306,6 +355,12 @@ fn valid_local_name(name: &str) -> bool {
 }
 
 impl Job {
+    async fn check_scope(&self) -> Result<()> {
+        if let Some(bound) = &self.bound {
+            bound.check().await?;
+        }
+        Ok(())
+    }
     async fn run(
         &self,
         sftp: &SftpSession,
@@ -313,6 +368,7 @@ impl Job {
         progress: &Channel<Progress>,
         cancelled: &mut oneshot::Receiver<()>,
     ) -> Result<u64> {
+        self.check_scope().await?;
         let name = self.name.as_str();
         ensure!(
             !matches!(name, "" | "." | "..")
@@ -330,6 +386,7 @@ impl Job {
                 &remote,
                 &folder.join(name),
                 &folder.join(part),
+                self,
                 progress,
                 cancelled,
             )
@@ -346,8 +403,14 @@ impl Job {
                 );
                 // Resolve only the parent. Native pickers can return an OS
                 // alias such as /var on macOS. Leave the file itself for lstat.
-                let parent = fs::canonicalize(path.parent().context(INVALID)?).await?;
+                let original = path.parent().context(INVALID)?;
+                let parent = fs::canonicalize(original).await?;
+                ensure!(self.bound.is_none() || parent == original, INVALID);
+                self.check_scope().await?;
                 source = tree::open_local(&parent.join(name)).await?;
+                if let Some(bound) = &self.bound {
+                    bound.check_open(&source).await?;
+                }
                 let meta = source.metadata().await?;
                 ensure!(meta.is_file(), FILES_ONLY);
                 (Input::Reader(&mut source), meta.len())
@@ -357,8 +420,13 @@ impl Job {
         };
         let (temp, mut output) = stage(sftp, dir).await?;
         let write = async {
-            let bytes = copy(input, &mut output, Some(total), progress).await?;
+            let mut hash = self.verify.then(Sha256::new);
+            let bytes = copy(input, &mut output, Some(total), progress, hash.as_mut()).await?;
             output.close().await?;
+            if let Some(hash) = hash {
+                integrity::notify(progress, bytes)?;
+                integrity::remote(sftp, &temp, bytes, hash).await?;
+            }
             Ok::<_, anyhow::Error>(bytes)
         };
         // Always clean up staging files on cancellation. Once publishing has
@@ -366,9 +434,13 @@ impl Job {
         let result = async {
             let bytes = tokio::select! {
                 biased;
-                _ = cancelled => bail!(INCOMPLETE),
+                _ = &mut *cancelled => bail!(INCOMPLETE),
                 result = write => result?,
             };
+            ensure!(
+                cancelled.try_recv() == Err(oneshot::error::TryRecvError::Empty),
+                INCOMPLETE
+            );
             // Standard SFTP v3 RENAME fails if the destination already exists.
             sftp.rename(&temp, remote).await?;
             Ok(bytes)
@@ -386,6 +458,7 @@ async fn download(
     remote: &str,
     destination: &Path,
     temp: &Path,
+    job: &Job,
     progress: &Channel<Progress>,
     cancelled: &mut oneshot::Receiver<()>,
 ) -> Result<u64> {
@@ -405,24 +478,59 @@ async fn download(
     let meta = source.metadata().await?;
     ensure!(regular(meta.permissions), FILES_ONLY);
     let mut options = fs::OpenOptions::new();
-    options.create_new(true).write(true);
+    options.create_new(true).write(true).read(job.verify);
     #[cfg(unix)]
     options.mode(0o600);
+    #[cfg(target_os = "macos")]
+    if job.bound.is_some() {
+        options.custom_flags(0x20000000); // O_NOFOLLOW_ANY for the canonical picked directory
+    }
+    job.check_scope().await?;
     let mut output = options.open(temp).await?;
+    let owned = if job.bound.is_some() {
+        Some(tree::staging::identity(&output).await?)
+    } else {
+        None
+    };
+    let verify = || async {
+        job.check_scope().await?;
+        if let Some(expected) = &owned {
+            ensure!(
+                &tree::staging::identify(temp).await? == expected,
+                INCOMPLETE
+            );
+        }
+        Ok::<_, anyhow::Error>(())
+    };
     let write = async {
-        let bytes = copy(Input::Reader(&mut source), &mut output, meta.size, progress).await?;
+        verify().await?;
+        let mut hash = job.verify.then(Sha256::new);
+        let bytes = copy(
+            Input::Reader(&mut source),
+            &mut output,
+            meta.size,
+            progress,
+            hash.as_mut(),
+        )
+        .await?;
         source.close().await?;
         output.flush().await?;
         output.sync_all().await?;
+        if let Some(hash) = hash {
+            integrity::notify(progress, bytes)?;
+            integrity::local(&mut output, bytes, hash).await?;
+        }
         drop(output);
         Ok::<_, anyhow::Error>(bytes)
     };
     let result = async {
         let bytes = tokio::select! {
             biased;
-            _ = cancelled => bail!(INCOMPLETE),
+            _ = &mut *cancelled => bail!(INCOMPLETE),
             result = write => result?,
         };
+        verify().await?;
+        ensure!(cancelled.try_recv()==Err(oneshot::error::TryRecvError::Empty),INCOMPLETE);
         // Hard-link publication is atomic and cannot replace a file created
         // during the copy. A rename would overwrite it on macOS and Windows.
         match fs::hard_link(temp, destination).await {
@@ -436,7 +544,9 @@ async fn download(
         Ok(bytes)
     }
     .await;
-    let _ = fs::remove_file(temp).await;
+    if verify().await.is_ok() {
+        let _ = fs::remove_file(temp).await;
+    }
     result
 }
 
@@ -450,9 +560,11 @@ async fn copy(
     output: &mut (impl AsyncWrite + Unpin),
     total: Option<u64>,
     progress: &Channel<Progress>,
+    hash: Option<&mut Sha256>,
 ) -> Result<u64> {
-    stream(input, output, total, |bytes, request| {
+    stream(input, output, total, hash, |bytes, request| {
         progress.send(Progress {
+            verifying: false,
             bytes,
             total,
             request,
@@ -467,6 +579,7 @@ async fn stream(
     mut input: Input<'_>,
     output: &mut (impl AsyncWrite + Unpin),
     total: Option<u64>,
+    mut hash: Option<&mut Sha256>,
     mut report: impl FnMut(u64, usize) -> Result<()>,
 ) -> Result<u64> {
     let mut bytes = 0;
@@ -500,6 +613,9 @@ async fn stream(
         }
         bytes += count as u64;
         ensure!(!total.is_some_and(|size| bytes > size), INCOMPLETE);
+        if let Some(digest) = hash.as_mut() {
+            digest.update(&buffer[..count]);
+        }
         output.write_all(&buffer[..count]).await?;
     }
     ensure!(!total.is_some_and(|size| bytes != size), INCOMPLETE);
@@ -575,17 +691,27 @@ mod tests {
             assert_eq!(last["request"], 0);
         };
         let (result, ()) = tokio::join!(
-            copy(Input::Drop(&mut chunks), &mut output, Some(size), &progress),
+            copy(
+                Input::Drop(&mut chunks),
+                &mut output,
+                Some(size),
+                &progress,
+                None
+            ),
             produce
         );
         assert_eq!(result?, size);
         assert_eq!(&output[CHUNK..], &[3, 3, 3]);
         tx.send(vec![1]).await?;
-        assert!(
-            copy(Input::Drop(&mut chunks), &mut output, Some(3), &progress)
-                .await
-                .is_err()
-        );
+        assert!(copy(
+            Input::Drop(&mut chunks),
+            &mut output,
+            Some(3),
+            &progress,
+            None
+        )
+        .await
+        .is_err());
         Ok(())
     }
 
@@ -612,9 +738,11 @@ mod tests {
         let file = dir.join(name);
         let bytes = (0u8..=255).cycle().take(512_007).collect::<Vec<_>>();
         let job = |name: &str, local| Job {
+            verify: true,
             ssh_id: String::new(),
             directory: ".".into(),
             name: name.into(),
+            bound: None,
             local,
         };
         let upload = job(name, Local::File(file.clone()));
@@ -624,6 +752,51 @@ mod tests {
         let (progress, mut rx) = events();
 
         fs::write(&file, &bytes).await?;
+        // Change a staged file after the last write and before SHA-256
+        // readback, preserving its length. Neither side may publish it.
+        let corrupt = |dir: PathBuf| {
+            Channel::<Progress>::new(move |body| {
+                use std::io::Write;
+                if let InvokeResponseBody::Json(json) = body {
+                    let event: serde_json::Value = serde_json::from_str(&json).unwrap();
+                    if event["verifying"] == true {
+                        let part = std::fs::read_dir(&dir)
+                            .unwrap()
+                            .flatten()
+                            .find(|e| e.file_name().to_string_lossy().ends_with(".part"))
+                            .unwrap();
+                        let mut f = std::fs::OpenOptions::new()
+                            .write(true)
+                            .open(part.path())
+                            .unwrap();
+                        f.write_all(&[123]).unwrap();
+                    }
+                }
+                Ok(())
+            })
+        };
+        let mismatch = upload
+            .run(&sftp, &mut chunks, &corrupt(remote.clone()), &mut running)
+            .await
+            .unwrap_err();
+        assert!(format!("{mismatch:#}").contains("SHA-256"));
+        assert_eq!(std::fs::read_dir(&remote)?.count(), 0);
+        let (abort, mut cancelled) = oneshot::channel::<()>();
+        let abort = Mutex::new(Some(abort));
+        let stop_readback = Channel::new(move |body| {
+            if let InvokeResponseBody::Json(json) = body {
+                let event: serde_json::Value = serde_json::from_str(&json).unwrap();
+                if event["verifying"] == true {
+                    drop(abort.lock().take());
+                }
+            }
+            Ok(())
+        });
+        assert!(upload
+            .run(&sftp, &mut chunks, &stop_readback, &mut cancelled)
+            .await
+            .is_err());
+        assert_eq!(std::fs::read_dir(&remote)?.count(), 0);
         assert_eq!(
             upload
                 .run(&sftp, &mut chunks, &progress, &mut running)
@@ -631,6 +804,12 @@ mod tests {
             bytes.len() as u64
         );
         assert_eq!(rx.recv().await.unwrap()["bytes"], 0);
+        let mismatch = download
+            .run(&sftp, &mut chunks, &corrupt(saved.clone()), &mut running)
+            .await
+            .unwrap_err();
+        assert!(format!("{mismatch:#}").contains("SHA-256"));
+        assert_eq!(std::fs::read_dir(&saved)?.count(), 0);
         fs::write(&file, "safe").await?;
         assert!(upload
             .run(&sftp, &mut chunks, &progress, &mut running)

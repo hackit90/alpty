@@ -14,7 +14,7 @@ test.beforeEach(async ({ page, seedGerman }) => {
   await page.addInitScript(() => {
     window.isTauri = true
     window.calls = []
-    window.profiles = []
+    window.profiles = JSON.parse(sessionStorage.getItem('test-profiles') || '[]')
     let counter = 1
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' } },
@@ -40,8 +40,11 @@ test.beforeEach(async ({ page, seedGerman }) => {
               home: '/Users/alice',
             }
           case 'app_version':
-            return '0.6.0'
+            return '0.7.0'
+          case 'serial_open':
+            return 'port-1'
           case 'snippet_list':
+            return JSON.parse(sessionStorage.getItem('test-snippets') || '[]')
           case 'serial_list_ports':
           case 'tunnel_list':
             return []
@@ -238,7 +241,8 @@ test('local cast replay', async ({ page }) => {
 
 test('palette changes reach xterm without restarting an open shell', async ({ page }) => {
   const app = page.locator('.app')
-  await expect(app).toHaveAttribute('data-theme', 'neon')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(app).toHaveAttribute('data-theme', 'dark')
   await page.setViewportSize({ width: 900, height: 610 })
   await page.keyboard.press('Meta+t')
   await expect(page.locator('.termwrap .xterm-viewport')).toBeVisible()
@@ -249,6 +253,10 @@ test('palette changes reach xterm without restarting an open shell', async ({ pa
     Polar: 'polar',
     Violett: 'violet',
     Amber: 'amber',
+    Fjord: 'fjord',
+    Rose: 'rose',
+    Kontrast: 'contrast',
+    Eis: 'frost',
     Hell: 'light',
     Papier: 'paper',
   }
@@ -582,7 +590,7 @@ test.describe('Alpine Ty keyboard workflows', () => {
     await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Win32' }))
     await page.reload()
     // The load event can precede React's mount effects (including keyboard bindings).
-    await expect(page.locator('footer')).toContainText('v0.6.0')
+    await expect(page.locator('footer')).toContainText('v0.7.0')
     await page.keyboard.press('Control+t')
     const shell = page.locator('.xterm-helper-textarea')
     await expect(shell).toBeFocused()
@@ -785,4 +793,138 @@ test.describe('Interrupted multi-session input', () => {
       ),
     ).toBe(2)
   })
+})
+
+test.describe('Saved workspace', () => {
+  test.use({ seedGerman: false })
+  test('restores only offline tabs and keeps the selected layout, label and order', async ({ page }) => {
+    await page.locator('nav [aria-label=Settings],aside [aria-label=Settings]').first().click()
+    await page.getByLabel('Restore tabs and layout on startup', { exact: false }).check()
+    await page.getByRole('heading', { name: 'Settings' }).click()
+    await page.keyboard.press('Meta+t')
+    await page.keyboard.press('Meta+d')
+    const tabs = page.locator('.tabname')
+    await expect(tabs).toHaveCount(2)
+    await tabs.last().click({ button: 'right' })
+    await page.getByRole('button', { name: 'Blue', exact: true }).click()
+    await tabs.last().press('Shift+F10')
+    await page.getByRole('button', { name: 'Move left' }).click()
+    await expect(tabs.first()).toContainText('Local terminal 2')
+    await page.keyboard.press('Meta+Shift+s')
+    await page.getByRole('button', { name: 'Stacked' }).click()
+    await page.getByRole('button', { name: 'Apply' }).click()
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('alpty.workspace')).layout))
+      .toBe('stack')
+    await page.reload()
+    await expect(tabs).toHaveCount(2)
+    expect(
+      await page.evaluate(() =>
+        window.calls.filter(([cmd]) =>
+          ['pty_spawn', 'ssh_connect_cmd', 'rdp_open', 'serial_open'].includes(cmd),
+        ),
+      ),
+    ).toEqual([])
+    await tabs.first().click()
+    await expect(tabs.first().locator('.tab-label')).toBeVisible()
+    await expect(page.locator('.restored')).toHaveCount(2)
+    const [a, b] = await page
+      .locator('.restored')
+      .evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().top))
+    expect(b).toBeGreaterThan(a)
+    await page.locator('.restored button').first().click()
+    await expect(page.locator('.pane .xterm-helper-textarea')).toHaveCount(1)
+    await expect(page.locator('.restored')).toHaveCount(1)
+    await expect(tabs.first()).toContainText('Local terminal 2')
+    expect(await page.evaluate(() => JSON.stringify(localStorage.getItem('alpty.workspace')))).not.toMatch(
+      /credentials|backendId|password|host|username|vault/,
+    )
+  })
+})
+
+test.describe('Reviewed actions', () => {
+  test.use({ seedGerman: false })
+  test('serial settings go to the native port and Break needs explicit confirmation', async ({ page }) => {
+    await page.getByTitle('New SSH session').click()
+    const dialog = page.locator('dialog')
+    await dialog.getByRole('button', { name: 'Serial', exact: true }).click()
+    await dialog.getByLabel('Device').fill('COM5')
+    await dialog.getByLabel('Send Enter as').selectOption('crlf')
+    await dialog.locator('button[type=submit]').click()
+    await page.getByTitle('Send break').click()
+    expect(await page.evaluate(() => window.calls.find(([c]) => c === 'serial_open')[1].config.eol)).toBe(
+      'crlf',
+    )
+    expect(await page.evaluate(() => window.calls.some(([c]) => c === 'serial_break'))).toBe(false)
+    await dialog.getByRole('button', { name: 'Send break' }).click()
+    await expect
+      .poll(() => page.evaluate(() => window.calls.find(([c]) => c === 'serial_break')?.[1]?.id))
+      .toBe('port-1')
+  })
+  test('offline tabs use edited profiles and disappear after deletion', async ({ page }) => {
+    await page.evaluate(() => {
+      sessionStorage.setItem(
+        'test-profiles',
+        JSON.stringify([
+          {
+            id: 'r1',
+            name: 'Lab',
+            tags: [],
+            icon_nr: 0,
+            session: { type: 'ssh', host: 'one.example', port: 22, username: 'alice', auth_kind: 'agent' },
+          },
+        ]),
+      )
+      localStorage.setItem(
+        'alpty.settings',
+        JSON.stringify({ ...JSON.parse(localStorage.getItem('alpty.settings')), restore: true }),
+      )
+      localStorage.setItem('alpty.workspace', JSON.stringify({ tabs: [{ profile: 'r1', active: true }] }))
+    })
+    await page.reload()
+    await expect(page.locator('.tabname')).toHaveCount(1)
+    const menu = async (name) => {
+      await page.locator('.navlink[aria-label=Sessions]').click()
+      await page.locator('.sessionmain').filter({ hasText: 'Lab' }).first().click({ button: 'right' })
+      await page.getByRole('menuitem', { name, exact: true }).click()
+    }
+    await menu('Edit')
+    await page.locator('dialog').getByLabel('Host or IP address').fill('two.example')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await page.locator('.tabname').click()
+    await expect(page.locator('.restored')).toContainText('two.example')
+    await menu('Delete')
+    await page.locator('dialog .redbtn').click()
+    await expect(page.locator('.tabname')).toHaveCount(0)
+    expect(await page.evaluate(() => window.calls.some(([c]) => c === 'ssh_connect_cmd'))).toBe(false)
+  })
+})
+
+test('Snippet parameters use the reviewed text once without persistence', async ({ page }) => {
+  await page.evaluate(() =>
+    sessionStorage.setItem(
+      'test-snippets',
+      JSON.stringify([{ id: 's1', name: 'Project folder', folder: 'Quick', content: 'cd %project%' }]),
+    ),
+  )
+  await page.reload()
+  await expect(page.locator('footer')).toContainText('v0.7.0')
+  await page.keyboard.press('Meta+t')
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+  await page.keyboard.press('Meta+Shift+o')
+  await page.getByTitle('In aktives Terminal einfügen').click()
+  await page.getByLabel('%project%').fill('project-123')
+  await expect(page.locator('.paste-preview')).toHaveText('cd project-123')
+  await page.getByRole('dialog').getByRole('button', { name: 'Ins Terminal einfügen' }).click()
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.calls
+          .filter(([c]) => c === 'pty_write')
+          .map(([, args]) => args.data)
+          .join(''),
+      ),
+    )
+    .toBe('cd project-123')
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('project-123')
 })

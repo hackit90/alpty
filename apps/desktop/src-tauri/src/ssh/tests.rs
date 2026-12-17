@@ -331,6 +331,7 @@ async fn shell_and_local_tunnel_operate_concurrently() -> Result<()> {
         listener,
         Arc::downgrade(&session),
         tunnel::LocalTarget::Fixed("echo.test".into(), 7),
+        Arc::new(tunnel::Traffic::default()),
     ));
     timeout(Duration::from_secs(5), async {
         let mut socket = TcpStream::connect(addr).await?;

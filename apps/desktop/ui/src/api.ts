@@ -43,6 +43,7 @@ export type SessionKind =
       stop_bits: string
       parity: string
       flow_control?: string
+      eol?: 'cr' | 'lf' | 'crlf'
     }
   | { type: 'x11'; auth_kind?: string; vault_id?: string; host: string; username: string; port: number }
   | { type: 'local_shell' }
@@ -60,6 +61,8 @@ export type Gateway = {
 export interface SessionProfile {
   gateway?: Gateway | Gateway[]
   reconnect?: boolean
+  keepalive_secs?: number
+  retry_secs?: number
   id: string
   name: string
   folder?: string
@@ -73,7 +76,13 @@ export interface ImportedSession {
   icon_nr: number
   folder?: string
   warnings?: (
-    'gateway' | 'proxy' | 'tls_tunnel' | 'startup_command' | 'identity_file' | 'unsupported_protocol'
+    | 'gateway'
+    | 'proxy'
+    | 'tls_tunnel'
+    | 'startup_command'
+    | 'identity_file'
+    | 'omitted_fields'
+    | 'unsupported_protocol'
   )[]
   kind:
     | { type: 'ssh'; host: string; port: number; username?: string }
@@ -97,6 +106,9 @@ export interface SftpEntry {
   name: string
   path: string
   is_dir: boolean
+  is_link?: boolean
+  uid?: number
+  gid?: number
   size?: number
   permissions?: number
   modified?: number
@@ -118,6 +130,9 @@ export interface Snippet {
 
 export type TunnelMode = 'local' | 'remote' | 'dynamic'
 export interface TunnelConfig {
+  saved_id?: string
+  bytes_forward: number
+  bytes_return: number
   mode: TunnelMode
   id: string
   ssh_session_id: string
@@ -221,11 +236,19 @@ export const sftpList = (sshId: string, path: string): Promise<SftpEntry[]> =>
 export const sftpMkdir = (sshId: string, path: string): Promise<void> =>
   invoke('sftp_mkdir_cmd', { sshId, path })
 
-export const sftpDelete = (sshId: string, path: string): Promise<void> =>
-  invoke('sftp_delete', { sshId, path })
+export const sftpSnapshot = ({ permissions, size, modified, uid, gid }: SftpEntry) => ({
+  permissions,
+  size,
+  modified,
+  uid,
+  gid,
+})
 
-export const sftpRename = (sshId: string, from: string, to: string): Promise<void> =>
-  invoke('sftp_rename_cmd', { sshId, from, to })
+export const sftpDelete = (sshId: string, item: SftpEntry): Promise<void> =>
+  invoke('sftp_delete', { sshId, path: item.path, expected: sftpSnapshot(item) })
+
+export const sftpRename = (sshId: string, item: SftpEntry, to: string): Promise<void> =>
+  invoke('sftp_rename_cmd', { sshId, from: item.path, to, expected: sftpSnapshot(item) })
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PTY / Local Shell — Channel used correctly per Tauri v2
@@ -253,8 +276,8 @@ export const ptyKill = (id: string): Promise<void> => invoke('pty_kill', { id })
 // Vault
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const vaultUnlock = (masterPassword: string): Promise<void> =>
-  invoke('vault_unlock', { masterPassword })
+export const vaultUnlock = (masterPassword: string, minutes: number): Promise<void> =>
+  invoke('vault_unlock', { masterPassword, minutes })
 
 export const vaultLock = (): Promise<void> => invoke('vault_lock')
 
@@ -371,6 +394,8 @@ export type Credentials = {
 }
 export type Protocol = SessionKind['type']
 export interface Connection {
+  dormant?: boolean
+  label?: import('./Workspace').Label
   activity?: boolean
   id: string
   profile: SessionProfile
@@ -383,12 +408,15 @@ export interface Connection {
 export type Preferences = {
   mark?: string
   highlights?: import('./Highlights').HighlightPreferences
+  terminalColors?: import('./terminalColors').Colors
   theme: import('./themes').ThemeChoice
   fontSize: number
+  lineHeight?: number
   cursor: 'block' | 'bar' | 'underline'
   font: string
   scrollback: number
   sftp: boolean
   history: boolean
+  restore?: boolean
   autoLock: number
 }

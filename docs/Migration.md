@@ -14,11 +14,26 @@ The parser recognizes some export layouts. Absence of a warning does not guarant
 
 ![Import preview with example profiles showing two omitted routes and one unsupported session](images/import.png)
 
+## Session XML
+
+Alpine Ty also accepts a small XML interchange format. Use the regular **Import** preview. The XML below defines one folder with two sessions.
+
+```xml
+<Sessions>
+  <Folder name="Lab">
+    <Session name="Build" protocol="ssh" host="build.example.org" port="22" username="alex"/>
+    <Session name="Console" protocol="serial" port="COM5" baud="115200"/>
+  </Folder>
+</Sessions>
+```
+
+Supported protocols are SSH, SFTP, RDP, VNC, Telnet and serial. Use attributes only. Limits are 16 MiB, 4,096 sessions, 32 folder levels and 32 attributes per element. External entities, DTDs and processing instructions are rejected. Additional session attributes are discarded with a warning. Review name conflicts in the same folder individually. Selecting a conflict keeps both profiles unless they are exact duplicates. For MobaXterm, prefer its bookmark exports. Vendor-specific XML variants may differ.
+
 ## Workflow comparison
 
-The table maps everyday tasks from the [MobaXterm feature list](https://mobaxterm.mobatek.net/features.html) and [user guide](https://mobaxterm.mobatek.net/documentation.html) to Alpine Ty 0.6.0. Start with a test session and a disposable file.
+The table maps everyday tasks from the [MobaXterm feature list](https://mobaxterm.mobatek.net/features.html) and [user guide](https://mobaxterm.mobatek.net/documentation.html) to Alpine Ty 0.7.0. Start with a test session and a disposable file.
 
-| MobaXterm workflow | In Alpine Ty 0.6.0 | What to check |
+| MobaXterm workflow | In Alpine Ty 0.7.0 | What to check |
 | --- | --- | --- |
 | SSH tabs and local shell | Search, split up to eight panes, duplicate a tab with ⌘⇧U or Ctrl+Shift+U | A duplicate starts a fresh session from the same profile. Local commands depend on the tools installed on your computer. |
 | Graphical SSH browser | Upload and download files or nested folders, filter, rename, create folders and delete entries | Drop individual files or use the native picker for folders. No SCP fallback or automatic resume. |
@@ -30,7 +45,7 @@ The table maps everyday tasks from the [MobaXterm feature list](https://mobaxter
 | RDP | Embedded IronRDP with TLS and NLA using NTLM, per-connection keyboard layout, remote shortcuts, manual Unicode clipboard and dynamic display settings | Server policies and channels determine available tools. RD Gateway, Kerberos-only servers, audio and drive or file redirection are unsupported. |
 | VNC | Embedded noVNC over RFB with a local SSH tunnel selector | Confirm each direct connection, including loopback. Saved profiles retain the address only. Choose the active forward again when reconnecting. Reconnect manually. Text exchange is manual and limited to 16 KiB. Sending uses Latin-1. View-only mode disables the clipboard. |
 | Remote graphical applications | Sandboxed WebAssembly X server per X11 tab, over SSH only | The SSH server needs X11 forwarding and `xauth`. No XQuartz or local X11 port is required. |
-| SSH gateway and port forwarding | Up to five jump hosts, local and remote forwarding, authenticated SOCKS5 | Recreate the SSH route manually for MobaXterm bookmarks. Reopen tunnels after reconnecting. |
+| SSH gateway and port forwarding | Up to five jump hosts, local and remote forwarding, authenticated SOCKS5 | Recreate the SSH route manually for MobaXterm bookmarks. Saved local and remote forwards support opt-in restoration after automatic reconnect in the same tab. |
 | Other connections | Serial, Telnet and Mosh | Telnet uses plaintext. Mosh requires installed tools on both ends. FTP and XDMCP are unavailable. |
 | Credentials and history | Local encrypted vault, optional history, output recordings | Profiles, snippets, macros and recordings are outside the vault. Recordings start only after confirmation and may contain sensitive output. |
 
@@ -48,6 +63,8 @@ See [macro formats and examples](Macros.md) for compatibility details.
 1. Open **SFTP files** with **⌘⇧E** or **Ctrl+Shift+E**. If your shell sends OSC 7 working-directory reports, the terminal icon jumps to its folder once. Enable **Follow terminal folder** to follow subsequent reports. This option is off by default. Browsing manually turns it off again. Only the path on the connected server changes.
 2. Pick several files with **Upload** or drop files into the SFTP pane. Check the drop confirmation for the host, path and filenames. Click a remote filename to download it, or check several files and choose **Download selected**. Pick a local destination folder.
 3. Expand **Transfers** to check each file or cancel queued and active work. A name collision leaves the existing file intact and the queue continues. Individual file downloads require a local filesystem with hard links. After a disconnect, check both folders before requeuing unfinished files. An interrupted connection can leave a temporary `.alpty-*.part` file on the server.
+
+Use **Choose local folder** to grant access to a local tree for the current session. **Cmd+A** or **Ctrl+A** selects the filtered list and **Esc** clears it. Select up to 256 items for an operation. **Permissions for selected** changes ordinary mode bits from 000 to 777, without recursion. The server must grant read access to open regular files for the change. Links and special modes are excluded. A server-side rename or permission update can race another writer.
 
 ## Folder transfers
 
@@ -95,14 +112,16 @@ Open **SSH tunnels → New tunnel** and select an active SSH, SFTP or X11 connec
 - **Remote** requests a loopback port on the server and forwards to loopback on your device. Use server port `0` for automatic allocation. Other users on the server may reach that port.
 - **Dynamic** creates a local SOCKS5 proxy for TCP. Configure the client with username `alpty` and the unique password you set for the tunnel (12–255 UTF-8 bytes).
 
+Use **Save tunnel** on an active listener associated with a saved profile. The definition includes the verified SSH route and omits passwords. Only local and remote forwards can opt into automatic restoration. Starting a new session requires opening saved listeners manually. A host key change at any hop blocks automatic restoration. Re-enter a SOCKS5 password on every start.
+
 ## Plan for disconnects
 
-**Reconnect automatically** retries dropped connections after delays of 2, 4 and 8 seconds. Authentication or server identity errors stop retries. SSH, SFTP and X11 require an agent or unlocked vault at each hop and at the destination without an extra passphrase. The new connection starts without replaying commands or reopening tunnels.
+**Reconnect automatically** retries dropped connections after delays of 2, 4 and 8 seconds by default. **SSH timing** changes the first delay and keepalive across the route. Authentication or server identity errors stop retries. SSH, SFTP and X11 require an agent or unlocked vault at each hop and at the destination without an extra passphrase. The new connection starts without replaying commands.
 
-With automatic reconnect enabled, embedded RDP retains the password in process memory until the session ends. Retries require the exact same server certificate. After a certificate renewal, reconnect manually and verify the replacement.
+With automatic reconnect enabled, embedded RDP retains manually entered passwords in memory until the session ends. Choose a vault password to look it up after certificate verification on each attempt. Retries require the exact same server certificate. After a certificate renewal, reconnect manually and verify the replacement.
 
 ## Choosing a header logo
 
-**Ascent** is the packaged app icon and default header logo. **Settings → Header logo** also offers **Original** and four other designs. [Download the five 0.6.0 designs](https://github.com/hackit90/alpty/releases/download/v0.6.0/Alpine-Ty-0.6.0-logos.zip).
+**Ascent** is the packaged app icon and default header logo. **Settings → Header logo** also offers **Original** and four other designs. [Download the five 0.7.0 designs](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-logos.zip).
 
 ![Header logos Ascent, Glacier, Signal, Dusk and Traverse](images/marks.png)

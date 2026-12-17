@@ -10,7 +10,7 @@ Alpine Ty opens in English. Select **Deutsch** in the top bar or under **Setting
 
 [Moving from MobaXterm](docs/Migration.md) · [Preview the color schemes](docs/images/themes.png) · [Header logos](#header-logos)
 
-**New in 0.6.0** · [Record and import macros](#terminal-macros), connect through [up to five jump hosts](#ssh-jump-hosts), [transfer folders](#working-with-remote-files) and use [RDP text sharing, display settings and shortcuts](#remote-desktops).
+**New in 0.7.0** · [Two-pane SFTP](#working-with-remote-files), saved SSH tunnels, vault passwords for RDP, [parameterized macros](docs/Macros.md), offline tab restore and [custom terminal colors](#color-schemes). See the [delivery plan and remaining work](MASTERPLAN.md).
 
 ## Install
 
@@ -53,7 +53,11 @@ Existing single-hop profiles still work. An Alpine Ty session backup preserves t
 
 ## Working with remote files
 
-Click the **SFTP files** folder icon in an SSH tab or start a separate SFTP session. Use **Filter files** to narrow the current listing.
+Click **SFTP files** in an SSH tab or start an SFTP session. Use **Choose local folder** to open a second pane. Drag files or folders between panes and check the destination before confirming. Use **SHA-256** for an extra check before each file reaches its final name. Upload verification reads back the file over SFTP and roughly doubles transfer traffic.
+
+![Two-pane SFTP view showing two selected example files, their owners, groups and permissions](docs/images/sftp.png)
+
+Select several remote items to rename, delete or change permissions together. **F2** starts rename, **Alt+Enter** opens permissions and **Delete** requests deletion. Permission changes apply only to the selected entries. Removing owner read or directory search access can prevent subsequent changes from this client.
 
 - **Upload** lets you pick several local files. You can also drop files into the SFTP pane and confirm the host, folder and filenames.
 - **Upload folder** opens the native folder picker. **Download folder** copies a remote folder. To mix files and folders, check the items and use **Download selected**. Review the destination and names before confirming. Folder copies include hidden files and empty subfolders.
@@ -69,6 +73,10 @@ Replacement needs server support for atomic rename. It creates a new inode and c
 
 ## Working across terminals
 
+Under **Settings → Sessions and security**, turn on **Restore tabs and layout on startup** to keep the order, names, labels and layout of up to 128 local and saved-profile tabs. Restored tabs open offline. Select **Connect** on each tab when ready. Terminal output, running processes and unsaved connections are excluded.
+
+Right-click a tab or press **Shift+F10** on its title to rename, duplicate, color, move or close it. **Arrange split view** offers grid, side-by-side and stacked layouts for up to eight panes.
+
 - **Duplicate active tab** starts a fresh session from the current profile. A **New output** indicator on a hidden terminal clears when you view it.
 - **Review paste** appears for pasted text and snippets containing line breaks, tabs or hidden control characters. Check the target and the marked characters. A trailing newline can execute a command. A shortened preview still sends the entire text.
 - **Send to multiple terminals** sends one message to the terminals you select. Choose whether to append Enter, then select **Review input**. Check the addresses and text before confirming. If a send fails partway through, check which terminals received it before retrying.
@@ -77,12 +85,13 @@ Replacement needs server support for atomic rename. It creates a new inode and c
 
 ## Terminal macros
 
-[Download two sample macros](https://github.com/hackit90/alpty/releases/download/v0.6.0/Alpine-Ty-0.6.0-macros.json) · [Preview the macro library](docs/images/macros.png)
+[Download two sample macros](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-macros.json) · [Preview the macro library](docs/images/macros.png)
 
 1. Open a terminal and choose **Macros → Record macro** with that terminal selected. Submit one command at a time in **Macro command**. Each submission sends Enter to the live terminal immediately. The draft captures only commands submitted from that field. Keep passwords and tokens out of it.
 2. Choose **Stop recording**. Review the draft, adjust text, Enter and delays, then choose **Save macro**. The local library and exported JSON are outside the vault.
 3. To load a file, choose **Import macros** or drop one file into **Macros**. Inspect each entry, then choose **Import selected**. Import never runs commands. Alpine Ty accepts its own JSON and a limited set of printable MobaXterm commands, Enter and delays from the `[Macros]` section of `.mxtmacros` or `.ini` files. [Formats and examples](docs/Macros.md)
-4. Choose your target terminal and **Run**. Check the address and steps. **Confirm each step** is on by default and skips delays. Timed playback follows the configured delays without waiting for a shell prompt. Press **Esc** to stop future steps. Switching away or disconnecting also stops playback. Commands already sent may still run.
+4. Use **Insert snippet** in the editor to copy a single-line snippet into the macro. Use `%project%` to request a value at playback. The timer icon adds a literal output check after a step. A missing match stops playback after 30 seconds.
+5. Choose your target terminal and **Run**. Check the address and steps. **Confirm each step** is on by default and skips delays. Timed playback follows delays and any explicit output checks. A text match can be a command echo. Press **Esc** to stop future steps. Switching away or disconnecting also stops playback. Commands already sent may still run.
 
 ## Keyboard shortcuts
 
@@ -117,22 +126,24 @@ When typing in a Windows shell, add **Shift** to unshifted Ctrl combinations exc
 
 ## Color schemes
 
-Use the palette menu in the top bar to change colors while a terminal or recording is open. The change takes effect immediately and Alpine Ty remembers it. **Settings → Color scheme** shows previews of **Neon** (the default), **Graphite**, **Polar**, **Violet**, **Amber**, **Light** and **Paper**. **System** follows your OS appearance, using **Light** in light mode and **Graphite** in dark mode.
+Use the palette menu in the top bar to change colors while a terminal or recording is open. The change takes effect immediately and Alpine Ty remembers it. **System** is the default on a new installation and follows the OS with **Light** or **Graphite**. **Settings → Color scheme** previews eleven choices including **Neon**, **Fjord**, **Rose**, **Frost** and **High contrast**. Existing choices are preserved.
+
+Use **Settings → Terminal → Customize colors** to edit the terminal palette or import Windows Terminal JSON or an RGB `.itermcolors` file up to 256 KiB. The override applies to live terminals and recording playback. Reset it to follow the app colors again. Adjust **Line spacing** independently.
 
 ## Header logos
 
-**Ascent** is the app icon and default header logo. Choose **Settings → Header logo** to switch to **Original** or another design. A header change leaves the installed icon in place. [Download all five logos for 0.6.0](https://github.com/hackit90/alpty/releases/download/v0.6.0/Alpine-Ty-0.6.0-logos.zip).
+**Ascent** is the app icon and default header logo. Choose **Settings → Header logo** to switch to **Original** or another design. A header change leaves the installed icon in place. [Download all five logos for 0.7.0](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-logos.zip).
 
 ![The five header designs, from left to right Ascent, Glacier, Signal, Dusk and Traverse](docs/images/marks.png)
 
-## Features in 0.6.0
+## Features in 0.7.0
 
-- **Sessions** support folders, tags, favorites and an optional history. Import MobaXterm bookmarks, PuTTY registry exports and explicit OpenSSH host entries. Review the preview warnings. MobaXterm gateways require manual setup before connecting. JSON backups omit vault references, secrets and automatic reconnect settings.
-- **SSH tunnels** support local forwarding, remote forwarding between loopback addresses and a local SOCKS5 proxy with password authentication (TCP only). Tunnels close with the connection. Recreate them after reconnecting.
+- **Sessions** support folders, tags, favorites and an optional history. Import MobaXterm bookmarks, PuTTY registry exports, [session XML](docs/Migration.md#session-xml) and explicit OpenSSH host entries. Review the preview warnings. MobaXterm gateways require manual setup before connecting. JSON backups omit vault references, secrets and automatic reconnect settings.
+- **SSH tunnels** support local forwarding, remote forwarding between loopback addresses and a local SOCKS5 proxy with password authentication (TCP only). Use **Save tunnel** on an active connection to a saved profile. Local and remote forwards can reopen after automatic SSH reconnect in the same tab if the verified route still matches. New tabs start with listeners closed. SOCKS5 requires a fresh password. The traffic counters measure payload bytes since the listener opened.
 - **X11** runs a sandboxed WebAssembly X server in each X11 tab. Enable X11 forwarding and install `xauth` on the SSH server. Alpine Ty opens no local X11 port and needs no XQuartz. Use only trusted apps because windows in a tab share a display.
-- **Vault** stores passwords and keys using Argon2id and AES-256-GCM. Generate Ed25519 keys or import OpenSSH, PEM and PuTTY PPK files. Profiles, snippets, macros and recordings are outside the encrypted vault.
+- **Vault** stores passwords and keys using Argon2id and AES-256-GCM. Generate Ed25519, ECDSA P-256/P-384/P-521 or RSA 3072/4096 keys, or import OpenSSH, PEM and PuTTY PPK files. The native backend enforces idle lock. **Vault → Change password** re-encrypts the collection after checking the current password. Profiles, snippets, macros and recordings are outside the encrypted vault.
 - **Terminals** support explicit multi-session input, reusable snippets, output recording and local playback in asciicast v2 format. Recordings may contain sensitive output.
-- **Other protocols** include serial and plaintext Telnet. Mosh requires installed tools on both computers. Some diagnostics also require system utilities.
+- **Other protocols** include serial and plaintext Telnet. The serial dialog refreshes the port list and lets you choose CR, LF or CRLF for Enter. **Send break** requests confirmation before a 250 ms signal. Mosh requires installed tools on both computers. Some diagnostics also require system utilities.
 
 ### Remote desktops
 
@@ -140,7 +151,7 @@ RDP and VNC open in tabs by default. Choose **Open in an external client** to us
 
 #### RDP
 
-Embedded RDP requires TLS and Network Level Authentication (NLA) with NTLM. Enter a username or `DOMAIN\user` and password. For an untrusted certificate, verify its SHA-256 fingerprint independently before choosing **Trust once**. Choose **Remote keyboard layout** for this connection. Options include the server default, German or French for Switzerland, German for Germany, and US or UK English.
+Embedded RDP requires TLS and Network Level Authentication (NLA) with NTLM. Enter a username or `DOMAIN\user` and either enter a password or select **Authentication → Vault**. For an untrusted certificate, verify its SHA-256 fingerprint independently before choosing **Trust once**. Choose **Remote keyboard layout** for this connection. Options include the server default, German or French for Switzerland, German for Germany, and US or UK English.
 
 - **Send keyboard shortcut** sends combinations such as Ctrl+Alt+Delete to the remote computer.
 - **Remote resolution** requests a display size and optional DPI scaling from the server. It requires Display Control. **Fit to pane** scales only the local view.
@@ -156,10 +167,10 @@ Use **VNC clipboard** to send or copy text manually. The limit is 16 KiB per mes
 
 ### Automatic reconnect
 
-Enable **Reconnect automatically** to retry a dropped connection after delays of 2, 4 and 8 seconds. Authentication and host identity errors stop retries.
+Enable **Reconnect automatically** to retry a dropped connection after delays of 2, 4 and 8 seconds by default. For SSH, SFTP and X11, set **SSH timing** to change the initial delay (1–60 seconds) and keepalive (0–300 seconds, 0 disables it). The retry delay doubles each time. Authentication and host identity errors stop retries.
 
 - SSH, SFTP and X11 require an SSH agent or unlocked vault at every hop and at the destination, without an extra passphrase. Alpine Ty opens a new session without replaying commands.
-- With this option enabled, embedded RDP keeps the password in process memory until the session ends. Retries require the exact same server certificate. Reconnect manually after a certificate renewal.
+- With this option enabled, embedded RDP retains a manually entered password in process memory until the session ends. A vault login requires an unlocked vault at each retry. Retries require the exact same server certificate. Reconnect manually after a certificate renewal.
 
 Test your workflow on a noncritical system first. See the [migration guide](docs/Migration.md) for more limitations and setup examples.
 

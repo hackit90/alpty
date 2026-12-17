@@ -1,6 +1,7 @@
 //! End-to-end test with a private, ephemeral loopback RDP server. No network
 //! outside localhost, persisted certificates, credentials or desktop needed.
 use super::*;
+use crate::vault::{Vault, VaultEntry, VaultSlot};
 use ironrdp::{
     connector::DesktopSize,
     core::{decode, encode_vec},
@@ -134,13 +135,20 @@ enum Scenario {
     Reconnect,
     ChangedOnReconnect,
     LoginDeniedOnReconnect,
+    VaultLockedOnReconnect,
+    VaultRotatedOnReconnect,
+    VaultWrongKind,
 }
 
 impl Scenario {
     fn reconnect(self) -> bool {
         matches!(
             self,
-            Self::Reconnect | Self::ChangedOnReconnect | Self::LoginDeniedOnReconnect
+            Self::Reconnect
+                | Self::ChangedOnReconnect
+                | Self::LoginDeniedOnReconnect
+                | Self::VaultLockedOnReconnect
+                | Self::VaultRotatedOnReconnect
         )
     }
 }
@@ -174,11 +182,20 @@ async fn serve(listener: TcpListener, tls: TlsAcceptor, public_key: Vec<u8>, sce
             );
             break;
         }
-        let mut stream = TokioFramed::new(tls.accept(tcp).await.unwrap());
+        let mut verified = tls.accept(tcp).await.unwrap();
+        if (connection == 2 && scenario == Scenario::VaultLockedOnReconnect)
+            || scenario == Scenario::VaultWrongKind
+        {
+            // The peer can complete TLS, but should receive no CredSSP data.
+            use tokio::io::AsyncReadExt;
+            assert!(!matches!(verified.read(&mut [0]).await, Ok(1)));
+            break;
+        }
+        let mut stream = TokioFramed::new(verified);
         acceptor.mark_security_upgrade_as_done();
         assert!(acceptor.should_perform_credssp());
         let deny = connection == 2 && scenario == Scenario::LoginDeniedOnReconnect;
-        if deny {
+        if deny || (connection == 2 && scenario == Scenario::VaultRotatedOnReconnect) {
             acceptor.set_credential_list(vec![Credentials {
                 username: USER.into(),
                 password: "rotated".into(),
@@ -282,15 +299,49 @@ fn mock_client(
     (client, rx_events, rx_frames)
 }
 
+fn vault_entry(kind: &str, secret: &str) -> VaultEntry {
+    VaultEntry {
+        id: "rdp".into(),
+        label: "Loopback".into(),
+        kind: kind.into(),
+        username: None,
+        secret: secret.into(),
+        public_key: None,
+    }
+}
+
 async fn loopback(scenario: Scenario) {
     let sessions = Sessions::default();
     let (mut client, mut events, mut frames) = mock_client(&sessions);
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let slot = Arc::new(VaultSlot::default());
+    let vault_path = std::env::temp_dir().join(format!("alpty-rdp-{}.json", uuid::Uuid::new_v4()));
+    let uses_vault = matches!(
+        scenario,
+        Scenario::VaultLockedOnReconnect
+            | Scenario::VaultRotatedOnReconnect
+            | Scenario::VaultWrongKind
+    );
+    if uses_vault {
+        let mut vault = Vault::create(&vault_path, "loopback-only").unwrap();
+        let kind = if scenario == Scenario::VaultWrongKind {
+            "ssh_key"
+        } else {
+            "password"
+        };
+        vault.put(vault_entry(kind, PASS)).unwrap();
+        *slot.lock() = Some(vault);
+    }
     let endpoint = Endpoint {
         host: "127.0.0.1".into(),
         port: listener.local_addr().unwrap().port(),
         username: USER.into(),
-        password: Zeroizing::new(PASS.into()),
+        password: Zeroizing::new(if uses_vault {
+            String::new()
+        } else {
+            PASS.into()
+        }),
+        vault: uses_vault.then(|| (slot.clone(), "rdp".into())),
         keyboard_layout: 0x0807,
         auto_reconnect: scenario.reconnect(),
         width: 1024,
@@ -304,7 +355,10 @@ async fn loopback(scenario: Scenario) {
         assert_eq!(prompt["fingerprint"], fingerprint);
         approve(&sessions, ID, &fingerprint).unwrap();
         assert!(approve(&sessions, ID, &fingerprint).is_err());
-        if scenario == Scenario::ChangedDuringTrust {
+        if matches!(
+            scenario,
+            Scenario::ChangedDuringTrust | Scenario::VaultWrongKind
+        ) {
             return;
         }
         for attempt in 0..=1 {
@@ -313,8 +367,20 @@ async fn loopback(scenario: Scenario) {
                     events.recv().await.unwrap(),
                     serde_json::json!({"type":"reconnecting","attempt":1,"seconds":2})
                 );
-                if scenario != Scenario::Reconnect {
-                    return;
+                match scenario {
+                    Scenario::VaultLockedOnReconnect => {
+                        *slot.lock() = None;
+                        return;
+                    }
+                    Scenario::VaultRotatedOnReconnect => {
+                        slot.lock()
+                            .as_mut()
+                            .unwrap()
+                            .put(vault_entry("password", "rotated"))
+                            .unwrap();
+                    }
+                    Scenario::Reconnect => {}
+                    _ => return,
                 }
             }
             let ready = events.recv().await.unwrap();
@@ -369,9 +435,27 @@ async fn loopback(scenario: Scenario) {
     let run = async {
         let failure = client.run(endpoint).await.unwrap_err();
         assert!(!failure.retryable, "{failure:?}");
+        if scenario == Scenario::VaultLockedOnReconnect {
+            assert_eq!(
+                failure.message,
+                ui_text("The vault is locked.", "Tresor ist gesperrt.")
+            );
+        }
+        if scenario == Scenario::VaultWrongKind {
+            assert_eq!(
+                failure.message,
+                ui_text(
+                    "RDP vault password unavailable.",
+                    "RDP-Tresorpasswort nicht verfügbar."
+                )
+            );
+        }
         if !matches!(
             scenario,
-            Scenario::Normal | Scenario::Reconnect | Scenario::Tools
+            Scenario::Normal
+                | Scenario::Reconnect
+                | Scenario::Tools
+                | Scenario::VaultRotatedOnReconnect
         ) {
             assert_ne!(failure.message, Failure::closed().message);
             assert!(sessions.0.lock().contains_key(ID));
@@ -386,6 +470,24 @@ async fn loopback(scenario: Scenario) {
     .await
     .expect("RDP loopback timed out");
     assert!(sessions.0.lock().is_empty());
+    if uses_vault {
+        std::fs::remove_file(vault_path).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn vault_lock_blocks_reconnect_before_credssp() {
+    loopback(Scenario::VaultLockedOnReconnect).await;
+}
+
+#[tokio::test]
+async fn vault_reconnect_uses_the_updated_password() {
+    loopback(Scenario::VaultRotatedOnReconnect).await;
+}
+
+#[tokio::test]
+async fn vault_key_entry_is_never_used_as_a_password() {
+    loopback(Scenario::VaultWrongKind).await;
 }
 
 #[tokio::test]

@@ -11,6 +11,8 @@ struct Step {
     text: String,
     enter: bool,
     delay_ms: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wait_for: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -63,6 +65,7 @@ fn validate(items: &[Macro]) -> Result<(), String> {
         let mut bytes = 0;
         let mut delay = 0;
         let mut emits = false;
+        let mut matches = 0;
         for step in &item.steps {
             let input = step.enter || !step.text.is_empty();
             if (!input && step.delay_ms == 0)
@@ -71,6 +74,18 @@ fn validate(items: &[Macro]) -> Result<(), String> {
                 || step.delay_ms > 60000
             {
                 return Err(invalid());
+            }
+            if let Some(needle) = &step.wait_for {
+                matches += 1;
+                if !input
+                    || matches > 20
+                    || needle.trim().is_empty()
+                    || needle.len() > 128
+                    || !valid_text(needle)
+                {
+                    return Err(invalid());
+                }
+                bytes += needle.len();
             }
             delay += step.delay_ms;
             bytes += step.text.len();
@@ -200,9 +215,23 @@ mod tests {
                 text: "pwd".into(),
                 enter: true,
                 delay_ms: 500,
+                wait_for: None,
             }],
         }
     }
+    #[test]
+    fn literal_output_check_roundtrip_and_limits() {
+        let mut m = example();
+        m.steps[0].wait_for = Some("ready".into());
+        let json: serde_json::Value =
+            serde_json::from_slice(&export(&[m.clone()]).unwrap()).unwrap();
+        assert_eq!(json["macros"][0]["steps"][0]["waitFor"], "ready");
+        for bad in ["", " ", "x\r", &"x".repeat(129)] {
+            m.steps[0].wait_for = Some(bad.into());
+            assert!(validate(&[m.clone()]).is_err());
+        }
+    }
+
     #[test]
     fn rejects_ambiguous_macros_and_unsafe_controls() {
         let mut m = example();
