@@ -27,6 +27,7 @@ use crate::{
 pub mod import;
 pub mod nettools;
 pub mod pty;
+mod rdp;
 mod recording;
 mod remote;
 mod serial;
@@ -34,6 +35,8 @@ pub mod ssh;
 mod storage;
 mod telnet;
 pub mod vault;
+mod vnc;
+mod xserver;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Domain Types
@@ -81,6 +84,9 @@ pub enum SessionKind {
     },
     LocalShell,
     X11 {
+        #[serde(default = "default_auth")]
+        auth_kind: String,
+        vault_id: Option<String>,
         host: String,
         port: u16,
         username: String,
@@ -97,7 +103,21 @@ pub enum SessionKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(deny_unknown_fields)]
+pub struct Gateway {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_kind: String,
+    pub vault_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(deny_unknown_fields)]
 pub struct SessionProfile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway: Option<Gateway>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconnect: Option<bool>,
     pub id: String,
     pub name: String,
     pub folder: Option<String>,
@@ -544,6 +564,8 @@ pub fn run() {
     env_logger::init();
 
     tauri::Builder::default()
+        .manage(rdp::Sessions::default())
+        .manage(vnc::Sessions::default())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let app_dir = app
@@ -558,6 +580,16 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            rdp::rdp_open,
+            rdp::rdp_close,
+            rdp::rdp_trust,
+            rdp::rdp_ack,
+            rdp::rdp_input,
+            vnc::vnc_open,
+            vnc::vnc_read,
+            vnc::vnc_write,
+            vnc::vnc_close,
+            xserver::x11_send,
             // Session profiles
             session_list,
             session_save,

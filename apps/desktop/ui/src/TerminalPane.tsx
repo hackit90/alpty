@@ -26,6 +26,7 @@ import { t } from './i18n'
 import { address, names, remoteDirectory } from './profiles'
 import { terminalTheme } from './themes'
 import Files from './Files'
+import XServer, { type XServerHandle, type XEvent } from './XServer'
 
 export type PaneHandle = {
   hasRecording: () => boolean
@@ -64,6 +65,31 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const { session } = tab.profile,
     type = session.type,
     filesOnly = type === 'sftp'
+  const x11 = useRef<XServerHandle>(null)
+  const [attempt, restart] = useState(0)
+  const retries = useRef(0)
+  const [countdown, tick] = useState<number>()
+  const [checkingGateway, checkGateway] = useState(false)
+  const gateway = tab.profile.gateway
+  const via =
+    gateway &&
+    gateway.username +
+      '@' +
+      (gateway.host.includes(':') ? '[' + gateway.host + ']' : gateway.host) +
+      ':' +
+      gateway.port
+  useEffect(() => {
+    if (countdown === undefined) return
+    if (countdown === 0) {
+      tick(undefined)
+      fail(undefined)
+      setDirectory(undefined)
+      restart((n) => n + 1)
+      return
+    }
+    const timer = setTimeout(() => tick(countdown - 1), 1000)
+    return () => clearTimeout(timer)
+  }, [countdown])
   const view = useRef<HTMLDivElement>(null),
     term = useRef<Terminal>(),
     fit = useRef<FitAddon>(),
@@ -180,12 +206,30 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         }))
     const fitter = (fit.current = new FitAddon())
     const finder = (search.current = new SearchAddon())
-    const ssh = type === 'ssh' || filesOnly
+    const ssh = type === 'ssh' || type === 'x11' || filesOnly
+    const reusable =
+      ssh &&
+      tab.profile.reconnect &&
+      'auth_kind' in session &&
+      (session.auth_kind === 'agent' || (session.auth_kind === 'vault' && session.vault_id)) &&
+      (!gateway || gateway.auth_kind === 'agent' || (gateway.auth_kind === 'vault' && gateway.vault_id))
+    let ioTimeout: ReturnType<typeof setTimeout> | undefined
+    // A failed resize or write may race the authoritative SSH exit event.
+    // Never infer transport loss or a safe retry from a failed write alone.
+    function ioFailure(e: unknown) {
+      if (ended || disposed || ioTimeout) return
+      if (ssh) ioTimeout = setTimeout(() => end(() => String(e)), 2000)
+      else end(() => String(e))
+    }
+    let stable: ReturnType<typeof setTimeout> | undefined
     const cleanup = (key: string) =>
       ssh ? api.sshDisconnect(key) : type === 'serial' ? api.serialClose(key) : api.ptyKill(key)
-    function end(message: string | (() => string)) {
+    function end(message: string | (() => string), transport = false) {
       if (disposed || ended) return
       ended = true
+      clearTimeout(stable)
+      clearTimeout(ioTimeout)
+      if (transport && reusable && (id || attempt) && retries.current < 3) tick(2 ** ++retries.current)
       ask(undefined)
       pending.current = undefined
       fail(() => (typeof message === 'function' ? message : () => message))
@@ -202,29 +246,32 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         capture('o', event.data.data)
         xterm?.write(event.data.data)
       } else
-        end(() =>
-          event.event === 'error'
-            ? event.data.message
-            : t('Session ended · Exit code ', 'Sitzung beendet · Exit-Code ') + event.data.code,
+        end(
+          () =>
+            event.event === 'error'
+              ? event.data.message
+              : t('Session ended · Exit code ', 'Sitzung beendet · Exit-Code ') + event.data.code,
+          event.event === 'error' && event.data.message.startsWith('SSH transport:'),
         )
     }
     let queue = Promise.resolve()
     write.current = (data) => {
-      if (!id || disposed || ended)
+      if (!id || disposed || ended || ioTimeout)
         return Promise.reject(Error(t('The session is inactive.', 'Sitzung ist nicht aktiv.')))
-      const task = queue.then(() =>
-        api.invoke<void>(type === 'ssh' ? 'ssh_write' : type === 'serial' ? 'serial_write' : 'pty_write', {
+      const task = queue.then(() => {
+        if (disposed || ended || ioTimeout) return
+        return api.invoke<void>(ssh ? 'ssh_write' : type === 'serial' ? 'serial_write' : 'pty_write', {
           id,
           data,
-        }),
-      )
-      queue = task.catch((e) => end(() => String(e)))
+        })
+      })
+      queue = task.catch(ioFailure)
       return task
     }
     function resize({ cols, rows }: { cols: number; rows: number }) {
       if (id && !ended && type !== 'serial') {
         capture('r', cols + 'x' + rows)
-        api.invoke(ssh ? 'ssh_resize' : 'pty_resize', { id, cols, rows }).catch((e) => end(() => String(e)))
+        api.invoke(ssh ? 'ssh_resize' : 'pty_resize', { id, cols, rows }).catch(ioFailure)
       }
     }
     function adjust() {
@@ -237,7 +284,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       // Do not let remote terminal escapes replace the system clipboard.
       xterm.parser.registerOscHandler(52, () => true)
       xterm.parser.registerOscHandler(8, () => true)
-      if (type === 'ssh')
+      if (ssh)
         xterm.parser.registerOscHandler(7, (value) => {
           setDirectory(remoteDirectory(value))
           return true
@@ -272,8 +319,15 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     const start = async () => {
       const cols = xterm?.cols || 80,
         rows = xterm?.rows || 24
-      if (session.type === 'ssh' || session.type === 'sftp') {
-        const { interactive, ...auth } = tab.credentials || {}
+      if (session.type === 'ssh' || session.type === 'sftp' || session.type === 'x11') {
+        const { interactive, jumpPassword, password, passphrase, keyPath, useAgent, vaultId } =
+          tab.credentials || {}
+        const auth = attempt
+          ? session.auth_kind === 'agent'
+            ? { useAgent: true }
+            : { vaultId: session.vault_id }
+          : { password, passphrase, keyPath, useAgent, vaultId }
+        let trustFingerprint: string | undefined, jumpFingerprint: string | undefined
         const prompt = (q: Challenge) => {
           if (disposed || ended) {
             reply(q.requestId, null).catch(() => {})
@@ -282,7 +336,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           pending.current = q.requestId
           ask(q)
         }
-        const login = (trustFingerprint?: string) =>
+        const login = () =>
           api.invoke<api.SshConnectResult>('ssh_connect_cmd', {
             host: session.host,
             port: session.port,
@@ -290,25 +344,52 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             cols,
             rows,
             ...auth,
+            jump: gateway
+              ? {
+                  host: gateway.host,
+                  port: gateway.port,
+                  username: gateway.username,
+                  ...(gateway.auth_kind === 'agent'
+                    ? { useAgent: true }
+                    : gateway.auth_kind === 'vault'
+                      ? { vaultId: gateway.vault_id }
+                      : { password: jumpPassword }),
+                  trustFingerprint: jumpFingerprint,
+                }
+              : null,
+            onX11:
+              type === 'x11'
+                ? new Channel<XEvent>((event) => {
+                    if (!disposed && !ended) x11.current?.receive(event)
+                  })
+                : null,
             onAuth: interactive ? new Channel<Challenge>(prompt) : null,
             trustFingerprint,
             onEvent: filesOnly ? null : new Channel<api.PtyEvent>(onEvent),
+            onDisconnect: filesOnly ? new Channel<api.PtyEvent>(onEvent) : null,
           })
         let response = await login()
-        if (disposed) {
-          if (response.id) await cleanup(response.id)
-          return
-        }
-        if (response.host_key_status === 'Unknown') {
+        while (!disposed && !ended && response.host_key_status === 'Unknown') {
+          const jump = response.trust_target === 'gateway'
+          if (attempt || !response.fingerprint || (jump ? !gateway || jumpFingerprint : trustFingerprint))
+            throw Error(
+              t(
+                'Verify the host key before reconnecting.',
+                'Prüfe den Hostschlüssel vor der erneuten Verbindung.',
+              ),
+            )
+          checkGateway(jump)
           setHostKey(response.fingerprint)
           const accept = await new Promise<boolean>((resolve) => (trust.current = resolve))
-          if (disposed) return
+          if (disposed || ended) return
           setHostKey('')
           if (!accept) {
             end(() => t('Host key not confirmed.', 'Hostschlüssel nicht bestätigt.'))
             return
           }
-          response = await login(response.fingerprint)
+          if (jump) jumpFingerprint = response.fingerprint
+          else trustFingerprint = response.fingerprint
+          response = await login()
         }
         if (!response.id)
           throw Error(t('Could not establish the SSH connection.', 'SSH-Verbindung nicht hergestellt.'))
@@ -326,6 +407,10 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         await cleanup(id)
         return
       }
+      if (reusable)
+        stable = setTimeout(() => {
+          retries.current = 0
+        }, 60000)
       current.current.update(id)
       if (xterm) {
         adjust()
@@ -334,39 +419,30 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       }
     }
     start()
-      .catch((e) => end(() => String(e)))
+      .catch((e) => end(() => String(e), e instanceof Error && e.message.startsWith('SSH transport:')))
       .finally(() => {
         // Do not retain secrets in callbacks that live for the entire terminal lifetime.
         if (tab.credentials) {
           delete tab.credentials.password
           delete tab.credentials.passphrase
+          delete tab.credentials.jumpPassword
         }
       })
-    const poll = filesOnly
-      ? setInterval(() => {
-          if (id && !ended)
-            api
-              .sshList()
-              .then((ids) => {
-                if (!ids.includes(id)) end(() => t('Disconnected.', 'Verbindung getrennt.'))
-              })
-              .catch(() => {})
-        }, 5000)
-      : undefined
     return () => {
       disposed = true
-      clearInterval(poll)
+      clearTimeout(stable)
+      clearTimeout(ioTimeout)
       if (pending.current) reply(pending.current, null).catch(() => {})
       trust.current?.(false)
       observer.disconnect()
       if (id && !ended) cleanup(id).catch(() => {})
       xterm?.dispose()
     }
-  }, [])
+  }, [attempt])
   const inputLabel = t('Terminal input', 'Terminaleingabe')
   useEffect(() => {
     term.current?.textarea?.setAttribute('aria-label', inputLabel)
-  }, [inputLabel])
+  }, [inputLabel, attempt])
   useEffect(() => {
     if (term.current) term.current.options.theme = theme
   }, [theme])
@@ -404,10 +480,15 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         <i className={'dot ' + tab.state} />
         <span className="truncate">{address(tab.profile)}</span>
         <small>{names[type]}</small>
+        {via && (
+          <span className="truncate" title={via}>
+            via {via}
+          </span>
+        )}
         <div className="grow" />
         {!filesOnly && (
           <>
-            {type === 'ssh' && (
+            {(type === 'ssh' || type === 'x11') && (
               <IconBtn
                 title={t('SFTP files', 'SFTP-Dateien')}
                 className={files ? 'lit' : ''}
@@ -483,8 +564,15 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             )}
           </div>
         )}
+        {type === 'x11' && !failure && <XServer key={attempt} ref={x11} />}
         {files && tab.backendId && (
-          <Files directory={directory} id={tab.backendId} standalone={filesOnly} notify={notify} />
+          <Files
+            key={tab.backendId}
+            directory={directory}
+            id={tab.backendId}
+            standalone={filesOnly}
+            notify={notify}
+          />
         )}
         {challenge && (
           <div className="connecting">
@@ -522,7 +610,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             </form>
           </div>
         )}
-        {tab.state === 'opening' && !challenge && !hostKey && (
+        {!tab.backendId && !failure && !challenge && !hostKey && (
           <div className="connecting">
             <Busy />
             {t('Connecting…', 'Verbindung wird aufgebaut …')}
@@ -532,11 +620,15 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           <div className="connecting">
             <div className="trust stack">
               <ShieldCheck size={26} />
-              <h2>{t('Unknown SSH host', 'Unbekannter SSH-Host')}</h2>
+              <h2>
+                {checkingGateway
+                  ? t('Unknown jump host', 'Unbekannter Jump Host')
+                  : t('Unknown SSH host', 'Unbekannter SSH-Host')}
+              </h2>
               <p>
                 {t(
-                  `Verify the fingerprint for ${address(tab.profile)} through a separate, trusted channel before connecting.`,
-                  `Prüfe den Fingerabdruck von ${address(tab.profile)} über einen unabhängigen Kanal, bevor du ihm vertraust.`,
+                  `Verify the fingerprint for ${checkingGateway ? via : address(tab.profile)} through a separate, trusted channel before connecting.`,
+                  `Prüfe den Fingerabdruck von ${checkingGateway ? via : address(tab.profile)} über einen unabhängigen Kanal, bevor du ihm vertraust.`,
                 )}
               </p>
               <code>{hostKey}</code>
@@ -553,14 +645,26 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           </div>
         )}
       </div>
-      {failure && (
+      {countdown !== undefined ? (
         <div className="errline">
-          <Notice>{failure()}</Notice>
-          <button className="btn" onClick={retry}>
-            <RefreshCw />
-            {t('Reconnect', 'Erneut verbinden')}
+          <span role="status">
+            {t('Connection lost. Reconnecting in ', 'Verbindung verloren. Neuer Versuch in ')}
+            {countdown} s · {retries.current}/3
+          </span>
+          <button className="btn" onClick={() => tick(undefined)}>
+            {t('Cancel', 'Abbrechen')}
           </button>
         </div>
+      ) : (
+        failure && (
+          <div className="errline">
+            <Notice>{failure()}</Notice>
+            <button className="btn" onClick={retry}>
+              <RefreshCw />
+              {t('Reconnect', 'Erneut verbinden')}
+            </button>
+          </div>
+        )
       )}
       {recordPrompt && (
         <Modal title={t('Record output', 'Ausgabe aufzeichnen')} close={() => promptRecord(false)}>

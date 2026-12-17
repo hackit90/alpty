@@ -22,7 +22,7 @@ TARGETS = (
     "x86_64-pc-windows-gnu",
 )
 NOTICE = re.compile(r"(?:licen[cs]es?|copying|copyright|notices?|unlicense)(?:[._-].*)?", re.I)
-EXTENSIONS = {"", ".md", ".txt", ".spdx", ".mit", ".0", ".1", ".2", ".bsd-3-clause"}
+EXTENSIONS = {"", ".md", ".txt", ".spdx", ".mit", ".0", ".1", ".2", ".bsd-3-clause", ".info-zip"}
 # The same workspace licenses are missing from several crates with identical terms.
 UPSTREAM = {
     "https://github.com/kobzol/rust-delegate": (
@@ -76,6 +76,11 @@ def main():
         "tauri-plugin": read_notice(paths["tauri"] / "LICENSE-MIT"),
         "winapi-x86_64-pc-windows-gnu": read_notice(paths["winapi"] / "LICENSE-MIT"),
         "selectors": mpl,
+        # These dual-licensed crates omit their workspace license files.
+        "asn1-rs-impl": apache,
+        "ironrdp-bulk": apache,
+        "ironrdp-rdpei": apache,
+        "winscard": apache,
     }
     downloaded = {}
     index, texts = [], {}

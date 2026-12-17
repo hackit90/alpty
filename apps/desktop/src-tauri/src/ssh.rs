@@ -1,4 +1,4 @@
-//! One authenticated SSH transport per tab. The shell, SFTP and local
+//! One authenticated SSH destination per tab. The shell, SFTP and port
 //! forwarding channels share it, without locking out each other during I/O.
 
 use std::{
@@ -31,12 +31,17 @@ use zeroize::Zeroizing;
 
 use crate::{
     pty::{PtyEvent, Utf8Stream},
+    ui_text,
+    xserver::{XEvent, XServer},
     AppState,
 };
 use trust::{Client, HostKeyStatus};
 
+mod handshake;
+use handshake::{Handshake, Jump, TrustTarget};
 pub(crate) mod interactive;
 pub mod sftp;
+mod socks;
 mod trust;
 pub mod tunnel;
 pub use trust::KnownHostsStore;
@@ -45,14 +50,16 @@ pub use trust::KnownHostsStore;
 mod tests;
 
 type Transport = Handle<Client>;
+type DisplaySlot = Arc<std::sync::OnceLock<Arc<XServer>>>;
 type Input = AsyncMutex<ChannelWriteHalf<client::Msg>>;
 pub type Sessions = Arc<Mutex<HashMap<String, Arc<SshSession>>>>;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct SshSession {
     handle: Transport,
+    gateway: Option<Transport>,
     input: Option<Input>,
-    tunnels: Mutex<Vec<tunnel::Tunnel>>,
+    tunnels: tunnel::Tunnels,
 }
 
 impl SshSession {
@@ -77,10 +84,12 @@ pub struct SshConnectResult {
     id: String,
     host_key_status: HostKeyStatus,
     fingerprint: String,
+    trust_target: TrustTarget,
 }
 
 #[derive(Default)]
 struct Credentials {
+    jump: Option<Jump>,
     password: Option<Zeroizing<String>>,
     private_key: Option<Zeroizing<String>>,
     key_path: Option<String>,
@@ -99,12 +108,20 @@ impl Credentials {
     ) -> Result<()> {
         if let Some(id) = self.vault_id {
             let guard = state.vault.lock();
-            let vault = guard.as_ref().context("Tresor ist gesperrt.")?;
-            let entry = vault.get(&id).context("Tresoreintrag nicht gefunden.")?;
+            let vault = guard
+                .as_ref()
+                .context(ui_text("The vault is locked.", "Tresor ist gesperrt."))?;
+            let entry = vault.get(&id).context(ui_text(
+                "Vault entry not found.",
+                "Tresoreintrag nicht gefunden.",
+            ))?;
             match entry.kind.as_str() {
                 "password" => self.password = Some(Zeroizing::new(entry.secret.clone())),
                 "ssh_key" => self.private_key = Some(Zeroizing::new(entry.secret.clone())),
-                _ => bail!("Ungültiger SSH-Tresoreintrag."),
+                _ => bail!(ui_text(
+                    "Invalid SSH vault entry.",
+                    "Ungültiger SSH-Tresoreintrag."
+                )),
             }
         }
 
@@ -134,7 +151,10 @@ impl Credentials {
                 russh::keys::decode_secret_key(&key, passphrase)
             })
             .await?
-            .context("SSH-Schlüssel oder Passphrase ungültig.")?;
+            .context(ui_text(
+                "Invalid SSH key or passphrase.",
+                "SSH-Schlüssel oder Passphrase ungültig.",
+            ))?;
             let hash = if parsed.algorithm().is_rsa() {
                 handle.best_supported_rsa_hash().await?.flatten()
             } else {
@@ -154,7 +174,10 @@ impl Credentials {
             bail!("Keine SSH-Anmeldedaten angegeben.");
         };
         if !response.success() {
-            bail!("SSH-Anmeldung abgelehnt. Benutzername und Anmeldedaten prüfen.");
+            bail!(ui_text(
+                "SSH login failed. Check the username and credentials.",
+                "SSH-Anmeldung abgelehnt. Benutzername und Anmeldedaten prüfen."
+            ));
         }
         Ok(())
     }
@@ -165,7 +188,13 @@ fn agent_socket() -> Result<PathBuf, String> {
     return std::env::var_os("SSH_AUTH_SOCK")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .ok_or_else(|| "SSH_AUTH_SOCK fehlt. Bitte SSH-Agent starten.".into());
+        .ok_or_else(|| {
+            ui_text(
+                "SSH_AUTH_SOCK is missing. Start the SSH agent.",
+                "SSH_AUTH_SOCK fehlt. Bitte SSH-Agent starten.",
+            )
+            .into()
+        });
     #[cfg(windows)]
     return Ok(PathBuf::from(r"\\.\pipe\openssh-ssh-agent"));
 }
@@ -175,14 +204,20 @@ async fn agent_auth(handle: &mut Transport, username: &str, socket: &Path) -> Re
     let agent = AgentClient::connect_uds(socket).await;
     #[cfg(windows)]
     let agent = AgentClient::connect_named_pipe(socket).await;
-    let mut agent = agent.context("SSH-Agent nicht erreichbar.")?;
+    let mut agent = agent.context(ui_text(
+        "Could not reach the SSH agent.",
+        "SSH-Agent nicht erreichbar.",
+    ))?;
     if let Some(binding) = handle.agent_session_binding() {
         // The optional OpenSSH extension allows destination-constrained identities.
         let _ = agent.bind_session(binding, false).await;
     }
     let identities = agent.request_identities().await?;
     if identities.is_empty() {
-        bail!("Keine Schlüssel im SSH-Agent.");
+        bail!(ui_text(
+            "The SSH agent has no keys.",
+            "Keine Schlüssel im SSH-Agent."
+        ));
     }
     for identity in identities {
         let hash = if identity.public_key().algorithm().is_rsa() {
@@ -206,10 +241,28 @@ async fn agent_auth(handle: &mut Transport, username: &str, socket: &Path) -> Re
             return Ok(());
         }
     }
-    bail!("Kein Schlüssel im SSH-Agent wurde akzeptiert.")
+    bail!(ui_text(
+        "No keys offered by the SSH agent were accepted.",
+        "Kein Schlüssel im SSH-Agent wurde akzeptiert."
+    ))
+}
+
+enum Output {
+    Shell(Terminal),
+    Sftp(Channel<PtyEvent>),
+}
+
+fn connection_lost() -> PtyEvent {
+    PtyEvent::Error {
+        message: format!(
+            "SSH transport: {}",
+            ui_text("Connection lost.", "Verbindung unterbrochen.")
+        ),
+    }
 }
 
 struct Terminal {
+    x11: Option<Channel<XEvent>>,
     events: Channel<PtyEvent>,
     cols: u16,
     rows: u16,
@@ -237,7 +290,10 @@ impl Terminal {
                     self.data(&data)?
                 }
                 Some(ChannelMsg::Close | ChannelMsg::Failure | ChannelMsg::Eof) | None => {
-                    bail!("SSH-Server hat {name} abgelehnt.")
+                    bail!(
+                        "{} {name}.",
+                        ui_text("The SSH server rejected", "SSH-Server verweigert")
+                    )
                 }
                 _ => {}
             }
@@ -247,6 +303,7 @@ impl Terminal {
     async fn open(
         &mut self,
         handle: &Transport,
+        display: &DisplaySlot,
     ) -> Result<(ChannelReadHalf, ChannelWriteHalf<client::Msg>)> {
         let mut channel = handle.channel_open_session().await?;
         channel
@@ -261,23 +318,45 @@ impl Terminal {
             )
             .await?;
         self.wait_success(&mut channel, "PTY").await?;
+        if let Some(events) = self.x11.take() {
+            let server = XServer::new(events)?;
+            channel
+                .request_x11(true, false, "MIT-MAGIC-COOKIE-1", server.cookie(), 0)
+                .await?;
+            self.wait_success(&mut channel, "X11").await?;
+            display.set(server).map_err(|_| {
+                anyhow::anyhow!(ui_text(
+                    "X11 already enabled.",
+                    "X11 ist bereits aktiviert."
+                ))
+            })?;
+        }
         channel.request_shell(true).await?;
         self.wait_success(&mut channel, "Shell").await?;
         Ok(channel.split())
     }
 
-    async fn stream(mut self, mut reader: ChannelReadHalf) {
+    async fn stream(
+        &mut self,
+        mut reader: ChannelReadHalf,
+        closed: oneshot::Receiver<PtyEvent>,
+    ) -> Option<PtyEvent> {
         let mut status = None;
+        let mut ended = false;
         while let Some(message) = reader.wait().await {
             match message {
                 ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
                     if self.data(&data).is_err() {
-                        return;
+                        return None;
                     }
                 }
                 ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status as i32),
                 ChannelMsg::ExitSignal { .. } => status = Some(128),
-                ChannelMsg::Close => break,
+                ChannelMsg::Eof => ended = true,
+                ChannelMsg::Close => {
+                    ended = true;
+                    break;
+                }
                 _ => {}
             }
         }
@@ -285,9 +364,16 @@ impl Terminal {
         if !data.is_empty() {
             let _ = self.events.send(PtyEvent::Data { data });
         }
-        let _ = self.events.send(PtyEvent::Exit {
-            code: status.unwrap_or(255),
-        });
+        // russh delivers an explicit Close for a channel shutdown. An empty
+        // channel without a close, EOF, exit status or SSH disconnect packet
+        // indicates a lost transport, including a missed keepalive.
+        if ended || status.is_some() {
+            Some(PtyEvent::Exit {
+                code: status.unwrap_or(255),
+            })
+        } else {
+            Some(closed.await.unwrap_or_else(|_| connection_lost()))
+        }
     }
 }
 
@@ -296,55 +382,24 @@ async fn connect(
     host: &str,
     port: u16,
     username: &str,
-    credentials: Credentials,
+    mut credentials: Credentials,
     approved: Option<String>,
-    mut terminal: Option<Terminal>,
+    mut output: Option<Output>,
 ) -> Result<SshConnectResult> {
-    let host = host.trim();
-    let host = host
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(host);
-    if host.is_empty()
-        || host.contains(char::is_whitespace)
-        || port == 0
-        || username.trim().is_empty()
-    {
-        bail!("Ungültiger SSH-Host, Port oder Benutzername.");
-    }
-
-    let (lifetime, closed) = oneshot::channel();
-    let verification = Arc::new(Mutex::new(None));
-    let handler = Client {
-        store: state.known_hosts.clone(),
-        endpoint: trust::endpoint(host, port),
+    let (handshake, gateway) = handshake::open(
+        state,
+        host,
+        port,
+        username,
         approved,
-        verification: verification.clone(),
-        _lifetime: lifetime,
-    };
-    let config = Arc::new(client::Config {
-        keepalive_interval: Some(Duration::from_secs(30)),
-        nodelay: true,
-        ..Default::default()
-    });
-    let connection = timeout(
-        CONNECT_TIMEOUT,
-        client::connect(config, (host, port), handler),
+        credentials.jump.take(),
     )
-    .await
-    .context("Zeitüberschreitung beim SSH-Verbindungsaufbau.")?;
-    let verified = verification.lock().take();
-    // The first handshake with an unknown server ends here, before credentials
-    // are loaded. A retry must present exactly the user-approved fingerprint.
-    if let Some((HostKeyStatus::Unknown, fingerprint)) = verified {
-        return Ok(SshConnectResult {
-            id: String::new(),
-            host_key_status: HostKeyStatus::Unknown,
-            fingerprint,
-        });
-    }
-    let mut handle = connection.context("SSH-Verbindung fehlgeschlagen")?;
-    let (host_key_status, fingerprint) = verified.context("Kein SSH-Hostschlüssel empfangen.")?;
+    .await?;
+    let mut target = match handshake {
+        Handshake::Unknown(result) => return Ok(result),
+        Handshake::Ready(target) => target,
+    };
+    let mut handle = target.handle;
     if let Some(ref channel) = credentials.interactive {
         if credentials.agent.is_some()
             || credentials.password.is_some()
@@ -364,8 +419,8 @@ async fn connect(
         .await
         .context("Zeitüberschreitung bei der SSH-Anmeldung.")??;
     }
-    let (input, output) = if let Some(ref mut term) = terminal {
-        let (read, write) = timeout(CONNECT_TIMEOUT, term.open(&handle))
+    let (input, reader) = if let Some(Output::Shell(term)) = &mut output {
+        let (read, write) = timeout(CONNECT_TIMEOUT, term.open(&handle, &target.display))
             .await
             .context("SSH-Shell antwortet nicht.")??;
         (Some(AsyncMutex::new(write)), Some(read))
@@ -379,37 +434,52 @@ async fn connect(
         id.clone(),
         Arc::new(SshSession {
             handle,
+            gateway,
             input,
-            tunnels: Mutex::default(),
+            tunnels: target.tunnels,
         }),
     );
-    let session_id = id.clone();
+    target.result.id = id.clone();
     tokio::spawn(async move {
-        if let (Some(term), Some(reader)) = (terminal, output) {
-            term.stream(reader).await;
-        } else {
-            let _ = closed.await;
+        let notification = match (output, reader) {
+            (Some(Output::Shell(mut term)), Some(reader)) => term
+                .stream(reader, target.closed)
+                .await
+                .map(|event| (term.events, event)),
+            (Some(Output::Sftp(events)), _) => Some((
+                events,
+                target.closed.await.unwrap_or_else(|_| connection_lost()),
+            )),
+            _ => {
+                let _ = target.closed.await;
+                None
+            }
+        };
+        // A user-initiated disconnect already removed this session. Do not
+        // dispatch a late transport error that could trigger a retry.
+        if disconnect(&sessions, &id).await {
+            if let Some((events, event)) = notification {
+                let _ = events.send(event);
+            }
         }
-        disconnect(&sessions, &session_id).await;
     });
-    Ok(SshConnectResult {
-        id,
-        host_key_status,
-        fingerprint,
-    })
+    Ok(target.result)
 }
 
-async fn disconnect(sessions: &Sessions, id: &str) {
+async fn disconnect(sessions: &Sessions, id: &str) -> bool {
     let session = sessions.lock().remove(id);
     if let Some(session) = session {
         session.tunnels.lock().clear();
-        let _ = timeout(
-            Duration::from_secs(3),
-            session
-                .handle
-                .disconnect(Disconnect::ByApplication, "", "en"),
-        )
-        .await;
+        for handle in std::iter::once(&session.handle).chain(session.gateway.as_ref()) {
+            let _ = timeout(
+                Duration::from_secs(3),
+                handle.disconnect(Disconnect::ByApplication, "", "en"),
+            )
+            .await;
+        }
+        true
+    } else {
+        false
     }
 }
 
@@ -440,19 +510,40 @@ pub async fn ssh_connect_cmd(
     key_path: Option<String>,
     passphrase: Option<String>,
     trust_fingerprint: Option<String>,
+    jump: Option<Jump>,
     cols: Option<u16>,
     rows: Option<u16>,
     on_event: Option<JavaScriptChannelId>,
+    on_disconnect: Option<JavaScriptChannelId>,
     on_auth: Option<JavaScriptChannelId>,
+    on_x11: Option<JavaScriptChannelId>,
 ) -> Result<SshConnectResult, String> {
+    if on_x11.is_some() && on_event.is_none() {
+        return Err(
+            crate::ui_text("X11 requires an SSH shell.", "X11 benötigt eine SSH-Shell.").into(),
+        );
+    }
     let interactive = on_auth.map(|id| id.channel_on(webview.clone()));
-    let terminal = on_event.map(|id| Terminal {
-        events: id.channel_on(webview),
-        cols: cols.filter(|&v| v > 0).unwrap_or(80),
-        rows: rows.filter(|&v| v > 0).unwrap_or(24),
-        utf8: Utf8Stream::default(),
-    });
+    let output = match (on_event, on_disconnect) {
+        (Some(id), None) => Some(Output::Shell(Terminal {
+            x11: on_x11.map(|channel| channel.channel_on(webview.clone())),
+            events: id.channel_on(webview),
+            cols: cols.filter(|&v| v > 0).unwrap_or(80),
+            rows: rows.filter(|&v| v > 0).unwrap_or(24),
+            utf8: Utf8Stream::default(),
+        })),
+        (None, Some(id)) => Some(Output::Sftp(id.channel_on(webview))),
+        (None, None) => None,
+        (Some(_), Some(_)) => {
+            return Err(crate::ui_text(
+                "Choose either shell or SFTP events.",
+                "Entweder Shell- oder SFTP-Ereignisse wählen.",
+            )
+            .into())
+        }
+    };
     let credentials = Credentials {
+        jump,
         interactive,
         password: password.map(Zeroizing::new),
         private_key: private_key_pem.map(Zeroizing::new),
@@ -468,10 +559,10 @@ pub async fn ssh_connect_cmd(
         &username,
         credentials,
         trust_fingerprint,
-        terminal,
+        output,
     )
     .await
-    .map_err(|e| format!("{e:#}"))
+    .map_err(handshake::format_error)
 }
 
 #[tauri::command]

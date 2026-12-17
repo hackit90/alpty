@@ -1,0 +1,420 @@
+//! End-to-end test with a private, ephemeral loopback RDP server. No network
+//! outside localhost, persisted certificates, credentials or desktop needed.
+use super::*;
+use ironrdp::{
+    connector::DesktopSize,
+    core::{decode, encode_vec},
+    pdu::{
+        bitmap::{BitmapData, BitmapUpdateData, Compression},
+        fast_path::{
+            EncryptionFlags, FastPathHeader, FastPathUpdatePdu, Fragmentation, UpdateCode,
+        },
+        geometry::InclusiveRectangle,
+        input::{
+            fast_path::{FastPathInput, FastPathInputEvent, KeyboardFlags},
+            mouse::PointerFlags,
+        },
+        nego::SecurityProtocol,
+        rdp::{capability_sets as caps, client_info::Credentials},
+    },
+};
+use ironrdp_acceptor::{accept_begin, accept_credssp, accept_finalize, Acceptor, BeginResult};
+use ironrdp_tokio::{FramedWrite as _, TokioFramed};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use tauri::ipc::InvokeResponseBody;
+use tokio::{net::TcpListener, time::timeout};
+use tokio_rustls::{
+    rustls::{pki_types::PrivatePkcs8KeyDer, ServerConfig},
+    TlsAcceptor,
+};
+
+const ID: &str = "test";
+const USER: &str = "loopback-user";
+const PASS: &str = "loopback-secret";
+
+fn certificate() -> (TlsAcceptor, Vec<u8>, String) {
+    let key = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    let fingerprint = hex::encode_upper(Sha256::digest(key.cert.der().as_ref()));
+    // The fixture uses the same provider as IronRDP, including on Windows.
+    #[allow(deprecated)]
+    let provider = tokio_rustls::rustls::crypto::ring::default_provider();
+    let config = ServerConfig::builder_with_provider(provider.into())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![key.cert.der().clone()],
+            PrivatePkcs8KeyDer::from(key.signing_key.serialize_der()).into(),
+        )
+        .unwrap();
+    (
+        TlsAcceptor::from(Arc::new(config)),
+        key.signing_key.public_key_raw().to_vec(),
+        fingerprint,
+    )
+}
+
+fn bitmap() -> Vec<u8> {
+    let payload = encode_vec(&BitmapUpdateData {
+        rectangles: vec![BitmapData {
+            rectangle: InclusiveRectangle {
+                left: 5,
+                top: 3,
+                right: 8,
+                bottom: 3,
+            },
+            width: 4,
+            height: 1,
+            bits_per_pixel: 24,
+            compression_flags: Compression::empty(),
+            compressed_data_header: None,
+            bitmap_data: &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+        }],
+    })
+    .unwrap();
+    let update = encode_vec(&FastPathUpdatePdu {
+        fragmentation: Fragmentation::Single,
+        update_code: UpdateCode::Bitmap,
+        compression_flags: None,
+        compression_type: None,
+        data: &payload,
+    })
+    .unwrap();
+    let mut frame =
+        encode_vec(&FastPathHeader::new(EncryptionFlags::empty(), update.len())).unwrap();
+    frame.extend_from_slice(&update);
+    frame
+}
+
+fn acceptor() -> Acceptor {
+    let capabilities = vec![
+        caps::CapabilitySet::General(caps::General {
+            extra_flags: caps::GeneralExtraFlags::FASTPATH_OUTPUT_SUPPORTED,
+            ..Default::default()
+        }),
+        caps::CapabilitySet::Bitmap(caps::Bitmap {
+            pref_bits_per_pix: 32,
+            desktop_width: 1024,
+            desktop_height: 768,
+            desktop_resize_flag: true,
+            drawing_flags: caps::BitmapDrawingFlags::empty(),
+        }),
+        caps::CapabilitySet::Input(caps::Input {
+            input_flags: caps::InputFlags::SCANCODES
+                | caps::InputFlags::FASTPATH_INPUT
+                | caps::InputFlags::UNICODE,
+            keyboard_layout: 0,
+            keyboard_type: None,
+            keyboard_subtype: 0,
+            keyboard_function_key: 12,
+            keyboard_ime_filename: String::new(),
+        }),
+    ];
+    Acceptor::new(
+        SecurityProtocol::HYBRID,
+        DesktopSize {
+            width: 1024,
+            height: 768,
+        },
+        capabilities,
+        Some(Credentials {
+            username: USER.into(),
+            password: PASS.into(),
+            domain: None,
+        }),
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scenario {
+    Normal,
+    ChangedDuringTrust,
+    Reconnect,
+    ChangedOnReconnect,
+    LoginDeniedOnReconnect,
+}
+
+impl Scenario {
+    fn reconnect(self) -> bool {
+        matches!(
+            self,
+            Self::Reconnect | Self::ChangedOnReconnect | Self::LoginDeniedOnReconnect
+        )
+    }
+}
+
+async fn serve(listener: TcpListener, tls: TlsAcceptor, public_key: Vec<u8>, scenario: Scenario) {
+    for connection in 0..3 {
+        let mut acceptor = acceptor();
+        let (tcp, _) = listener.accept().await.unwrap();
+        let BeginResult::ShouldUpgrade(tcp) = accept_begin(TokioFramed::new(tcp), &mut acceptor)
+            .await
+            .unwrap()
+        else {
+            panic!("Client must require TLS")
+        };
+        if connection == 0 {
+            assert!(
+                tls.accept(tcp).await.is_err(),
+                "Unverified first connection must be rejected"
+            );
+            continue;
+        }
+        if scenario == Scenario::ChangedDuringTrust
+            || (connection == 2 && scenario == Scenario::ChangedOnReconnect)
+        {
+            assert!(
+                certificate().0.accept(tcp).await.is_err(),
+                "Changed certificate must fail before CredSSP"
+            );
+            break;
+        }
+        let mut stream = TokioFramed::new(tls.accept(tcp).await.unwrap());
+        acceptor.mark_security_upgrade_as_done();
+        assert!(acceptor.should_perform_credssp());
+        let deny = connection == 2 && scenario == Scenario::LoginDeniedOnReconnect;
+        if deny {
+            acceptor.set_credential_list(vec![Credentials {
+                username: USER.into(),
+                password: "rotated".into(),
+                domain: None,
+            }]);
+        }
+        let login = accept_credssp(
+            &mut stream,
+            &mut acceptor,
+            &mut transport::NoKdc,
+            "rdp-client".into(),
+            public_key.clone(),
+            None,
+        )
+        .await;
+        if deny {
+            assert!(login.is_err());
+            break;
+        }
+        login.unwrap();
+        let (mut stream, _) = accept_finalize(stream, &mut acceptor).await.unwrap();
+        stream.write_all(&bitmap()).await.unwrap();
+        let (_, payload) = stream.read_pdu().await.unwrap();
+        let events = decode::<FastPathInput>(&payload).unwrap();
+        use FastPathInputEvent::{KeyboardEvent, MouseEvent};
+        let [MouseEvent(motion), MouseEvent(press), MouseEvent(wheel), KeyboardEvent(key, 0x4b), MouseEvent(release), KeyboardEvent(up, 0x4b)] =
+            events.input_events()
+        else {
+            panic!("Expected pointer, wheel and extended keyboard events")
+        };
+        assert_eq!((motion.x_position, motion.y_position), (1023, 767));
+        assert_eq!(press.flags, PointerFlags::DOWN | PointerFlags::LEFT_BUTTON);
+        assert_eq!(wheel.number_of_wheel_rotation_units, -120);
+        assert_eq!(release.flags, PointerFlags::LEFT_BUTTON);
+        assert_eq!(*key, KeyboardFlags::EXTENDED);
+        assert_eq!(*up, KeyboardFlags::EXTENDED | KeyboardFlags::RELEASE);
+        if scenario.reconnect() && connection == 1 {
+            continue;
+        }
+        stream.write_all(&bitmap()).await.unwrap();
+        // Keep the server open until the client consumes both frames.
+        let _ = stream.read_pdu().await;
+        break;
+    }
+}
+
+fn mock_client(
+    sessions: &Sessions,
+) -> (
+    Client,
+    mpsc::UnboundedReceiver<Value>,
+    mpsc::UnboundedReceiver<Vec<u8>>,
+) {
+    let (events, rx_events) = mpsc::unbounded_channel();
+    let (frames, rx_frames) = mpsc::unbounded_channel();
+    let (input, rx_input) = mpsc::channel(4);
+    let (ack, rx_ack) = mpsc::channel(1);
+    let (cancel, _) = oneshot::channel();
+    let token = Arc::new(());
+    sessions.0.lock().insert(
+        ID.into(),
+        Handle {
+            token: token.clone(),
+            _cancel: cancel,
+            trust: None,
+            input,
+            ack,
+        },
+    );
+    let client = Client {
+        sessions: Arc::downgrade(&sessions.0),
+        id: ID.into(),
+        token,
+        events: Channel::new(move |body| {
+            let InvokeResponseBody::Json(data) = body else {
+                panic!("Invalid event")
+            };
+            let _ = events.send(serde_json::from_str(&data).unwrap());
+            Ok(())
+        }),
+        frames: Channel::new(move |body| {
+            let InvokeResponseBody::Raw(data) = body else {
+                panic!("Expected binary image")
+            };
+            let _ = frames.send(data);
+            Ok(())
+        }),
+        input: rx_input,
+        ack: rx_ack,
+    };
+    (client, rx_events, rx_frames)
+}
+
+async fn loopback(scenario: Scenario) {
+    let sessions = Sessions::default();
+    let (mut client, mut events, mut frames) = mock_client(&sessions);
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let endpoint = Endpoint {
+        host: "127.0.0.1".into(),
+        port: listener.local_addr().unwrap().port(),
+        username: USER.into(),
+        password: Zeroizing::new(PASS.into()),
+        auto_reconnect: scenario.reconnect(),
+        width: 1024,
+        height: 768,
+    };
+    let (tls, public_key, fingerprint) = certificate();
+    let server = serve(listener, tls, public_key, scenario);
+    let observe = async {
+        let prompt = events.recv().await.unwrap();
+        assert_eq!(prompt["type"], "certificate");
+        assert_eq!(prompt["fingerprint"], fingerprint);
+        approve(&sessions, ID, &fingerprint).unwrap();
+        assert!(approve(&sessions, ID, &fingerprint).is_err());
+        if scenario == Scenario::ChangedDuringTrust {
+            return;
+        }
+        for attempt in 0..=1 {
+            if attempt == 1 {
+                assert_eq!(
+                    events.recv().await.unwrap(),
+                    serde_json::json!({"type":"reconnecting","attempt":1,"seconds":2})
+                );
+                if scenario != Scenario::Reconnect {
+                    return;
+                }
+            }
+            let ready = events.recv().await.unwrap();
+            assert_eq!(
+                ready,
+                serde_json::json!({"type":"ready", "width":1024,"height":768})
+            );
+            let data = frames.recv().await.unwrap();
+            assert_eq!(
+                data,
+                [
+                    5, 0, 3, 0, 4, 0, 1, 0, 3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, 12, 11, 10,
+                    255
+                ]
+            );
+            sessions.0.lock()[ID]
+                .input
+                .try_send(vec![
+                    Input::Move { x: 1234, y: 900 },
+                    Input::Button {
+                        button: 0,
+                        down: true,
+                    },
+                    Input::Wheel {
+                        delta: -120,
+                        horizontal: false,
+                    },
+                    Input::Key {
+                        scancode: 0xe04b,
+                        down: true,
+                    },
+                    Input::Release,
+                ])
+                .unwrap();
+            if attempt == 0 && scenario.reconnect() {
+                continue;
+            }
+            assert!(timeout(Duration::from_millis(100), frames.recv())
+                .await
+                .is_err());
+            sessions.0.lock()[ID].ack.try_send(()).unwrap();
+            assert_eq!(frames.recv().await.unwrap(), data);
+            sessions.0.lock().remove(ID);
+            break;
+        }
+    };
+    let run = async {
+        let failure = client.run(endpoint).await.unwrap_err();
+        assert!(!failure.retryable, "{failure:?}");
+        if !matches!(scenario, Scenario::Normal | Scenario::Reconnect) {
+            assert_ne!(failure.message, Failure::closed().message);
+            assert!(sessions.0.lock().contains_key(ID));
+        } else {
+            assert_eq!(failure.message, Failure::closed().message);
+        }
+        drop(client);
+    };
+    timeout(Duration::from_secs(15), async {
+        tokio::join!(Box::pin(server), Box::pin(run), Box::pin(observe));
+    })
+    .await
+    .expect("RDP loopback timed out");
+    assert!(sessions.0.lock().is_empty());
+}
+
+#[tokio::test]
+async fn verifies_tls_authenticates_and_renders_through_tauri() {
+    loopback(Scenario::Normal).await;
+}
+
+#[tokio::test]
+async fn refuses_changed_certificate_before_nla() {
+    loopback(Scenario::ChangedDuringTrust).await;
+}
+
+#[tokio::test]
+async fn reconnects_with_original_tls_peer() {
+    loopback(Scenario::Reconnect).await;
+}
+
+#[tokio::test]
+async fn rejects_changed_tls_peer_on_reconnect() {
+    loopback(Scenario::ChangedOnReconnect).await;
+}
+
+#[tokio::test]
+async fn no_retries_after_denied_login() {
+    loopback(Scenario::LoginDeniedOnReconnect).await;
+}
+
+#[test]
+fn stale_task_cannot_remove_reused_session_id() {
+    let sessions = Sessions::default();
+    let (old, _, _) = mock_client(&sessions);
+    let (new, _, _) = mock_client(&sessions);
+    drop(old);
+    assert!(sessions.0.lock().contains_key(ID));
+    drop(new);
+    assert!(sessions.0.lock().is_empty());
+}
+
+#[test]
+fn input_limits() {
+    assert!(valid_batch(&[Input::Key {
+        scancode: 0xe04b,
+        down: true
+    }]));
+    assert!(!valid_batch(&[Input::Key {
+        scancode: 0xffff,
+        down: true
+    }]));
+    assert!(!valid_batch(&[Input::Text {
+        text: "x".repeat(65)
+    }]));
+    assert!(!valid_batch(
+        &(0..65).map(|_| Input::Release).collect::<Vec<_>>()
+    ));
+}

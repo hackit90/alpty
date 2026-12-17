@@ -9,6 +9,18 @@ use portable_pty::CommandBuilder;
 use std::{net::Ipv6Addr, path::PathBuf};
 use tauri::{ipc::Channel, State};
 
+/// Detect a silent network loss without expiring a healthy idle desktop.
+pub(crate) fn desktop_socket(tcp: &tokio::net::TcpStream) -> std::io::Result<()> {
+    use socket2::{SockRef, TcpKeepalive};
+    use std::time::Duration;
+    tcp.set_nodelay(true)?;
+    let options = TcpKeepalive::new()
+        .with_time(Duration::from_secs(30))
+        .with_interval(Duration::from_secs(10))
+        .with_retries(3);
+    SockRef::from(tcp).set_tcp_keepalive(&options)
+}
+
 /// Return a bare host suitable for a direct TCP connection or a single argv
 /// element. The URI builders below add brackets only around IPv6 literals.
 pub(crate) fn host_name(host: &str, port: u16) -> Result<&str, String> {
@@ -106,34 +118,6 @@ fn mosh_command(host: &str, username: &str) -> Result<CommandBuilder, String> {
     Ok(command)
 }
 
-fn x11_command(host: &str, port: u16, username: &str) -> Result<CommandBuilder, String> {
-    let host = host_name(host, port)?;
-    let user = login(username)?;
-    let mut command = CommandBuilder::new(executable("ssh")?);
-    if std::env::var_os("DISPLAY").is_none_or(|s| s.is_empty()) {
-        return Err(if cfg!(target_os = "macos") {
-            "Kein X11-Display. Bitte XQuartz installieren, anmelden und Alpty neu starten."
-        } else {
-            "Kein X11-Display. Bitte X-Server starten und DISPLAY setzen."
-        }
-        .into());
-    }
-    command.args([
-        "-X",
-        "-o",
-        "ForwardX11Trusted=no",
-        "-o",
-        "ForwardAgent=no",
-        "-p",
-    ]);
-    command.arg(port.to_string());
-    if !user.is_empty() {
-        command.args(["-l", user]);
-    }
-    command.args(["--", host]);
-    Ok(command)
-}
-
 #[tauri::command]
 pub async fn remote_pty_spawn(
     state: State<'_, AppState>,
@@ -149,11 +133,6 @@ pub async fn remote_pty_spawn(
             return telnet::connect(host_name(&host, port)?, port, size, on_event, sessions).await;
         }
         SessionKind::Mosh { host, username } => mosh_command(&host, &username)?,
-        SessionKind::X11 {
-            host,
-            port,
-            username,
-        } => x11_command(&host, port, &username)?,
         _ => return Err("Dieser Verbindungstyp hat kein externes Terminal.".into()),
     };
     pty::spawn_command(command, size, on_event, sessions)

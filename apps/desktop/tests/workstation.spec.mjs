@@ -40,7 +40,7 @@ test.beforeEach(async ({ page, seedGerman }) => {
               home: '/Users/alice',
             }
           case 'app_version':
-            return '0.2.2'
+            return '0.3.0'
           case 'snippet_list':
           case 'serial_list_ports':
           case 'tunnel_list':

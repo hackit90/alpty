@@ -34,6 +34,7 @@ import { address, profile, local, tabTitle } from './profiles'
 import Library, { type LibraryPage, type Visit } from './Library'
 import { Connect, ImportDialog, type Draft } from './Connect'
 import { Broadcast, defaults, Palette, Settings, Shortcuts, Snippets } from './Utilities'
+import DesktopPane from './DesktopPane'
 import TerminalPane, { type PaneHandle } from './TerminalPane'
 import Tunnels from './Tunnels'
 import Network from './Network'
@@ -113,7 +114,9 @@ export default function App() {
     setUnlocked(true)
   }
   const current = tabs.find((t) => t.id === active)
-  const terminals = tabs.filter((t) => t.profile.session.type !== 'sftp' && t.state === 'connected')
+  const terminals = tabs.filter(
+    (t) => !['sftp', 'rdp', 'vnc'].includes(t.profile.session.type) && t.state === 'connected',
+  )
   const count = tabs.filter((t) => t.state === 'connected').length
   const remember = (p: SessionProfile) => {
     if (!prefs.history) return
@@ -221,7 +224,7 @@ export default function App() {
       throw Error(
         tr('Connections require the desktop app.', 'Verbindungen stehen in der Desktop-App zur Verfügung.'),
       )
-    if (['rdp', 'vnc'].includes(p.session.type)) {
+    if (c?.external && ['rdp', 'vnc'].includes(p.session.type)) {
       await api.invoke('remote_desktop_open', { session: p.session })
       remember(p)
       notify(tr('Opened in the external client.', 'An den externen Client übergeben.'))
@@ -341,6 +344,7 @@ export default function App() {
     function keys(e: KeyboardEvent) {
       if ((!e.metaKey && (!e.ctrlKey || mac)) || e.altKey) return
       if (document.querySelector('dialog[open]')) return
+      if (e.target instanceof Element && e.target.closest('.remote-screen')) return
       // In a terminal Ctrl+D, Ctrl+W, Ctrl+K and Ctrl+B belong to the shell.
       if (!mac && e.ctrlKey && !e.shiftKey && e.target instanceof Element && e.target.closest('.xterm'))
         return
@@ -589,38 +593,51 @@ export default function App() {
             hidden={!activateTab}
             style={{ gridTemplateColumns: 'repeat(' + columns + ',minmax(0,1fr))' }}
           >
-            {tabs.map((t) => (
-              <TerminalPane
-                key={t.id}
-                tab={t}
-                ref={(r) => {
-                  if (r) handles.current.set(t.id, r)
-                  else handles.current.delete(t.id)
-                }}
-                active={activateTab && t.id === active}
-                visible={shown.includes(t.id)}
-                activate={() => activate(t.id)}
-                close={() => requestClose(t.id)}
-                retry={() =>
-                  handles.current.get(t.id)?.hasRecording()
-                    ? ask({
-                        title: tr('Discard recording?', 'Aufnahme verwerfen?'),
-                        msg: tr(
-                          'Save your recording before reconnecting if you want to keep it.',
-                          'Speichere die Aufnahme vor dem erneuten Verbinden, wenn du sie behalten möchtest.',
-                        ),
-                        label: tr('Discard', 'Verwerfen'),
-                        fn: () => open(t.profile, t.id),
-                      })
-                    : open(t.profile, t.id)
-                }
-                snippets={() => modal('snippets')}
-                notify={notify}
-                update={(backendId) => status(t, backendId)}
-                prefs={prefs}
-                light={light}
-              />
-            ))}
+            {tabs.map((t) =>
+              ['rdp', 'vnc'].includes(t.profile.session.type) ? (
+                <DesktopPane
+                  key={t.id}
+                  tab={t}
+                  active={activateTab && t.id === active}
+                  visible={shown.includes(t.id)}
+                  activate={() => activate(t.id)}
+                  close={() => requestClose(t.id)}
+                  retry={() => open(t.profile, t.id)}
+                  update={(backendId) => status(t, backendId)}
+                />
+              ) : (
+                <TerminalPane
+                  key={t.id}
+                  tab={t}
+                  ref={(r) => {
+                    if (r) handles.current.set(t.id, r)
+                    else handles.current.delete(t.id)
+                  }}
+                  active={activateTab && t.id === active}
+                  visible={shown.includes(t.id)}
+                  activate={() => activate(t.id)}
+                  close={() => requestClose(t.id)}
+                  retry={() =>
+                    handles.current.get(t.id)?.hasRecording()
+                      ? ask({
+                          title: tr('Discard recording?', 'Aufnahme verwerfen?'),
+                          msg: tr(
+                            'Save your recording before reconnecting if you want to keep it.',
+                            'Speichere die Aufnahme vor dem erneuten Verbinden, wenn du sie behalten möchtest.',
+                          ),
+                          label: tr('Discard', 'Verwerfen'),
+                          fn: () => open(t.profile, t.id),
+                        })
+                      : open(t.profile, t.id)
+                  }
+                  snippets={() => modal('snippets')}
+                  notify={notify}
+                  update={(backendId) => status(t, backendId)}
+                  prefs={prefs}
+                  light={light}
+                />
+              ),
+            )}
           </div>
         </div>
       </main>

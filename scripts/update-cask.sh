@@ -13,7 +13,7 @@ cask "alpty" do
 
   url "https://github.com/hackit90/alpty/releases/download/v#{version}/Alpty-#{version}-macos-universal.dmg"
   name "Alpty"
-  desc "Terminal and SSH session manager with SFTP, split panes and local forwarding"
+  desc "Terminal and remote desktop client with SSH, SFTP, RDP, VNC and X11"
   homepage "https://github.com/hackit90/alpty"
 
   depends_on macos: :ventura

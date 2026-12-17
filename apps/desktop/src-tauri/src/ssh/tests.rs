@@ -14,13 +14,16 @@ use tokio::{
     sync::mpsc,
 };
 
-struct Peer(Arc<AtomicUsize>);
+struct Peer {
+    attempts: Arc<AtomicUsize>,
+    cookie: Option<Vec<u8>>,
+}
 
 impl server::Handler for Peer {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.attempts.fetch_add(1, Ordering::SeqCst);
         Ok(if user == "alice" && password == "local-test" {
             Auth::Accept
         } else {
@@ -34,7 +37,7 @@ impl server::Handler for Peer {
         _: &str,
         response: Option<server::Response<'_>>,
     ) -> Result<Auth, Self::Error> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.attempts.fetch_add(1, Ordering::SeqCst);
         let Some(reply) = response else {
             return Ok(Auth::Partial {
                 name: "Identity".into(),
@@ -64,7 +67,7 @@ impl server::Handler for Peer {
         _: &str,
         _: server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.attempts.fetch_add(1, Ordering::SeqCst);
         Ok(Auth::Accept)
     }
 
@@ -112,11 +115,40 @@ impl server::Handler for Peer {
         }
     }
 
+    async fn x11_request(
+        &mut self,
+        id: ChannelId,
+        single: bool,
+        protocol: &str,
+        cookie: &str,
+        screen: u32,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if single || protocol != "MIT-MAGIC-COOKIE-1" || screen != 0 || cookie.len() != 32 {
+            return session.channel_failure(id);
+        }
+        self.cookie = Some(hex::decode(cookie).unwrap());
+        session.channel_success(id)
+    }
+
     async fn shell_request(
         &mut self,
         id: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if let Some(cookie) = self.cookie.take() {
+            let handle = session.handle();
+            tokio::spawn(async move {
+                let channel = handle.channel_open_x11("127.0.0.1", 42000).await.unwrap();
+                let mut setup = vec![b'l', 0, 11, 0, 0, 0, 18, 0, 16, 0, 0, 0];
+                setup.extend_from_slice(b"MIT-MAGIC-COOKIE-1\0\0");
+                setup.extend_from_slice(&cookie);
+                let mut stream = channel.into_stream();
+                stream.write_all(&setup).await.unwrap();
+                let mut end = [0];
+                let _ = stream.read(&mut end).await;
+            });
+        }
         session.channel_success(id)
     }
 
@@ -138,8 +170,10 @@ impl server::Handler for Peer {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if data == b"quit" {
-            session.exit_status_request(id, 19)?;
+        if data == b"close" {
+            session.close(id)
+        } else if data == b"quit" || data == b"quit-255" {
+            session.exit_status_request(id, if data == b"quit" { 19 } else { 255 })?;
             session.eof(id)?;
             session.close(id)
         } else {
@@ -148,7 +182,7 @@ impl server::Handler for Peer {
     }
 }
 
-async fn server() -> (u16, Arc<AtomicUsize>) {
+pub(super) async fn server() -> (u16, Arc<AtomicUsize>) {
     let config = Arc::new(server::Config {
         keys: vec![PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()],
         ..Default::default()
@@ -160,7 +194,10 @@ async fn server() -> (u16, Arc<AtomicUsize>) {
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let config = config.clone();
-            let peer = Peer(calls.clone());
+            let peer = Peer {
+                attempts: calls.clone(),
+                cookie: None,
+            };
             tokio::spawn(async move {
                 if let Ok(server) = server::run_stream(config, stream, peer).await {
                     let _ = server.await;
@@ -171,14 +208,14 @@ async fn server() -> (u16, Arc<AtomicUsize>) {
     (port, attempts)
 }
 
-fn password() -> Credentials {
+pub(super) fn password() -> Credentials {
     Credentials {
         password: Some(Zeroizing::new("local-test".to_string())),
         ..Default::default()
     }
 }
 
-fn temp_state() -> AppState {
+pub(super) fn temp_state() -> AppState {
     AppState::new(std::env::temp_dir().join(format!("alpty-ssh-{}", uuid::Uuid::new_v4())))
 }
 
@@ -247,13 +284,10 @@ async fn trust_is_required_before_credentials_and_cannot_override_changed_keys()
     Ok(())
 }
 
-#[tokio::test]
-async fn shell_and_local_tunnel_operate_concurrently() -> Result<()> {
-    let (port, _) = server().await;
-    let state = temp_state();
-    let probe = connect(&state, "localhost", port, "alice", password(), None, None).await?;
-    let (tx, mut rx) = mpsc::unbounded_channel();
+fn terminal() -> (Terminal, mpsc::UnboundedReceiver<PtyEvent>) {
+    let (tx, rx) = mpsc::unbounded_channel();
     let terminal = Terminal {
+        x11: None,
         cols: 100,
         rows: 30,
         utf8: Utf8Stream::default(),
@@ -265,6 +299,15 @@ async fn shell_and_local_tunnel_operate_concurrently() -> Result<()> {
             Ok(())
         }),
     };
+    (terminal, rx)
+}
+
+#[tokio::test]
+async fn shell_and_local_tunnel_operate_concurrently() -> Result<()> {
+    let (port, _) = server().await;
+    let state = temp_state();
+    let probe = connect(&state, "localhost", port, "alice", password(), None, None).await?;
+    let (terminal, mut rx) = terminal();
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
     let credentials = Credentials {
         private_key: Some(key.to_openssh(ssh_key::LineEnding::LF)?),
@@ -277,7 +320,7 @@ async fn shell_and_local_tunnel_operate_concurrently() -> Result<()> {
         "alice",
         credentials,
         Some(probe.fingerprint),
-        Some(terminal),
+        Some(Output::Shell(terminal)),
     )
     .await?;
     let session = session(&state, &opened.id).unwrap();
@@ -287,8 +330,7 @@ async fn shell_and_local_tunnel_operate_concurrently() -> Result<()> {
     let task = tokio::spawn(tunnel::serve(
         listener,
         Arc::downgrade(&session),
-        "echo.test".into(),
-        7,
+        tunnel::LocalTarget::Fixed("echo.test".into(), 7),
     ));
     timeout(Duration::from_secs(5), async {
         let mut socket = TcpStream::connect(addr).await?;
@@ -512,6 +554,144 @@ async fn interactive_auth_cancel_never_sends_answers_or_opens_session() -> Resul
     .await?;
     assert!(result.err().unwrap().to_string().contains("abgebrochen"));
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert!(state.ssh_sessions.lock().is_empty());
+    std::fs::remove_dir_all(state.app_dir)?;
+    Ok(())
+}
+
+mod jump;
+
+#[tokio::test]
+async fn explicit_channel_close_and_exit_255_do_not_retry() -> Result<()> {
+    let (port, _) = server().await;
+    let state = temp_state();
+    let probe = connect(&state, "127.0.0.1", port, "alice", password(), None, None).await?;
+    for command in ["close", "quit-255", "manual"] {
+        let (term, mut rx) = terminal();
+        let opened = connect(
+            &state,
+            "127.0.0.1",
+            port,
+            "alice",
+            password(),
+            Some(probe.fingerprint.clone()),
+            Some(Output::Shell(term)),
+        )
+        .await?;
+        let shell = session(&state, &opened.id).unwrap();
+        if command == "manual" {
+            disconnect(&state.ssh_sessions, &opened.id).await;
+            assert!(timeout(Duration::from_secs(3), rx.recv()).await?.is_none());
+        } else {
+            shell
+                .input()
+                .unwrap()
+                .lock()
+                .await
+                .data_bytes(command.as_bytes().to_vec())
+                .await?;
+            assert!(matches!(
+                timeout(Duration::from_secs(3), rx.recv()).await?,
+                Some(PtyEvent::Exit { code: 255 })
+            ));
+        }
+        assert!(state.ssh_sessions.lock().is_empty());
+    }
+    std::fs::remove_dir_all(state.app_dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn x11_uses_the_negotiated_cookie_without_sending_it_to_the_webview() -> Result<()> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let (port, _) = server().await;
+    let state = temp_state();
+    let probe = connect(&state, "127.0.0.1", port, "alice", password(), None, None).await?;
+    let (mut term, _events) = terminal();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    term.x11 = Some(Channel::new(move |event| {
+        if let tauri::ipc::InvokeResponseBody::Json(json) = event {
+            let _ = tx.send(serde_json::from_str::<serde_json::Value>(&json).unwrap());
+        }
+        Ok(())
+    }));
+    let opened = connect(
+        &state,
+        "127.0.0.1",
+        port,
+        "alice",
+        password(),
+        Some(probe.fingerprint),
+        Some(Output::Shell(term)),
+    )
+    .await?;
+    let first = timeout(Duration::from_secs(3), rx.recv()).await?.unwrap();
+    assert_eq!(first["type"], "data");
+    assert_eq!(
+        STANDARD.decode(first["data"].as_str().unwrap())?,
+        [b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    disconnect(&state.ssh_sessions, &opened.id).await;
+    let last = timeout(Duration::from_secs(3), rx.recv()).await?.unwrap();
+    assert_eq!(last["type"], "close");
+    assert_eq!(last["id"], first["id"]);
+    std::fs::remove_dir_all(state.app_dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn sftp_treats_a_server_logout_as_exit_without_opening_a_shell() -> Result<()> {
+    struct SftpPeer(mpsc::UnboundedSender<server::Handle>);
+    impl server::Handler for SftpPeer {
+        type Error = russh::Error;
+        async fn auth_password(&mut self, _: &str, _: &str) -> Result<Auth, Self::Error> {
+            Ok(Auth::Accept)
+        }
+        async fn auth_succeeded(&mut self, session: &mut Session) -> Result<(), Self::Error> {
+            self.0.send(session.handle()).unwrap();
+            Ok(())
+        }
+    }
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+    let fingerprint = key
+        .public_key()
+        .fingerprint(russh::keys::HashAlg::Sha256)
+        .to_string();
+    tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let config = Arc::new(server::Config {
+            keys: vec![key],
+            ..Default::default()
+        });
+        let _ = server::run_stream(config, socket, SftpPeer(tx))
+            .await
+            .unwrap()
+            .await;
+    });
+    let state = temp_state();
+    let (observer, mut events) = terminal();
+    let opened = connect(
+        &state,
+        "127.0.0.1",
+        port,
+        "alice",
+        password(),
+        Some(fingerprint),
+        Some(Output::Sftp(observer.events)),
+    )
+    .await?;
+    assert!(session(&state, &opened.id).unwrap().input.is_none());
+    let handle = timeout(Duration::from_secs(3), rx.recv()).await?.unwrap();
+    handle
+        .disconnect(Disconnect::ByApplication, "logout".into(), "en".into())
+        .await?;
+    assert!(matches!(
+        timeout(Duration::from_secs(3), events.recv()).await?,
+        Some(PtyEvent::Exit { code: 0 })
+    ));
     assert!(state.ssh_sessions.lock().is_empty());
     std::fs::remove_dir_all(state.app_dir)?;
     Ok(())
