@@ -12,6 +12,13 @@ class CommandError extends Error {
   }
 }
 
+// Responses use ArrayBuffer on the custom protocol and JSON byte lists
+// if the WebView falls back to postMessage.
+export type BinaryResponse = ArrayBuffer | number[]
+export function binary(value: BinaryResponse): ArrayBuffer {
+  return value instanceof ArrayBuffer ? value : Uint8Array.from(value).buffer
+}
+
 export function invoke<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
   // Localize app-owned failures only. Host replies and PTY data are never rewritten.
   return tauriInvoke<T>(cmd, args, options).catch((error) => {
@@ -37,12 +44,22 @@ export type SessionKind =
       parity: string
       flow_control?: string
     }
-  | { type: 'x11'; host: string; username: string; port: number }
+  | { type: 'x11'; auth_kind?: string; vault_id?: string; host: string; username: string; port: number }
   | { type: 'local_shell' }
   | { type: 'telnet'; host: string; port: number }
   | { type: 'mosh'; host: string; username: string }
 
+export type Gateway = {
+  host: string
+  port: number
+  username: string
+  auth_kind: 'agent' | 'password' | 'vault'
+  vault_id?: string
+}
+
 export interface SessionProfile {
+  gateway?: Gateway
+  reconnect?: boolean
   id: string
   name: string
   folder?: string
@@ -70,6 +87,7 @@ export interface ImportedSession {
 
 export interface SshConnectResult {
   id: string
+  trust_target?: 'gateway' | 'destination'
   host_key_status: string
   fingerprint: string
 }
@@ -97,7 +115,9 @@ export interface Snippet {
   content: string
 }
 
+export type TunnelMode = 'local' | 'remote' | 'dynamic'
 export interface TunnelConfig {
+  mode: TunnelMode
   id: string
   ssh_session_id: string
   bind_host: string
@@ -273,7 +293,10 @@ export const tunnelOpen = (
   bindPort: number,
   targetHost: string,
   targetPort: number,
-): Promise<string> => invoke('tunnel_open', { sshId, bindHost, bindPort, targetHost, targetPort })
+  mode: TunnelMode = 'local',
+  socksPassword?: string,
+): Promise<string> =>
+  invoke('tunnel_open', { sshId, bindHost, bindPort, targetHost, targetPort, mode, socksPassword })
 
 export const tunnelClose = (tunnelId: string): Promise<void> => invoke('tunnel_close', { tunnelId })
 
@@ -333,6 +356,10 @@ export type LocalInfo = {
   home: string
 }
 export type Credentials = {
+  tunnelId?: string
+  allowDirect?: boolean
+  external?: boolean
+  jumpPassword?: string
   interactive?: boolean
   password?: string
   useAgent?: boolean

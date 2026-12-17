@@ -143,6 +143,8 @@ impl From<ImportedSession> for SessionProfile {
             Telnet { host, port } => SessionKind::Telnet { host, port },
         };
         SessionProfile {
+            reconnect: None,
+            gateway: None,
             id: String::new(),
             name: item.name,
             icon_nr: item.icon_nr,
@@ -156,8 +158,18 @@ impl From<ImportedSession> for SessionProfile {
 /// Remove credential references from both exported and incoming backups.
 /// Imported files must never select credentials from the destination machine.
 pub fn strip_credentials(profile: &mut SessionProfile) {
+    if let Some(gateway) = &mut profile.gateway {
+        gateway.vault_id = None;
+        gateway.auth_kind = "password".into();
+    }
+    profile.reconnect = None;
     match &mut profile.session {
-        SessionKind::Sftp {
+        SessionKind::X11 {
+            auth_kind,
+            vault_id,
+            ..
+        }
+        | SessionKind::Sftp {
             auth_kind,
             vault_id,
             ..
@@ -797,5 +809,27 @@ server3#128#5%host3%5901%%
         let mut json = serde_json::to_value(original).unwrap();
         json["session"]["password"] = "injected".into();
         assert!(serde_json::from_value::<SessionProfile>(json).is_err());
+    }
+
+    #[test]
+    fn backup_retains_route_without_credentials_or_automatic_retry() {
+        let json = serde_json::json!({
+            "id":"a","name":"Workstation","tags":[],"icon_nr":0,
+            "session":{"type":"x11","host":"internal.test","username":"alice","port":22,
+            "auth_kind":"vault","vault_id":"target-key"},
+            "gateway":{"host":"gateway.test","username":"bob","port":2222,
+            "auth_kind":"vault","vault_id":"jump-key"},"reconnect":true
+        });
+        let mut item: SessionProfile = serde_json::from_value(json.clone()).unwrap();
+        strip_credentials(&mut item);
+        let backup = serde_json::to_value(&item).unwrap();
+        assert_eq!(backup["gateway"]["host"], "gateway.test");
+        assert_eq!(backup["gateway"]["auth_kind"], "password");
+        assert_eq!(backup["session"]["auth_kind"], "password");
+        assert!(backup["gateway"]["vault_id"].is_null() && backup["session"]["vault_id"].is_null());
+        assert!(backup.get("reconnect").is_none());
+        let mut injected = json;
+        injected["gateway"]["password"] = "forbidden".into();
+        assert!(serde_json::from_value::<SessionProfile>(injected).is_err());
     }
 }

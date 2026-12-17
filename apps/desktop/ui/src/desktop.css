@@ -1,0 +1,32 @@
+.remote-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow: auto;
+  background: var(--term-bg);
+}
+.remote-screen > canvas {
+  flex: none;
+  margin: auto;
+  outline: none;
+  touch-action: none;
+}
+.remote-screen.fit > canvas {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+}
+.remote-screen > div {
+  flex: 1;
+  min-width: 0;
+}
+.trust code {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.gateway {
+  padding: 14px 16px;
+  border-left: 2px solid var(--brand);
+  background: var(--bg);
+}
