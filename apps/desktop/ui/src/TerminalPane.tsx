@@ -1,3 +1,5 @@
+import { needsReview, PastePreview } from './PasteReview'
+import { installHighlights } from './Highlights'
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { Channel } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -7,6 +9,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { SearchAddon } from '@xterm/addon-search'
 import '@xterm/xterm/css/xterm.css'
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
   Check,
@@ -23,12 +26,14 @@ import {
 import * as api from './api'
 import { Busy, IconBtn, Modal, Notice, mac } from './common'
 import { t } from './i18n'
-import { address, names, remoteDirectory } from './profiles'
+import { address, names, remoteDirectory, tabTitle } from './profiles'
 import { terminalTheme } from './themes'
 import Files from './Files'
+import RemoteStatus from './RemoteStatus'
 import XServer, { type XServerHandle, type XEvent } from './XServer'
 
 export type PaneHandle = {
+  hasTransfers: () => boolean
   hasRecording: () => boolean
   paste: (s: string) => void
   toggleFiles: () => void
@@ -42,6 +47,7 @@ type Props = {
   visible: boolean
   prefs: api.Preferences
   light: boolean
+  activity: (value: boolean) => void
   update: (backendId?: string) => void
   retry: () => void
   activate: () => void
@@ -96,6 +102,8 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     fit = useRef<FitAddon>(),
     search = useRef<SearchAddon>()
   const [directory, setDirectory] = useState<string>()
+  const [monitor, setMonitor] = useState(false)
+  const [keepFiles, keepBrowser] = useState(false)
   const [files, setFiles] = useState(filesOnly || (type === 'ssh' && prefs.sftp))
   const [finding, setFinding] = useState(false),
     [query, setQuery] = useState(''),
@@ -120,6 +128,26 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const write = useRef<(text: string) => Promise<void>>(async () => {
     throw Error(t('Session closed', 'Sitzung geschlossen'))
   })
+  const [review, setReview] = useState<{ text: string; id: string }>()
+  const unseen = useRef(false)
+  useEffect(() => {
+    if (visible && unseen.current) {
+      unseen.current = false
+      current.current.activity(false)
+    }
+  }, [visible])
+  function insert(text: string, id: string) {
+    if (!current.current.active || current.current.tab.backendId !== id) return
+    term.current?.paste(text)
+    term.current?.focus()
+  }
+  function paste(text: string) {
+    const id = current.current.tab.backendId
+    if (!id || !current.current.active) return
+    if (!view.current?.offsetWidth && files) toggleFiles()
+    if (needsReview(text)) setReview({ text, id })
+    else insert(text, id)
+  }
   const root = useRef<HTMLElement>(null)
   const searchField = useRef<HTMLInputElement>(null)
   function focusPane() {
@@ -129,19 +157,25 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       panel.querySelector<HTMLElement>('input,button')?.focus()
       return
     }
-    if (searchField.current) searchField.current.focus()
-    else if (filesOnly) root.current?.querySelector<HTMLElement>('.filebar input')?.focus()
+    if (filesOnly || !view.current?.offsetWidth)
+      root.current?.querySelector<HTMLElement>('.filebar input')?.focus()
+    else if (searchField.current) searchField.current.focus()
     else term.current?.focus()
   }
+  const hasTransfers = () => !!root.current?.querySelector('[data-transferring="true"]')
+  const toggleFiles = () => {
+    keepBrowser(files && hasTransfers())
+    if (!files) setFinding(false)
+    setFiles((open) => !open)
+  }
   useImperativeHandle(ref, () => ({
+    hasTransfers,
     hasRecording: () => !!recording.current,
-    paste: (text) => {
-      term.current?.paste(text)
-      term.current?.focus()
-    },
-    toggleFiles: () => setFiles((open) => !open),
+    paste,
+    toggleFiles,
     find: () => {
       if (filesOnly || pending.current || hostKey) return
+      if (files && !view.current?.offsetWidth) toggleFiles()
       setFinding(true)
       requestAnimationFrame(() => {
         focusPane()
@@ -224,7 +258,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           cursorStyle: prefs.cursor,
           cursorBlink: true,
           theme,
-          allowProposedApi: false,
+          allowProposedApi: true,
         }))
     const fitter = (fit.current = new FitAddon())
     const finder = (search.current = new SearchAddon())
@@ -249,6 +283,9 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     function end(message: string | (() => string), transport = false) {
       if (disposed || ended) return
       ended = true
+      setReview(undefined)
+      keepBrowser(false)
+      setDirectory(undefined)
       clearTimeout(stable)
       clearTimeout(ioTimeout)
       if (transport && reusable && (id || attempt) && retries.current < 3) tick(2 ** ++retries.current)
@@ -265,6 +302,10 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     function onEvent(event: api.PtyEvent) {
       if (disposed || ended) return
       if (event.event === 'data') {
+        if (!current.current.visible && !unseen.current && event.data.data) {
+          unseen.current = true
+          current.current.activity(true)
+        }
         capture('o', event.data.data)
         xterm?.write(event.data.data)
       } else
@@ -281,7 +322,8 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       if (!id || disposed || ended || ioTimeout)
         return Promise.reject(Error(t('The session is inactive.', 'Sitzung ist nicht aktiv.')))
       const task = queue.then(() => {
-        if (disposed || ended || ioTimeout) return
+        if (disposed || ended || ioTimeout)
+          throw Error(t('The session is inactive.', 'Sitzung ist nicht aktiv.'))
         return api.invoke<void>(ssh ? 'ssh_write' : type === 'serial' ? 'serial_write' : 'pty_write', {
           id,
           data,
@@ -440,7 +482,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       current.current.update(id)
       if (xterm) {
         adjust()
-        if (current.current.active) xterm.focus()
+        if (current.current.active) focusPane()
         resize(xterm)
       }
     }
@@ -473,6 +515,9 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     if (term.current) term.current.options.theme = theme
   }, [theme])
   useEffect(() => {
+    if (visible && term.current) return installHighlights(term.current, prefs.highlights, theme)
+  }, [visible, attempt, prefs.highlights, theme])
+  useEffect(() => {
     const xterm = term.current
     if (!xterm) return
     xterm.options = {
@@ -485,7 +530,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   }, [prefs.font, prefs.fontSize, prefs.scrollback, prefs.cursor, visible])
   useEffect(() => {
     if (active) focusPane()
-  }, [active, finding, tab.state, hostKey, challenge])
+  }, [active, finding, tab.state, hostKey, challenge, files])
   const find = (text: string, back = false) => {
     setQuery(text)
     if (!text) {
@@ -516,13 +561,24 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         {!filesOnly && (
           <>
             {(type === 'ssh' || type === 'x11') && (
-              <IconBtn
-                title={t('SFTP files', 'SFTP-Dateien')}
-                className={files ? 'lit' : ''}
-                onClick={() => setFiles(!files)}
-              >
-                <FolderOpen />
-              </IconBtn>
+              <>
+                <IconBtn
+                  title={t('Linux status', 'Linux-Status')}
+                  onClick={() => setMonitor((value) => !value)}
+                  aria-pressed={monitor}
+                  className={monitor ? 'lit' : ''}
+                >
+                  <Activity />
+                </IconBtn>
+                <IconBtn
+                  aria-pressed={files}
+                  title={t('SFTP files', 'SFTP-Dateien')}
+                  className={'toggle-files ' + (files ? 'lit' : '')}
+                  onClick={toggleFiles}
+                >
+                  <FolderOpen />
+                </IconBtn>
+              </>
             )}
             <IconBtn title={t('Insert snippet', 'Snippets einfügen')} onClick={snippets}>
               <ClipboardList />
@@ -563,7 +619,17 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       <div className="panebody">
         {!filesOnly && (
           <div className="termwrap">
-            <div className="termview" ref={view} />
+            <div
+              className="termview"
+              ref={view}
+              onPasteCapture={(e) => {
+                const text = e.clipboardData.getData('text/plain')
+                if (!needsReview(text)) return
+                e.preventDefault()
+                e.stopPropagation()
+                paste(text)
+              }}
+            />
             {finding && (
               <div className="find">
                 <input
@@ -594,13 +660,13 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           </div>
         )}
         {type === 'x11' && !failure && <XServer key={attempt} ref={x11} />}
-        {files && tab.backendId && (
+        {(files || keepFiles) && (type === 'ssh' || type === 'x11' || filesOnly) && (
           <Files
-            key={tab.backendId}
+            hidden={!files}
+            target={address(tab.profile)}
             directory={directory}
             id={tab.backendId}
             standalone={filesOnly}
-            notify={notify}
           />
         )}
         {challenge && (
@@ -674,6 +740,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           </div>
         )}
       </div>
+      {monitor && <RemoteStatus id={tab.backendId} visible={visible} />}
       {countdown !== undefined ? (
         <div className="errline">
           <span role="status">
@@ -694,6 +761,31 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             </button>
           </div>
         )
+      )}
+      {review && (
+        <Modal title={t('Review paste', 'Einfügen prüfen')} close={() => setReview(undefined)}>
+          <div className="stack">
+            <strong>
+              {tabTitle(tab)} · {address(tab.profile)}
+            </strong>
+            <PastePreview text={review.text} />
+            <div className="bottom">
+              <button className="btn" type="button" onClick={() => setReview(undefined)}>
+                {t('Cancel', 'Abbrechen')}
+              </button>
+              <button
+                className="btn primary"
+                disabled={tab.backendId !== review.id}
+                onClick={() => {
+                  setReview(undefined)
+                  insert(review.text, review.id)
+                }}
+              >
+                {t('Paste', 'Einfügen')}
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
       {recordPrompt && (
         <Modal title={t('Record output', 'Ausgabe aufzeichnen')} close={() => promptRecord(false)}>

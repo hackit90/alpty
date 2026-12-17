@@ -1,7 +1,10 @@
+import { MarkPicker } from './Marks'
+import { PastePreview } from './PasteReview'
+import { HighlightSettings, defaultHighlights } from './Highlights'
 import { useEffect, useState } from 'react'
 import { t } from './i18n'
 import { commands, shortcuts, keyLabel } from './shortcuts'
-import { tabTitle } from './profiles'
+import { address, tabTitle } from './profiles'
 import {
   Braces,
   Check,
@@ -198,6 +201,7 @@ export function Snippets({
 
 export const defaults: api.Preferences = {
   theme: 'neon',
+  highlights: defaultHighlights,
   fontSize: 14,
   cursor: 'block',
   font: 'JetBrains Mono',
@@ -228,6 +232,7 @@ export function Settings({
       </PageHead>
       <LanguagePicker />
       <ThemePicker value={prefs.theme} change={(theme) => patch({ theme })} systemLight={systemLight} />
+      <MarkPicker value={prefs.mark} change={(mark) => patch({ mark })} />
       <h2>Terminal</h2>
       <section className="list">
         <div className="row">
@@ -283,6 +288,7 @@ export function Settings({
           </select>
         </div>
       </section>
+      <HighlightSettings value={prefs.highlights} change={(highlights) => patch({ highlights })} />
       <h2>{t('Sessions and security', 'Sitzungen und Sicherheit')}</h2>
       <section className="list">
         <label className="row">
@@ -489,64 +495,143 @@ export function Palette({ choices, close }: { choices: Choice[]; close: () => vo
 }
 export function Broadcast({
   tabs,
+  done,
   send,
   close,
 }: {
   tabs: api.Connection[]
-  send: (ids: string[], s: string) => Promise<void>
+  done: () => void
+  send: (target: api.Connection, s: string) => Promise<void>
   close: () => void
 }) {
   const [ids, set] = useState<string[]>([]),
     [data, type] = useState(''),
     [execute, setExecute] = useState(false)
-  const { busy, error, run } = useTask()
+  const [review, setReview] = useState<api.Connection[]>()
+  const chosen = tabs.filter((tab) => ids.includes(tab.id))
+  const changed = review?.some(
+    (target) => !tabs.some((tab) => tab.id === target.id && tab.backendId === target.backendId),
+  )
+  const message = data + (execute ? '\r' : '')
+  const { busy, error, run, setError } = useTask()
   return (
-    <Modal title={t('Send to multiple terminals', 'An mehrere Terminals senden')} close={close}>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault()
-          run(async () => {
-            await send(ids, data + (execute ? '\r' : ''))
-            close()
-          })
-        }}
-      >
-        <p>
-          {t(
-            'Choose the terminals for this message. Each one receives the same text.',
-            'Wähle die Ziele für diese einzelne Eingabe. Jedes Terminal erhält denselben Text.',
-          )}
-        </p>
-        <div className="picklist">
-          {tabs.map((t) => (
-            <label className="check" key={t.id}>
-              <input
-                type="checkbox"
-                checked={ids.includes(t.id)}
-                onChange={(e) => set(e.target.checked ? [...ids, t.id] : ids.filter((id) => id !== t.id))}
-              />
-              {tabTitle(t)}
-              <small>{t.profile.id === t.id ? '' : t.id.slice(0, 6)}</small>
-            </label>
-          ))}
+    <Modal
+      title={t('Send to multiple terminals', 'An mehrere Terminals senden')}
+      close={() => {
+        if (!busy) close()
+      }}
+    >
+      {review ? (
+        <div className="stack">
+          <strong>{t('Review destinations', 'Ziele überprüfen')}</strong>
+          <ul className="broadcast-list">
+            {review.map((tab) => (
+              <li key={tab.id}>
+                {tabTitle(tab)} · {address(tab.profile)}
+              </li>
+            ))}
+          </ul>
+          <PastePreview text={message} />
+          <Notice>
+            {changed && !busy
+              ? t(
+                  'A session changed. Select destinations again.',
+                  'Eine Sitzung hat sich geändert. Ziele erneut auswählen.',
+                )
+              : error}
+          </Notice>
+          <div className="bottom">
+            <button className="btn" autoFocus disabled={busy} onClick={() => setReview(undefined)}>
+              {t('Back', 'Zurück')}
+            </button>
+            <button
+              className={'btn ' + (execute ? 'redbtn' : 'primary')}
+              disabled={busy || changed || !!error}
+              onClick={() =>
+                run(async () => {
+                  for (const [index, target] of review.entries()) {
+                    // Do not preselect a possibly delivered message for a second try.
+                    set((old) => old.filter((id) => id !== target.id))
+                    try {
+                      await send(target, message)
+                    } catch (e) {
+                      setReview(undefined)
+                      throw Error(
+                        t(
+                          'Sent to ' +
+                            index +
+                            ' of ' +
+                            review.length +
+                            '. Check ' +
+                            tabTitle(target) +
+                            ' before retrying. ',
+                          'An ' +
+                            index +
+                            ' von ' +
+                            review.length +
+                            ' gesendet. Prüfe ' +
+                            tabTitle(target) +
+                            ' vor einem neuen Versuch. ',
+                        ) + String(e),
+                      )
+                    }
+                  }
+                  done()
+                  close()
+                })
+              }
+            >
+              {review.length === 1
+                ? t('Send to 1 terminal', 'An 1 Terminal senden')
+                : t('Send to ' + review.length + ' terminals', 'An ' + review.length + ' Terminals senden')}
+            </button>
+          </div>
         </div>
-        <label>
-          Text
-          <input required autoComplete="off" value={data} onChange={(e) => type(e.target.value)} />
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={execute} onChange={(e) => setExecute(e.target.checked)} />
-          {t('Press Enter after sending', 'Mit Eingabetaste ausführen')}
-        </label>
-        <Notice>{error}</Notice>
-        <button disabled={!ids.length || busy} className={'btn ' + (execute ? 'redbtn' : 'primary')}>
-          <Check />
-          {ids.length === 1
-            ? t('Send to 1 terminal', 'An 1 Terminal senden')
-            : t('Send to ' + ids.length + ' terminals', 'An ' + ids.length + ' Terminals senden')}
-        </button>
-      </form>
+      ) : (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (chosen.length && data) {
+              setError('')
+              setReview(chosen)
+            }
+          }}
+        >
+          <p>
+            {t(
+              'Choose the terminals for this message. Each one receives the same text.',
+              'Wähle die Ziele für diese einzelne Eingabe. Jedes Terminal erhält denselben Text.',
+            )}
+          </p>
+          <div className="picklist">
+            {tabs.map((t) => (
+              <label className="check" key={t.id}>
+                <input
+                  type="checkbox"
+                  checked={ids.includes(t.id)}
+                  onChange={(e) => set(e.target.checked ? [...ids, t.id] : ids.filter((id) => id !== t.id))}
+                />
+                {tabTitle(t)}
+                <small>{address(t.profile)}</small>
+              </label>
+            ))}
+          </div>
+          <label>
+            Text
+            <input required autoComplete="off" value={data} onChange={(e) => type(e.target.value)} />
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={execute} onChange={(e) => setExecute(e.target.checked)} />
+            {t('Press Enter after sending', 'Mit Eingabetaste ausführen')}
+          </label>
+          <Notice>{error}</Notice>
+          <button disabled={!chosen.length || busy} className="btn primary">
+            <Check />
+            {t('Review input', 'Eingabe prüfen')}
+          </button>
+        </form>
+      )}
     </Modal>
   )
 }

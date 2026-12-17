@@ -1,4 +1,4 @@
-# Alpine Ty 0.4.0 im Alltag
+# Alpine Ty 0.5.0 im Alltag
 
 ## Sprache wählen
 
@@ -17,6 +17,7 @@ Mit **⌘⇧H** auf dem Mac oder **Strg+Umschalt+H** auf Windows öffnest du die
 | Neue SSH-Sitzung | ⌘⇧J | Strg+Umschalt+J |
 | Nächster oder vorheriger Tab | ⌃Tab / ⌃⇧Tab | Strg+Tab / Strg+Umschalt+Tab |
 | Tab umbenennen | ⌘⇧R | Strg+Umschalt+R |
+| Aktiven Tab duplizieren | ⌘⇧U | Strg+Umschalt+U |
 | Geteilte Ansicht anordnen | ⌘⇧S | Strg+Umschalt+S |
 | SFTP-Browser ein- oder ausblenden | ⌘⇧E | Strg+Umschalt+E |
 | Snippet einfügen | ⌘⇧O | Strg+Umschalt+O |
@@ -35,10 +36,41 @@ Im Windows-Terminal ergänzt du bei einfachen Strg-Kürzeln die Umschalttaste. S
 - Prüfe die ursprüngliche Route auch bei Einträgen ohne Warnung. Ein aus MobaXterm importiertes Profil spricht den Zielhost direkt an. Richte einen vorgeschriebenen SSH Jump Host vor der ersten Verbindung von Hand ein. Lass Einträge abgewählt, wenn du die benötigte Route nicht nachbilden kannst. [Vergleich und Umstieg](Migration.md)
 - Unter **Sitzungen → Exportieren** erstellst du eine JSON-Sicherung ohne Tresorverweise und ohne automatische Wiederverbindung. Der Import fügt neue Profile mit eigenen IDs hinzu. Exakte Duplikate werden übersprungen.
 - Im **Tresor** kannst du Passwörter hinterlegen, Schlüssel aus OpenSSH-, PEM- oder PPK-Dateien übernehmen und Ed25519-Schlüssel erzeugen. Im Profil wählst du danach die Anmeldeart „Tresor“. Einmalig eingegebene Passwörter und der Pfad einer separat gewählten privaten Schlüsseldatei werden nicht im Profil gespeichert. Die interaktive Anmeldung verarbeitet mehrere Serverabfragen. Eine kombinierte Anmeldung mit Schlüssel und anschließender zweiter Methode fehlt.
-- Der **SFTP-Browser** öffnet sich auf Wunsch neben SSH. Das Ordnersymbol blendet ihn aus und ein. Ein Klick auf eine Datei öffnet die Download-Auswahl. Uploads ersetzen keine vorhandenen Dateien. Meldet die Shell ein Arbeitsverzeichnis über OSC 7, führt ein Terminalsymbol zum entsprechenden Remote-Pfad.
-- **Snippets** fügen Text in das aktive Terminal ein. Für eine gemeinsame Eingabe wählst du über das Funksymbol die Zielterminals aus. Die Auswahl gilt für eine einzelne Sendung.
 - Der Kreis im Terminal startet eine Ausgabeaufnahme. Das Stoppsymbol öffnet den Speicherdialog. Unter **Aufnahmen** kannst du lokale .cast-Dateien abspielen. Sichtbare Ausgaben können sensible Inhalte enthalten. Nicht gespeicherte Aufnahmen gehen beim Beenden verloren.
 - **Netzwerk** bietet TCP-Ping für einen Zielport, DNS, Traceroute, Whois und lokale TCP-Verbindungen. **⌘,** öffnet die Einstellungen. **⌘B** blendet die Seitenleiste aus.
+
+![SSH mit hervorgehobenen Schlüsselwörtern, Dateiübertragungen und Linux-Status. Die Ansicht zeigt Beispieldaten.](images/workspace.png)
+
+## Linux-Status
+
+Über das Pulssymbol im SSH- oder X11-Tab blendest du die Systemlast über 1, 5 und 15 Minuten, den Arbeitsspeicher und die Laufzeit ein. Die Anzeige ist standardmäßig aus. Solange der Tab sichtbar ist, liest Alpine Ty alle 15 Sekunden die drei Dateien `/proc/loadavg`, `/proc/meminfo` und `/proc/uptime` über SFTP. Sind sie nicht erreichbar, pausiert die Abfrage bis zum manuellen Neuversuch.
+
+## Dateien über SFTP übertragen
+
+Klicke im SSH-Tab auf das Ordnersymbol **SFTP-Dateien** oder starte eine eigene SFTP-Sitzung. Unter **Einstellungen → Sitzungen und Sicherheit** legst du fest, ob sich der Browser bei SSH automatisch öffnet. Mit **Dateien filtern** grenzt du die Liste im aktuellen Ordner ein.
+
+1. **Hochladen** öffnet die Dateiauswahl. Du kannst mehrere Dateien auswählen oder sie vom Desktop in den SFTP-Bereich ziehen. Prüfe beim Ablegen den Server, den Zielordner und die Dateinamen und bestätige den Upload.
+2. Klicke zum Herunterladen auf einen Dateinamen. Für mehrere Dateien setzt du die Häkchen, klickst auf **Auswahl herunterladen** und wählst einen lokalen Zielordner.
+3. Unter **Übertragungen** siehst du Fortschritt und Fehler pro Datei. Du kannst einzelne Übertragungen oder die ganze Warteschlange abbrechen. Bei Namenskonflikten bleibt die vorhandene Datei erhalten und Alpine Ty fährt mit der nächsten fort.
+
+Ganze Ordner lassen sich nicht übertragen. Nach einem Abbruch musst du die betroffenen Dateien erneut auswählen. Für Downloads muss das lokale Dateisystem Hardlinks unterstützen.
+
+Meldet die Shell ihr Arbeitsverzeichnis über OSC 7, springst du über das Terminalsymbol einmalig dorthin. Mit dem Kettensymbol **Terminalordner folgen** kannst du den Browser bei jedem Verzeichniswechsel automatisch aktualisieren lassen. Diese Funktion ist standardmäßig ausgeschaltet. Sobald du selbst zu einem Ordner navigierst, endet die Synchronisierung. Der Browser bleibt auf dem verbundenen Server.
+
+## Dateien auf dem Server bearbeiten
+
+Über **Datei bearbeiten** öffnest du reguläre UTF-8-Textdateien bis 1 MiB. Symbolische Links und Binärdateien unterstützt der Editor nicht. Mit **⌘F** oder **Strg+F** suchst du im Text. Gemischte Zeilenenden werden beim Speichern in LF umgewandelt.
+
+Mit **⌘S** oder **Strg+S** öffnest du die Rückfrage zum Ersetzen. Prüfe Server und Pfad. Hat sich die Datei inzwischen geändert, speichere deine Fassung über **Kopie speichern** unter einem neuen Namen im selben Ordner. Der Editor arbeitet anschließend an der Kopie weiter. Bei einem Verbindungsabbruch bleibt der Entwurf im offenen Editor. Sichere ihn vor dem Schließen über **Text kopieren**.
+
+Zum Ersetzen muss der Server atomisches Umbenennen unterstützen. Alpine Ty prüft zuvor Inhalt, Eigentümer, Gruppe und Unix-Rechte. Änderungen zwischen der letzten Prüfung und dem Umbenennen können verloren gehen. Die neue Datei hat einen eigenen Inode. Andere Hardlinks zeigen weiter auf die alte Fassung. Zugriffslisten (ACLs) und erweiterte Attribute können verloren gehen. Nutze bei gemeinsam bearbeiteten Dateien oder besonderen Berechtigungen eine Kopie.
+
+## Mehrere Terminals bedienen
+
+- **Aktiven Tab duplizieren** öffnet eine neue Sitzung mit demselben Profil. Laufende Prozesse und Bildschirminhalte bleiben im ursprünglichen Tab. Erhält ein ausgeblendetes Terminal Daten, erscheint am Tab ein Strich für **Neue Ausgabe**. Er verschwindet, sobald du das Terminal siehst.
+- **Snippets** fügen Text ins aktive Terminal ein. Bei Zeilenumbrüchen, Tabulatoren oder versteckten Steuerzeichen erscheint auch für Text aus der Zwischenablage der Dialog **Einfügen prüfen**. Kontrolliere das Ziel und die markierten Zeichen. Schon ein abschließender Zeilenumbruch kann einen Befehl ausführen. Bei gekürzter Vorschau wird trotzdem der vollständige Text gesendet.
+- Über das Funksymbol **An mehrere Terminals senden** wählst du die Ziele für eine Eingabe. Gib den Text ein und aktiviere bei Bedarf **Mit Eingabetaste ausführen**. Wähle **Eingabe prüfen**, kontrolliere die Zieladressen und bestätige die Sendung. Bei einem Fehler können einzelne Terminals den Text bereits erhalten haben. Prüfe das vor einem erneuten Versuch.
+- Aktiviere unter **Einstellungen → Hervorhebungen im Terminal** die Option **Schlüsselwörter hervorheben**. Trage bei **Fehler**, **Warnungen** und **Erfolge** Wörter oder Wortgruppen durch Kommas getrennt ein. Die Suche ignoriert Groß- und Kleinschreibung. Sie markiert Treffer im sichtbaren Bereich des normalen Terminalbildschirms.
 
 ## SSH Jump Host und Tunnel
 
@@ -59,7 +91,9 @@ Alle Tunnel enden mit der Verbindung. Richte sie nach einem Verbindungsabbruch e
 **RDP** und **VNC** öffnen sich in einem Tab. Über **Im externen Client öffnen** kannst du eine installierte Anwendung verwenden.
 
 - **RDP** benötigt TLS und Authentifizierung auf Netzwerkebene (NLA) mit NTLM. Gib deinen Benutzernamen oder `DOMAIN\user` und dein Passwort ein. Bei einem nicht vertrauenswürdigen Zertifikat vergleichst du den SHA-256-Fingerabdruck mit der Angabe der Administration. Wähle **Einmal vertrauen** nur bei Übereinstimmung. Der integrierte Client unterstützt weder RD Gateway noch reine Kerberos-Anmeldung, Audio, Zwischenablage oder Laufwerksumleitung.
-- **VNC** überträgt den Desktop im klassischen Verfahren unverschlüsselt. Läuft VNC auf dem SSH-Server an Port `5900`, richte etwa eine lokale Weiterleitung von `127.0.0.1:15900` an `localhost:5900` ein. Wähle sie im VNC-Dialog unter **Aktiven SSH-Tunnel verwenden**. Bestätige jede direkte Verbindung, auch über Loopback. Profile speichern nur die Adresse. Wähle den aktiven Tunnel beim nächsten Verbinden erneut aus. Die Zwischenablage wird nicht geteilt. Verbinde dich nach einem Abbruch manuell neu.
+- **VNC** überträgt den Desktop im klassischen Verfahren unverschlüsselt. Läuft VNC auf dem SSH-Server an Port `5900`, richte etwa eine lokale Weiterleitung von `127.0.0.1:15900` an `localhost:5900` ein. Wähle sie im VNC-Dialog unter **Aktiven SSH-Tunnel verwenden**. Bestätige jede direkte Verbindung, auch über Loopback. Profile speichern nur die Adresse. Wähle den aktiven Tunnel beim nächsten Verbinden erneut aus. Verbinde dich nach einem Abbruch manuell neu.
+
+Über **VNC-Zwischenablage** sendest und kopierst du Text von Hand. Deine lokale Zwischenablage wird nie automatisch synchronisiert. Pro Nachricht sind 16 KiB möglich, beim Senden nur Latin-1. Im Ansichtsmodus ist der Austausch deaktiviert. Bei direkter Verbindung kann auch der Text unverschlüsselt übertragen werden.
 
 ## Automatisch neu verbinden
 
@@ -73,6 +107,12 @@ Aktiviere **Automatisch neu verbinden** im Verbindungsdialog. Nach einem Verbind
 Über das Palettensymbol in der oberen Leiste änderst du die Farben auch bei geöffnetem Terminal oder während der Wiedergabe einer Aufnahme. Die Sitzung bleibt verbunden und die Wiedergabe behält ihre Position. Alpine Ty speichert deine Auswahl für den nächsten Start.
 
 Unter **Einstellungen → Farbschema** siehst du eine Vorschau aller sieben Varianten. Beim ersten Start ist **Neon** aktiv. Zur Auswahl stehen außerdem **Graphit**, **Polar**, **Violett**, **Amber**, **Hell** und **Papier**. Mit **System** wechselt Alpine Ty automatisch zwischen **Hell** im hellen und **Graphit** im dunklen Modus deines Betriebssystems.
+
+## Logo in der Kopfleiste
+
+Unter **Einstellungen → Logo in der Kopfleiste** kannst du zwischen **Original** und fünf neuen Motiven wählen. [Die fünf Logos für 0.5.0 als ZIP herunterladen](https://github.com/hackit90/alpty/releases/download/v0.5.0/Alpine-Ty-0.5.0-logos.zip).
+
+![Die fünf Motive Ascent, Glacier, Signal, Dusk und Traverse](images/marks.png)
 
 ## Daten und Datenschutz
 

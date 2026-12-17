@@ -40,7 +40,7 @@ test.beforeEach(async ({ page, seedGerman }) => {
               home: '/Users/alice',
             }
           case 'app_version':
-            return '0.4.0'
+            return '0.5.0'
           case 'snippet_list':
           case 'serial_list_ports':
           case 'tunnel_list':
@@ -581,6 +581,8 @@ test.describe('Alpine Ty keyboard workflows', () => {
   }) => {
     await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Win32' }))
     await page.reload()
+    // The load event can precede React's mount effects (including keyboard bindings).
+    await expect(page.locator('footer')).toContainText('v0.5.0')
     await page.keyboard.press('Control+t')
     const shell = page.locator('.xterm-helper-textarea')
     await expect(shell).toBeFocused()
@@ -657,5 +659,130 @@ test.describe('Alpine Ty keyboard workflows', () => {
         String(width),
       ).toBe(true)
     }
+  })
+})
+
+test.describe('Workspace protection and identity', () => {
+  test.use({ seedGerman: false })
+  const paste = (page, text) =>
+    page.locator('.pane:visible .xterm-helper-textarea').evaluate((el, value) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', value)
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+    }, text)
+  const writes = (page) =>
+    page.evaluate(() => window.calls.filter(([cmd]) => cmd === 'pty_write').map(([, args]) => args.data))
+  test('single-line text pastes normally, hidden characters and trailing newlines need an explicit decision', async ({
+    page,
+  }) => {
+    await page.keyboard.press('Meta+t')
+    await expect(page.getByLabel('Terminal input')).toBeFocused()
+    await paste(page, 'hello')
+    await expect.poll(() => writes(page)).toEqual(['hello'])
+    await paste(page, 'one\ntwo\n')
+    const review = page.getByRole('dialog', { name: 'Review paste' })
+    await expect(review.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await expect(review.locator('pre')).toContainText('one↵')
+    await page.keyboard.press('Enter')
+    await expect(review).toHaveCount(0)
+    await paste(page, 'abc\u202e\u001b')
+    await expect(review.locator('pre')).toContainText('⟨U+202E⟩⟨U+001B⟩')
+    await page.keyboard.press('Escape')
+    expect(await writes(page)).toEqual(['hello'])
+    await paste(page, 'echo test\n')
+    await review.getByRole('button', { name: 'Paste', exact: true }).click()
+    await expect.poll(() => writes(page)).toEqual(['hello', 'echo test\r'])
+    await paste(page, 'stale\n')
+    await expect(review).toBeVisible()
+    await page.evaluate(() =>
+      window.calls
+        .find(([cmd]) => cmd === 'pty_spawn')[1]
+        .onEvent.onmessage({ event: 'exit', data: { code: 0 } }),
+    )
+    await expect(review).toHaveCount(0)
+    expect(await writes(page)).toEqual(['hello', 'echo test\r'])
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('echo test')
+  })
+  test('duplicate opens a fresh tab, activity clears on viewing, and sending shows actual targets', async ({
+    page,
+  }) => {
+    await page.keyboard.press('Meta+t')
+    await expect(page.getByLabel('Terminal input')).toBeFocused()
+    await page.keyboard.press('Meta+Shift+u')
+    await expect(page.locator('.tabname')).toHaveCount(2)
+    await page.evaluate(() =>
+      window.calls
+        .find(([cmd]) => cmd === 'pty_spawn')[1]
+        .onEvent.onmessage({ event: 'data', data: { data: 'updated' } }),
+    )
+    const indicator = page.getByLabel('New output', { exact: true })
+    await expect(indicator).toBeVisible()
+    await page.locator('.tabname').first().click()
+    await expect(indicator).toHaveCount(0)
+    await page.keyboard.press('Meta+Shift+m')
+    const dialog = page.getByRole('dialog')
+    for (const input of await dialog.locator('.picklist input').all()) await input.check()
+    await dialog.getByRole('textbox').fill('example')
+    await dialog.getByLabel('Press Enter after sending').check()
+    await dialog.getByText('Review input').click()
+    await expect(dialog.getByRole('listitem')).toHaveCount(2)
+    await expect(dialog.locator('pre')).toHaveText('example↵')
+    expect(await writes(page)).toEqual([])
+    await dialog.getByRole('button', { name: 'Send to 2 terminals' }).click()
+    await expect.poll(() => writes(page)).toEqual(['example\r', 'example\r'])
+  })
+  test('all header marks render, persist across language changes and restore to original', async ({
+    page,
+  }) => {
+    await page.keyboard.press('Meta+,')
+    const marks = page.getByRole('group', { name: 'Header logo' })
+    await expect(marks.getByRole('radio')).toHaveCount(6)
+    for (const name of ['Ascent', 'Glacier', 'Signal', 'Dusk', 'Traverse']) {
+      await marks.getByText(name, { exact: true }).click()
+      await expect(marks.getByRole('radio', { name })).toBeChecked()
+      await expect(page.locator('.logo img')).toHaveAttribute('src', '/marks/' + name.toLowerCase() + '.svg')
+      await page.locator('.logo img').evaluate((el) => el.decode())
+    }
+    await page.reload()
+    await expect(page.locator('.logo img')).toHaveAttribute('src', '/marks/traverse.svg')
+    await page.locator('header select[data-language]').selectOption('de')
+    await page.keyboard.press('Meta+,')
+    await page.getByRole('group', { name: 'Logo in der Kopfleiste' }).getByText('Original').click()
+    await expect(page.locator('.logo img')).toHaveAttribute('src', '/mark.svg')
+  })
+})
+
+test.describe('Interrupted multi-session input', () => {
+  test.use({ seedGerman: false })
+  test('a later write failure leaves only unattempted targets selected', async ({ page }) => {
+    await page.evaluate(() => {
+      const invoke = window.__TAURI_INTERNALS__.invoke
+      let writes = 0
+      window.__TAURI_INTERNALS__.invoke = async (cmd, ...args) => {
+        if (cmd === 'pty_write' && ++writes === 2) throw 'write failed'
+        return invoke(cmd, ...args)
+      }
+    })
+    for (let n = 1; n <= 3; n++) {
+      await page.keyboard.press('Meta+t')
+      await expect(page.locator('.panehead .connected')).toHaveCount(n)
+    }
+    await page.keyboard.press('Meta+Shift+m')
+    const dialog = page.getByRole('dialog')
+    for (const input of await dialog.locator('.picklist input').all()) await input.check()
+    await dialog.getByRole('textbox').fill('example')
+    await dialog.getByText('Review input').click()
+    await dialog.getByRole('button', { name: 'Send to 3 terminals' }).click()
+    await expect(dialog.getByRole('alert')).toContainText('Sent to 1 of 3')
+    await expect(dialog.locator('.picklist input:checked')).toHaveCount(1)
+    await dialog.getByText('Review input').click()
+    await expect(dialog.getByRole('listitem')).toContainText('Local terminal 3')
+    await dialog.getByRole('button', { name: 'Send to 1 terminal' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(
+      await page.evaluate(
+        () => new Set(window.calls.filter(([name]) => name === 'pty_write').map(([, a]) => a.id)).size,
+      ),
+    ).toBe(2)
   })
 })

@@ -8,11 +8,13 @@ Alpine Ty is an open-source alternative to PuTTY and MobaXterm for macOS and Win
 
 Alpine Ty opens in English. Select **Deutsch** in the top bar or under **Settings → Language**. Your choice is saved on this device. The screenshot uses example hosts.
 
-[Moving from MobaXterm](docs/Migration.md) · [Preview the color schemes](docs/images/themes.png)
+[Moving from MobaXterm](docs/Migration.md) · [Preview the color schemes](docs/images/themes.png) · [Header logos](#header-logos)
+
+**New in 0.5.0** · Drop files into the SFTP pane, follow the shell's working directory and edit remote text files. Terminal tabs flag new output. Review multiline pastes and check the destinations for each broadcast.
 
 ## Install
 
-Version 0.4.0 renames Alpty to **Alpine Ty**. The repository, Homebrew token, executable and release file prefix stay the same. The app uses the existing settings, vault and session profiles.
+Alpty became **Alpine Ty** in 0.4.0. The repository, Homebrew token, executable and release file prefix stay the same. The app uses the existing settings, vault and session profiles.
 
 If you installed with Homebrew, run `brew update` and `brew upgrade --cask hackit90/alpty/alpty`. For manual Mac upgrades, quit the old app and replace `Alpty.app` with `Alpine Ty.app`. On Windows, uninstall Alpty once before running the new installer. Leave **Delete the application data** unchecked.
 
@@ -22,7 +24,10 @@ On Apple Silicon and Intel Macs running macOS 13 or later, add the project's [Ho
 
 ```sh
 brew tap hackit90/alpty https://github.com/hackit90/alpty.git
-if brew command trust >/dev/null 2>&1; then brew trust --cask hackit90/alpty/alpty; fi
+if brew command trust >/dev/null 2>&1
+then
+  brew trust --cask hackit90/alpty/alpty
+fi
 brew install --cask hackit90/alpty/alpty
 ```
 
@@ -38,6 +43,29 @@ Press **⌘L** on macOS or **Ctrl+L** outside the terminal on Windows to focus *
 
 The home view shows up to eight entries. Click **Name**, **Protocol** or **Folder** to sort them. **Show all** opens the full list.
 
+![An SSH session with file transfers, keyword highlights, the Ascent logo and Linux status. The example uses sample data.](docs/images/workspace.png)
+
+## Working with remote files
+
+Click the **SFTP files** folder icon in an SSH tab or start a separate SFTP session. Use **Filter files** to narrow the current listing.
+
+- **Upload** lets you pick several local files. You can also drop files into the SFTP pane and confirm the host, folder and filenames.
+- To download one file, click its name. For several, check the files, choose **Download selected** and pick a local folder.
+- **Transfers** shows progress and errors for each file. Cancel individual files or the whole queue. A name collision leaves the existing file intact and the queue continues. Downloads need a local filesystem that supports hard links. Folder transfers and automatic resume are unavailable.
+- If your shell reports its working directory via OSC 7, the terminal icon jumps there once. Enable **Follow terminal folder** to keep the listing in sync. Browsing to another folder turns following off.
+
+Choose **Edit file** for regular UTF-8 text files up to 1 MiB. Use **⌘F** or **Ctrl+F** to find text. **Save** asks before replacing the original. **Save a copy** opens the new file in the same folder and leaves the original intact. If disconnected, use **Copy text** before closing the editor.
+
+Replacement needs server support for atomic rename. It creates a new inode and can lose access control lists (ACLs) and extended attributes. A concurrent edit after the last check can be lost. See [editor limits](docs/Migration.md#editing-remote-files) before changing shared files.
+
+## Working across terminals
+
+- **Duplicate active tab** starts a fresh session from the current profile. A **New output** indicator on a hidden terminal clears when you view it.
+- **Review paste** appears for pasted text and snippets containing line breaks, tabs or hidden control characters. Check the target and the marked characters. A trailing newline can execute a command. A shortened preview still sends the entire text.
+- **Send to multiple terminals** sends one message to the terminals you select. Choose whether to append Enter, then select **Review input**. Check the addresses and text before confirming. If a send fails partway through, check which terminals received it before retrying.
+- Under **Settings → Terminal highlights**, enable **Highlight keywords**. Enter comma-separated words or phrases for errors, warnings and successes. Matching ignores case and applies to the visible normal terminal screen.
+- **Linux status** shows load averages, used and total RAM, and uptime in SSH and X11 tabs. The switch is off by default. While the pane is visible, it reads three files under `/proc` over SFTP every 15 seconds. The server must expose these files to your account.
+
 ## Keyboard shortcuts
 
 Open the keyboard icon or press **⌘⇧H** on macOS or **Ctrl+Shift+H** on Windows. Search by command or chord, such as `Cmd+Shift+J`. In the command palette, use ↑ and ↓ to select an action and Enter to run it.
@@ -52,6 +80,7 @@ Open the keyboard icon or press **⌘⇧H** on macOS or **Ctrl+Shift+H** on Wind
 | Next or previous tab | ⌃Tab / ⌃⇧Tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Switch to a numbered tab | ⌘1–9 | Ctrl+1–9 |
 | Rename tab | ⌘⇧R | Ctrl+Shift+R |
+| Duplicate active tab | ⌘⇧U | Ctrl+Shift+U |
 | Split with a local terminal | ⌘D | Ctrl+D |
 | Arrange split view | ⌘⇧S | Ctrl+Shift+S |
 | Find in terminal | ⌘F | Ctrl+F |
@@ -70,10 +99,16 @@ When typing in a Windows shell, add **Shift** to unshifted Ctrl combinations exc
 
 Use the palette menu in the top bar to change colors while a terminal or recording is open. The change takes effect immediately and Alpine Ty remembers it. **Settings → Color scheme** shows previews of **Neon** (the default), **Graphite**, **Polar**, **Violet**, **Amber**, **Light** and **Paper**. **System** follows your OS appearance, using **Light** in light mode and **Graphite** in dark mode.
 
-## Features in 0.4.0
+## Header logos
+
+Choose **Settings → Header logo** to switch between **Original** and five new designs. The installed app icon stays the same. [Download all five logos for 0.5.0](https://github.com/hackit90/alpty/releases/download/v0.5.0/Alpine-Ty-0.5.0-logos.zip).
+
+![The five header designs, from left to right Ascent, Glacier, Signal, Dusk and Traverse](docs/images/marks.png)
+
+## Features in 0.5.0
 
 - **Sessions** support folders, tags, favorites and an optional history. Import MobaXterm bookmarks, PuTTY registry exports and explicit OpenSSH host entries. Review the preview warnings. MobaXterm gateways require manual setup before connecting. JSON backups omit vault references, secrets and automatic reconnect settings.
-- **SSH, SFTP and X11** support one SSH jump host. Choose a password, SSH agent or vault entry for the jump host and verify each host key separately. Browse, rename, upload and download over SFTP.
+- **SSH, SFTP and X11** support one SSH jump host. Choose a password, SSH agent or vault entry for the jump host and verify each host key separately.
 - **SSH tunnels** support local forwarding, remote forwarding between loopback addresses and a local SOCKS5 proxy with password authentication (TCP only). Tunnels close with the connection. Recreate them after reconnecting.
 - **X11** runs a sandboxed WebAssembly X server in each X11 tab. Enable X11 forwarding and install `xauth` on the SSH server. Alpine Ty opens no local X11 port and needs no XQuartz. Use only trusted apps because windows in a tab share a display.
 - **Vault** stores passwords and keys using Argon2id and AES-256-GCM. Generate Ed25519 keys or import OpenSSH, PEM and PuTTY PPK files. Profiles, snippets and recordings are outside the encrypted vault.
@@ -85,7 +120,7 @@ Use the palette menu in the top bar to change colors while a terminal or recordi
 RDP and VNC open in tabs by default. Choose **Open in an external client** to use an installed client instead.
 
 - **RDP (IronRDP)** requires TLS and Network Level Authentication (NLA) with NTLM. Enter a username or `DOMAIN\user` and password. For an untrusted certificate, verify its SHA-256 fingerprint independently before choosing **Trust once**. The embedded client does not support RD Gateway, Kerberos-only servers, audio, clipboard or drive redirection.
-- **VNC (noVNC)** connects to an RFB server. Classic VNC leaves the desktop unencrypted. Create a local forward under **SSH tunnels**, then choose **Use an active SSH tunnel** in VNC. Confirm each direct connection, including loopback. Saved profiles retain the address only. Choose the active forward again when reconnecting. Reconnect manually. Clipboard sharing is unavailable.
+- **VNC (noVNC)** connects to an RFB server. Classic VNC leaves the desktop unencrypted. Create a local forward under **SSH tunnels**, then choose **Use an active SSH tunnel** in VNC. Confirm each direct connection, including loopback. Saved profiles retain the address only. Choose the active forward again when reconnecting. Reconnect manually. Use **VNC clipboard** to send or copy text manually. The limit is 16 KiB per message and outgoing text must fit Latin-1. View-only sessions disable the clipboard. Alpine Ty never synchronizes your system clipboard automatically.
 
 ### Automatic reconnect
 

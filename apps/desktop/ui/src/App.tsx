@@ -1,3 +1,4 @@
+import { logoSrc } from './Marks'
 import { useSyncExternalStore, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
@@ -8,6 +9,7 @@ import {
   Check,
   Clock3,
   Columns2,
+  CopyPlus,
   FileUp,
   House,
   Keyboard,
@@ -194,6 +196,13 @@ export default function App() {
     if (!remaining.length && page === 'terminals') show('home')
   }
   const requestClose = (id: string) => {
+    if (handles.current.get(id)?.hasTransfers())
+      return notify(
+        tr(
+          'Wait for transfers to finish or cancel them first.',
+          'Warte auf die Übertragungen oder brich sie zuerst ab.',
+        ),
+      )
     const t = tabs.find((t) => t.id === id)
     if (t && (t.state === 'connected' || handles.current.get(id)?.hasRecording()))
       ask({
@@ -266,6 +275,20 @@ export default function App() {
     if (!native) return
     const w = getCurrentWindow()
     const release = w.onCloseRequested((event) => {
+      if (document.querySelector('dialog.remote-editor[data-dirty]')) {
+        event.preventDefault()
+        return
+      }
+      if (document.querySelector('[data-transferring="true"]')) {
+        event.preventDefault()
+        notify(
+          tr(
+            'Wait for transfers to finish or cancel them first.',
+            'Warte auf die Übertragungen oder brich sie zuerst ab.',
+          ),
+        )
+        return
+      }
       if (!openTabs.current.some((t) => t.state !== 'closed' || handles.current.get(t.id)?.hasRecording()))
         return
       event.preventDefault()
@@ -282,7 +305,7 @@ export default function App() {
     return () => {
       release.then((off) => off()).catch(report)
     }
-  }, [report])
+  }, [notify, report])
   const remove = (p: SessionProfile) =>
     ask({
       title: tr('Delete session?', 'Sitzung löschen?'),
@@ -324,22 +347,14 @@ export default function App() {
     modal('split')
   }
   const paste = (text: string) => {
-    const insert = () => {
-      show('terminals')
-      close()
-      requestAnimationFrame(() => handles.current.get(active)?.paste(text))
-    }
-    if (/[\x00-\x1f\x7f]/.test(text))
-      ask({
-        title: tr('Paste a multiline snippet?', 'Mehrzeiliges Snippet einfügen?'),
-        msg: tr(
-          `Newlines and control characters may execute commands immediately in “${current ? tabTitle(current) : ''}”.`,
-          `Steuerzeichen und Zeilenumbrüche können Befehle unmittelbar ausführen. Ziel ist „${current ? tabTitle(current) : ''}“.`,
-        ),
-        label: tr('Paste', 'Einfügen'),
-        fn: insert,
-      })
-    else insert()
+    const original = current?.backendId
+    if (!original) return
+    show('terminals')
+    close()
+    requestAnimationFrame(() => {
+      if (openTabs.current.some((t) => t.id === active && t.backendId === original))
+        handles.current.get(active)?.paste(text)
+    })
   }
   const inTab = page === 'terminals' && !!current
   const activeTerminal = inTab && terminals.some((tab) => tab.id === active)
@@ -381,6 +396,7 @@ export default function App() {
     previous: tabs.length > 1 ? () => cycleTab(-1) : undefined,
     close: inTab ? () => requestClose(active) : undefined,
     rename: inTab ? () => rename(current) : undefined,
+    duplicate: inTab ? () => open(current.profile) : undefined,
     split: inTab ? splitLocal : undefined,
     arrange: inTab ? splitOptions : undefined,
     find: activeTerminal ? () => handles.current.get(active)?.find() : undefined,
@@ -400,6 +416,7 @@ export default function App() {
     help: Keyboard,
     settings: Settings2,
     broadcast: BroadcastIcon,
+    duplicate: CopyPlus,
     split: Columns2,
     arrange: Rows2,
     files: Server,
@@ -456,7 +473,7 @@ export default function App() {
     >
       <header data-tauri-drag-region="">
         <button className="logo" title={tr('Overview', 'Übersicht')} onClick={() => show('home')}>
-          <img src="/mark.svg" className="logoicon" alt="" />
+          <img src={logoSrc(prefs.mark)} className="logoicon" alt="" />
           <span>
             Alpine <b>Ty</b>
           </span>
@@ -555,6 +572,14 @@ export default function App() {
                   >
                     <ProtocolIcon type={t.profile.session.type} size={15} />
                     <span className="truncate">{tabTitle(t)}</span>
+                    {t.activity && (
+                      <i
+                        className="new-output"
+                        role="img"
+                        aria-label={tr('New output', 'Neue Ausgabe')}
+                        title={tr('New output', 'Neue Ausgabe')}
+                      />
+                    )}
                     <i className={'dot ' + t.state} />
                   </button>
                   <IconBtn
@@ -570,6 +595,14 @@ export default function App() {
               </IconBtn>
             </div>
             <div className="actions">
+              {inTab && (
+                <IconBtn
+                  title={shortcuts.duplicate.label() + ' · ' + keyLabel('duplicate', activeTerminal)}
+                  onClick={() => open(current.profile)}
+                >
+                  <CopyPlus />
+                </IconBtn>
+              )}
               <IconBtn title={tr('Split view', 'Ansicht teilen')} onClick={splitOptions}>
                 <Columns2 />
               </IconBtn>
@@ -678,6 +711,11 @@ export default function App() {
                           fn: () => open(t.profile, t.id),
                         })
                       : open(t.profile, t.id)
+                  }
+                  activity={(value) =>
+                    setTabs((prev) =>
+                      prev.map((tab) => (tab.id === t.id ? { ...tab, activity: value } : tab)),
+                    )
                   }
                   snippets={() => modal('snippets')}
                   notify={notify}
@@ -810,13 +848,13 @@ export default function App() {
         <Broadcast
           tabs={terminals}
           close={close}
-          send={async (ids, data) => {
-            for (const id of ids) {
-              const handle = handles.current.get(id)
-              if (!handle) throw Error(tr('Session ended.', 'Sitzung beendet.'))
-              await handle.write(data)
-            }
-            notify(tr('Input sent.', 'Eingabe gesendet.'))
+          done={() => notify(tr('Input sent.', 'Eingabe gesendet.'))}
+          send={async ({ id, backendId }, data) => {
+            if (!backendId || !openTabs.current.some((t) => t.id === id && t.backendId === backendId))
+              throw Error(tr('Session changed.', 'Sitzung hat sich geändert.'))
+            const handle = handles.current.get(id)
+            if (!handle) throw Error(tr('Session ended.', 'Sitzung beendet.'))
+            await handle.write(data)
           }}
         />
       )}

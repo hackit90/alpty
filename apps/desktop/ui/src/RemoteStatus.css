@@ -1,0 +1,75 @@
+.remote-status {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: clamp(16px, 3cqw, 36px);
+  min-height: 31px;
+  padding: 0 15px;
+  border-top: 1px solid var(--line);
+  background: var(--side);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.remote-status > span {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  flex: none;
+}
+.remote-status b {
+  color: var(--text);
+  font-weight: 500;
+}
+.remote-status svg {
+  width: 14px;
+  height: 14px;
+}
+.remote-status button {
+  color: var(--brand);
+  height: 23px;
+  gap: 5px;
+}
+.remote-status button:hover {
+  color: var(--strong);
+}
+.ram-track {
+  width: 48px;
+  height: 4px;
+  background: var(--edge);
+}
+.ram-track > span {
+  display: block;
+  height: 100%;
+  background: var(--brand);
+}
+@container (max-width: 660px) {
+  .remote-status {
+    padding-inline: 10px;
+    gap: 15px;
+  }
+  .remote-status .ram-track {
+    display: none;
+  }
+}
+@container (max-width: 550px) {
+  .remote-status .long-load {
+    display: none;
+  }
+  .remote-status > span {
+    gap: 5px;
+  }
+}
+@container (max-width: 440px) {
+  .remote-status .metric-label {
+    display: none;
+  }
+  .remote-status [role='status'] {
+    white-space: normal;
+    flex: 1;
+    padding-block: 5px;
+  }
+}

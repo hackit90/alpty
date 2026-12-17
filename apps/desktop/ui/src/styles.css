@@ -62,7 +62,7 @@ button {
   padding: 0;
   white-space: nowrap;
   font-weight: 500;
-  border-radius: 5px;
+  border-radius: 4px;
   transition:
     color 0.12s,
     background-color 0.12s,
@@ -82,7 +82,7 @@ textarea:not(.xterm-helper-textarea),
 select {
   background: var(--input);
   border: 1px solid var(--edge);
-  border-radius: 5px;
+  border-radius: 4px;
   color: var(--text);
   height: 38px;
   padding: 0 12px;
@@ -271,10 +271,8 @@ kbd {
   flex: none;
 }
 .boxed {
-  width: 36px;
   height: 36px;
-  border-radius: 9px;
-  background: color-mix(in srgb, currentColor 11%, transparent);
+  width: 24px;
 }
 .btn,
 .segments button,
@@ -409,10 +407,10 @@ header > .iconbtn svg,
   padding: 0 8px 0 12px;
   gap: 9px;
   background: var(--input);
-  border: 1px solid var(--edge);
   font-size: 12px;
   font-weight: 430;
   color: var(--muted);
+  border: 1px solid transparent;
 }
 .global span {
   overflow: hidden;
@@ -469,16 +467,16 @@ footer .dot.connected {
   border-right: 1px solid var(--edge);
 }
 .newsession {
-  height: 39px;
   flex: none;
   margin: 0 0 17px;
   color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--edge);
   padding: 0 12px;
   gap: 8px;
   font-size: 13px;
   justify-content: flex-start;
+  background: var(--hover);
+  border: 0;
+  height: 36px;
 }
 .newsession:hover {
   background: var(--hover);
@@ -621,9 +619,6 @@ textarea {
   gap: 8px;
   padding: 6px 9px 6px 11px;
   font-size: 12.5px;
-  background: var(--input);
-  border: 1px solid var(--edge);
-  border-radius: 6px;
 }
 .local-start:hover {
   color: var(--brand);
@@ -635,12 +630,12 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 54px;
-  border-radius: 8px;
-  padding: 6px;
-  border: 1px solid color-mix(in srgb, var(--edge), var(--muted) 22%);
   background: var(--input);
   transition: border-color 0.15s;
+  border-radius: 4px;
+  min-height: 48px;
+  padding: 4px;
+  border: 1px solid var(--edge);
 }
 .quickform:focus-within {
   border-color: var(--brand);
@@ -699,7 +694,7 @@ textarea {
 .quickform .btn {
   padding-inline: 18px;
   gap: 13px;
-  height: 40px;
+  height: 38px;
 }
 .quickform button svg {
   stroke-width: 2;
@@ -707,9 +702,9 @@ textarea {
 .protocols {
   display: flex;
   align-items: center;
-  margin: 13px 0 0;
-  gap: 6px;
   flex-wrap: wrap;
+  gap: 4px;
+  margin: 10px 0 0;
 }
 .protocol-label {
   color: var(--muted);
@@ -718,12 +713,11 @@ textarea {
 }
 .protocols button {
   gap: 7px;
-  border: 1px solid var(--line);
-  height: 31px;
-  padding: 0 9px;
   color: var(--muted);
   font-weight: 510;
   font-size: 12.5px;
+  padding: 0 8px;
+  height: 29px;
 }
 .protocols button:focus-visible {
   border-color: var(--brand);
@@ -767,6 +761,7 @@ textarea {
   grid-template-columns: minmax(0, 2fr) minmax(84px, 0.8fr) minmax(0, 1fr);
   gap: 16px;
   align-items: center;
+  height: 50px;
 }
 .homepage .sessionrow,
 .homepage .sessionrow + .sessionrow {
@@ -775,10 +770,10 @@ textarea {
   border-bottom: 1px solid var(--line);
 }
 .session-head {
-  border-block: 1px solid var(--line);
   padding: 0 120px 0 12px;
-  height: 35px;
-  background: var(--side);
+  height: 32px;
+  background: none;
+  border-bottom: 1px solid var(--edge);
 }
 .session-head button {
   color: var(--muted);
@@ -811,18 +806,16 @@ textarea {
 .homepage .sessionmain .picon {
   position: absolute;
   left: 0;
-  border-radius: 8px;
-  width: 32px;
-  height: 32px;
-  background: color-mix(in srgb, currentColor 9%, transparent);
+  width: 21px;
+  height: 21px;
 }
 .homepage .identity {
   width: auto;
-  margin-left: 43px;
+  margin-left: 33px;
 }
 .homepage .identity small {
-  margin-top: 3px;
   font-weight: 400;
+  margin-top: 1px;
 }
 .homepage .session-extra {
   margin: 0;
@@ -842,10 +835,11 @@ textarea {
 }
 .list,
 .sessiongrid .sessionrow {
-  background: var(--panel);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
   overflow: hidden;
+  background: none;
+  border: 0;
+  border-block: 1px solid var(--line);
+  border-radius: 0;
 }
 .row,
 .sessionrow {
@@ -857,7 +851,7 @@ textarea {
 .row + .row,
 .sessionrow + .sessionrow,
 .tree {
-  border-top: 1px solid var(--edge);
+  border-top: 1px solid var(--line);
 }
 .row small,
 .row code,
@@ -882,11 +876,11 @@ textarea {
 }
 .sessionmain {
   flex: 1;
-  height: 75px;
   text-align: left;
   justify-content: flex-start;
   gap: 13px;
   min-width: 0;
+  height: 56px;
 }
 .sessionmain strong,
 .importpanel strong,
@@ -903,11 +897,9 @@ textarea {
   font-size: 12px;
 }
 .protocol-tag {
-  padding: 3px 8px;
-  background: color-mix(in srgb, var(--muted) 12%, transparent);
   color: var(--body);
-  font-size: 11.5px;
-  border-radius: 5px;
+  padding: 0;
+  font: 12px var(--mono);
 }
 .session-extra {
   margin-left: 8%;
@@ -1122,18 +1114,39 @@ label.filedrop {
 .empty p {
   max-width: 420px;
 }
+.paste-preview {
+  font: 13px/1.6 var(--mono);
+  padding: 10px 12px;
+  background: var(--input);
+  max-height: 34vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+.paste-warning {
+  color: var(--yellow);
+}
+.broadcast-list {
+  margin: 0;
+  padding-left: 18px;
+  max-height: 22vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 .settings {
   max-width: 980px;
 }
 .settings h2 {
-  margin: 25px 0 13px;
+  margin: 22px 0 10px;
 }
 .settings .list {
   margin-bottom: 24px;
 }
 .settings .row {
   justify-content: space-between;
-  min-height: 58px;
+  min-height: 50px;
+  padding: 10px 2px;
 }
 .settings .row > span {
   font-weight: 510;
@@ -1149,11 +1162,10 @@ dialog {
   max-width: 94vw;
   max-height: 90vh;
   border: 1px solid var(--edge);
-  border-radius: 10px;
   padding: 0;
   background: var(--panel);
   color: var(--text);
-  box-shadow: 0 30px 100px #0007;
+  border-radius: 6px;
 }
 dialog::backdrop {
   background: #090b0e99;
@@ -1225,12 +1237,12 @@ dialog.wide {
   gap: 10px;
 }
 .picker button {
-  border: 1px solid var(--edge);
-  background: var(--input);
   padding: 17px 8px;
   display: flex;
   flex-direction: column;
   gap: 9px;
+  border: 0;
+  background: var(--side);
 }
 .picker small {
   font-size: 11.5px;
@@ -1442,6 +1454,12 @@ dialog.wide {
 .tab .iconbtn svg {
   width: 14px;
 }
+.new-output {
+  background: var(--brand);
+  width: 3px;
+  height: 14px;
+  flex: none;
+}
 .tabname {
   font-size: 12.5px;
   height: 100%;
@@ -1531,7 +1549,7 @@ dialog.wide {
 .trust code {
   padding: 12px;
   background: var(--panel);
-  border-radius: 5px;
+  border-radius: 4px;
 }
 .trust .actions {
   flex-wrap: wrap;
@@ -1577,16 +1595,72 @@ dialog.wide {
 }
 .files {
   background: var(--side);
-  min-width: 270px;
   width: 30%;
   max-width: 390px;
   border-left: 1px solid var(--edge);
-  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 10px;
+  min-width: 294px;
+  container-type: inline-size;
+}
+.filebar > .iconbtn {
+  min-width: 28px;
+  padding: 5px;
+}
+.files .filebar input:not([type='checkbox']):not([type='range']) {
+  height: 32px;
+  padding: 0 8px;
+}
+.filefilter {
+  color: var(--muted);
+  padding-left: 7px;
+  border-bottom: 1px solid var(--line);
+}
+.files .filefilter input[type='search']:not([type='checkbox']):not([type='range']) {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.filefilter:focus-within {
+  border-color: var(--brand);
+}
+.filefilter .btn {
+  height: 27px;
+  padding: 0 8px;
+}
+.filecount {
+  font-size: 11px;
+  padding-top: 5px;
+  color: var(--muted);
+}
+.checkspace {
+  width: 15px;
+  flex: none;
+}
+.file > input,
+.checkspace {
+  margin-right: 3px;
+}
+.file:hover,
+.file:focus-within {
+  background: var(--hover);
+}
+.file:has(input:checked) {
+  background: var(--active);
+}
+.file .iconbtn:focus-visible {
+  outline-offset: -2px;
+}
+@container (max-width:330px) {
+  .file small {
+    display: none;
+  }
 }
 .files.solo {
+  min-width: 0;
+  overflow: auto;
   max-width: none;
   width: 100%;
   border: none;
@@ -1604,31 +1678,31 @@ dialog.wide {
   flex: 1;
 }
 .file {
-  border-bottom: 1px solid var(--edge);
-  min-height: 36px;
   gap: 3px;
+  border-bottom: 1px solid var(--line);
+  min-height: 34px;
 }
 .filelink {
   flex: 1;
   justify-content: flex-start;
   font-size: 12px;
+  gap: 6px;
 }
 .filelink:hover {
   color: var(--brand);
 }
 .file small {
   font-size: 11px;
-  padding: 0 5px;
+  padding: 0 3px;
 }
 .file .iconbtn {
   padding: 3px;
-  min-width: 23px;
+  min-width: 22px;
 }
 .file .iconbtn svg {
   width: 14px;
 }
 @container (max-width:580px) {
-  .file small,
   .panehead small,
   .panehead .grow {
     display: none;
@@ -1643,13 +1717,26 @@ dialog.wide {
   .errline {
     flex-wrap: wrap;
   }
+  .panebody:has(.files:not([hidden])) > :is(.termwrap, .xdisplay) {
+    display: none;
+  }
   .files:not(.solo) {
-    position: absolute;
-    inset: 0;
     width: 100%;
-    max-width: none;
-    z-index: 3;
     min-width: 0;
+    max-width: none;
+    overflow: auto;
+  }
+  .filelist {
+    flex: 1 0 78px;
+  }
+  .files .filebar {
+    gap: 2px;
+  }
+  .files .filebar > .iconbtn {
+    min-width: 24px;
+  }
+  .panebody .files.solo .file {
+    gap: 3px;
   }
 }
 @media (max-height: 720px) {
@@ -1782,8 +1869,15 @@ dialog.wide {
   }
 }
 .files.solo .file {
-  min-height: 42px;
   gap: 9px;
+  min-height: 38px;
+}
+.pane:has([data-transferring='true']) .toggle-files {
+  color: var(--brand);
+  border-bottom: 2px solid currentColor;
+}
+.files.solo .file-spacer {
+  flex: 0 0 53px;
 }
 .files.solo .file .permissions {
   width: 48px;
@@ -1803,6 +1897,7 @@ dialog.wide {
 }
 @container (max-width:650px) {
   .permissions,
+  .file-spacer,
   .mtime {
     display: none;
   }

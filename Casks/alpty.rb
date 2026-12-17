@@ -1,6 +1,6 @@
 cask "alpty" do
-  version "0.4.0"
-  sha256 "1277e54428d6f8dd6194663b4f99cf558a8d1df18198052c1711afea2619b6f0"
+  version "0.5.0"
+  sha256 "43fa7f0c390553fe8c212a9584e9e4ba27769adc93dd5da054722520183f88d8"
 
   url "https://github.com/hackit90/alpty/releases/download/v#{version}/Alpty-#{version}-macos-universal.dmg"
   name "Alpine Ty"

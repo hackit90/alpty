@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Channel } from '@tauri-apps/api/core'
-import { Eye, Keyboard, Maximize, Minimize, RefreshCw, ShieldCheck, X } from 'lucide-react'
+import { Clipboard, Eye, Keyboard, Maximize, Minimize, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import type RFB from '@novnc/novnc'
 import { invoke, binary, type BinaryResponse, type Connection } from './api'
 import { Busy, IconBtn, Notice } from './common'
 import { address, names } from './profiles'
 import { bindInput, draw, type RdpEvent } from './rdp'
 import { VncChannel, releaseOnBlur } from './vnc'
+import { VncClipboard, receiveText, type ReceivedText } from './VncClipboard'
 import { t } from './i18n'
 import './desktop.css'
 
@@ -35,6 +36,10 @@ export default function DesktopPane(props: Props) {
   const [viewOnly, protect] = useState(false)
   const [size, setSize] = useState('')
   const rfb = useRef<RFB>()
+  const vnc = useRef<VncChannel>()
+  const directVnc = useRef(!tab.credentials?.tunnelId).current
+  const latest = useRef<ReceivedText>({})
+  const [clipboard, showClipboard] = useState<ReceivedText>()
   const vncSecrets = useRef<Record<string, string>>({})
   function clearCredentials() {
     // noVNC retains this exact object for the lifetime of an RFB client.
@@ -68,6 +73,11 @@ export default function DesktopPane(props: Props) {
       rfb.current?.disconnect()
       rfb.current = undefined
       channel?.close()
+      if (session.type === 'vnc') {
+        vnc.current = undefined
+        latest.current = {}
+        showClipboard(undefined)
+      }
       if (session.type === 'rdp') {
         void invoke('rdp_close', { id }).catch(() => {})
         if (canvas.current) canvas.current.width = 0
@@ -142,9 +152,12 @@ export default function DesktopPane(props: Props) {
       void import('@novnc/novnc')
         .then(({ default: RFB }) => {
           if (ended) return
-          channel = new VncChannel(id, fail)
+          channel = vnc.current = new VncChannel(id, fail)
           const client = (rfb.current = new RFB(surface, channel))
           client.scaleViewport = true
+          client.addEventListener('clipboard', (event) => {
+            if (!ended && !client.viewOnly) latest.current = receiveText((event as CustomEvent).detail?.text)
+          })
           client.addEventListener('connect', () => {
             if (ended) return
             const canvas = surface.querySelector('canvas')
@@ -200,6 +213,7 @@ export default function DesktopPane(props: Props) {
   useEffect(() => {
     input.current?.setEnabled(connected && active && !viewOnly)
     if (rfb.current) {
+      if (viewOnly) latest.current = {}
       if (viewOnly || !active) screen.current?.querySelector('canvas')?.blur()
       rfb.current.viewOnly = viewOnly
       rfb.current.scaleViewport = fit
@@ -227,6 +241,15 @@ export default function DesktopPane(props: Props) {
         {connected && (
           <>
             {size && <small>{size}</small>}
+            {session.type === 'vnc' && (
+              <IconBtn
+                title={t('VNC clipboard', 'VNC-Zwischenablage')}
+                disabled={viewOnly}
+                onClick={() => showClipboard(latest.current)}
+              >
+                <Clipboard />
+              </IconBtn>
+            )}
             <IconBtn
               title={t('View only', 'Nur ansehen')}
               aria-pressed={viewOnly}
@@ -258,6 +281,18 @@ export default function DesktopPane(props: Props) {
           <X />
         </IconBtn>
       </div>
+      {session.type === 'vnc' && connected && !viewOnly && clipboard && vnc.current && (
+        <VncClipboard
+          channel={vnc.current}
+          direct={directVnc}
+          target={address(tab.profile)}
+          received={clipboard}
+          close={() => {
+            showClipboard(undefined)
+            requestAnimationFrame(() => rfb.current?.focus())
+          }}
+        />
+      )}
       <div className="panebody">
         <div className={'remote-screen ' + (fit ? 'fit' : '')} ref={screen}>
           {session.type === 'rdp' && <canvas aria-label="RDP" ref={canvas} tabIndex={0} />}
