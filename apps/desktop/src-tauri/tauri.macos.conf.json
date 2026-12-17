@@ -1,0 +1,23 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "Alpty",
+        "width": 1320,
+        "height": 840,
+        "minWidth": 900,
+        "minHeight": 610,
+        "resizable": true,
+        "backgroundColor": "#101218",
+        "center": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 16,
+          "y": 19
+        },
+        "dragDropEnabled": false
+      }
+    ]
+  }
+}

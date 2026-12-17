@@ -1,0 +1,32 @@
+.DS_Store
+node_modules/
+dist/
+target/
+**/src-tauri/gen/
+test-results/
+playwright-report/
+*.log
+.env
+.env.local
+
+# Packages, records, local data and development notes
+/release/
+*.cast
+*.mxtsessions
+*.ppk
+*.pem
+**/vault.json
+**/sessions.json
+**/snippets.json
+**/known_hosts.json
+/.kiro/
+/MASTERPLAN.md
+/docs/LLM-MASTERPLAN-BRIEFING.md
+/docs/STATUS-*.md
+/docs/security/
+/docs/ILLUSTRATION.md
+
+# Previous prototype. The application frontend now lives in apps/desktop/ui.
+/apps/desktop/src/
+/apps/desktop/index.html
+/apps/desktop/vite.config.ts

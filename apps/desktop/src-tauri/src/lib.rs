@@ -1,0 +1,605 @@
+//! Alpty — Tauri 2 backend.
+//! Owns application state and registers commands for the main window.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use tauri::ipc::Channel;
+use tauri::{Manager, State};
+
+use crate::{
+    import::ImportedSession,
+    nettools::{
+        dns_lookup as nettools_dns_lookup, netstat_list as nettools_netstat, parse_port_spec,
+        port_scan_sync, tcp_ping_sync, traceroute as nettools_traceroute,
+        whois_query as nettools_whois, DnsLookupResult, NetstatEntry, PortScanResult,
+        TcpPingResult, TracerouteHop,
+    },
+    pty::{pty_kill_impl, pty_resize_impl, pty_spawn_impl, pty_write_impl, PtyEvent, PtySession},
+    ssh::KnownHostsStore,
+    storage::ListStore,
+    vault::{Vault, VaultEntry},
+};
+
+pub mod import;
+pub mod nettools;
+pub mod pty;
+mod recording;
+mod remote;
+mod serial;
+pub mod ssh;
+mod storage;
+mod telnet;
+pub mod vault;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Domain Types
+// ─────────────────────────────────────────────────────────────────────────────
+
+fn default_auth() -> String {
+    "password".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SessionKind {
+    Ssh {
+        host: String,
+        port: u16,
+        username: String,
+        auth_kind: String,
+        vault_id: Option<String>,
+    },
+    Sftp {
+        #[serde(default = "default_auth")]
+        auth_kind: String,
+        host: String,
+        port: u16,
+        username: String,
+        vault_id: Option<String>,
+    },
+    Rdp {
+        host: String,
+        port: u16,
+        username: Option<String>,
+        vault_id: Option<String>,
+    },
+    Vnc {
+        host: String,
+        port: u16,
+    },
+    Serial {
+        port: String,
+        baud_rate: u32,
+        data_bits: u8,
+        stop_bits: String,
+        parity: String,
+        flow_control: Option<String>,
+    },
+    LocalShell,
+    X11 {
+        host: String,
+        port: u16,
+        username: String,
+    },
+    Telnet {
+        host: String,
+        port: u16,
+    },
+    Mosh {
+        host: String,
+        username: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(deny_unknown_fields)]
+pub struct SessionProfile {
+    pub id: String,
+    pub name: String,
+    pub folder: Option<String>,
+    pub icon_nr: i32,
+    pub tags: Vec<String>,
+    pub session: SessionKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Snippet {
+    pub id: String,
+    pub name: String,
+    pub folder: Option<String>,
+    pub content: String,
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// App State
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub struct AppState {
+    // parking_lot Mutexes — never hold over .await
+    pub ssh_sessions: ssh::Sessions,
+    ssh_auth: ssh::interactive::Requests,
+    pub pty_sessions: Arc<Mutex<HashMap<String, PtySession>>>,
+    serial_sessions: Arc<Mutex<HashMap<String, serial::SerialSession>>>,
+    pub vault: Arc<Mutex<Option<Vault>>>,
+    profiles: ListStore<SessionProfile>,
+    snippets: ListStore<Snippet>,
+    pub known_hosts: Arc<Mutex<KnownHostsStore>>,
+    pub app_dir: PathBuf,
+}
+
+impl AppState {
+    fn new(app_dir: PathBuf) -> Self {
+        let known_hosts_path = app_dir.join("known_hosts.json");
+        let known_hosts = KnownHostsStore::new(&known_hosts_path);
+
+        AppState {
+            ssh_sessions: ssh::Sessions::default(),
+            ssh_auth: ssh::interactive::Requests::default(),
+            pty_sessions: Arc::new(Mutex::new(HashMap::new())),
+            serial_sessions: Arc::default(),
+            vault: Arc::new(Mutex::new(None)),
+            profiles: ListStore::new(app_dir.join("sessions.json")),
+            snippets: ListStore::new(app_dir.join("snippets.json")),
+            known_hosts: Arc::new(Mutex::new(known_hosts)),
+            app_dir,
+        }
+    }
+
+    fn vault_path(&self) -> PathBuf {
+        self.app_dir.join("vault.json")
+    }
+}
+
+// Profiles and import/export
+
+#[tauri::command]
+async fn session_list(state: State<'_, AppState>) -> Result<Vec<SessionProfile>, String> {
+    state.profiles.list()
+}
+
+#[tauri::command]
+async fn session_save(state: State<'_, AppState>, profile: SessionProfile) -> Result<(), String> {
+    if profile.name.trim().is_empty() || profile.id.is_empty() {
+        return Err("Name und ID der Sitzung fehlen.".into());
+    }
+    state.profiles.update(|profiles| {
+        if let Some(existing) = profiles.iter_mut().find(|p| p.id == profile.id) {
+            *existing = profile;
+        } else {
+            profiles.push(profile);
+        }
+    })
+}
+
+#[tauri::command]
+async fn session_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state
+        .profiles
+        .update(|profiles| profiles.retain(|p| p.id != id))
+}
+
+#[tauri::command]
+async fn import_sessions(content: String, format: String) -> Result<Vec<ImportedSession>, String> {
+    import::parse(&zeroize::Zeroizing::new(content), &format)
+}
+
+#[tauri::command]
+async fn session_import_add(
+    state: State<'_, AppState>,
+    imported: Vec<ImportedSession>,
+) -> Result<usize, String> {
+    let items = imported.into_iter().map(SessionProfile::from).collect();
+    state
+        .profiles
+        .update(|profiles| import::merge(profiles, items))
+}
+
+#[tauri::command]
+async fn session_import_json(state: State<'_, AppState>, content: String) -> Result<usize, String> {
+    if content.len() > import::MAX_IMPORT_BYTES {
+        return Err("Die Datei ist größer als 16 MiB.".into());
+    }
+    let items: Vec<SessionProfile> = serde_json::from_str(content.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("Ungültige Sitzungsdatei: {e}"))?;
+    if items.iter().any(|p| p.name.trim().is_empty()) {
+        return Err("Mindestens eine Sitzung hat keinen Namen.".into());
+    }
+    state
+        .profiles
+        .update(|profiles| import::merge(profiles, items))
+}
+
+#[tauri::command]
+async fn session_export(state: State<'_, AppState>) -> Result<bool, String> {
+    let mut profiles = state.profiles.list()?;
+    profiles.iter_mut().for_each(import::strip_credentials);
+    let data = serde_json::to_vec_pretty(&profiles).map_err(|e| e.to_string())?;
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_title("Sitzungen exportieren")
+        .add_filter("JSON", &["json"])
+        .set_file_name("Alpty-Sitzungen.json")
+        .save_file()
+        .await
+    else {
+        return Ok(false);
+    };
+    if file.path().starts_with(&state.app_dir) {
+        return Err("Bitte einen Speicherort außerhalb des App-Datenordners wählen.".into());
+    }
+    storage::atomic_write(file.path(), &data).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Local terminals
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+fn pty_spawn(
+    state: State<'_, AppState>,
+    cols: u16,
+    rows: u16,
+    cwd: Option<String>,
+    on_event: Channel<PtyEvent>,
+) -> Result<String, String> {
+    pty_spawn_impl(cols, rows, cwd, on_event, Arc::clone(&state.pty_sessions))
+}
+
+#[tauri::command]
+fn pty_write(state: State<'_, AppState>, id: String, data: String) -> Result<(), String> {
+    pty_write_impl(&id, &data, &state.pty_sessions)
+}
+
+#[tauri::command]
+fn pty_resize(state: State<'_, AppState>, id: String, cols: u16, rows: u16) -> Result<(), String> {
+    pty_resize_impl(&id, cols, rows, &state.pty_sessions)
+}
+
+#[tauri::command]
+async fn pty_kill(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let sessions = state.pty_sessions.clone();
+    tokio::task::spawn_blocking(move || pty_kill_impl(&id, &sessions))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Vault commands
+
+#[tauri::command]
+fn vault_exists(state: State<'_, AppState>) -> Result<bool, String> {
+    state.vault_path().try_exists().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn vault_unlock(state: State<'_, AppState>, master_password: String) -> Result<(), String> {
+    let path = state.vault_path();
+    let shared = Arc::clone(&state.vault);
+    let password = zeroize::Zeroizing::new(master_password);
+    tokio::task::spawn_blocking(move || {
+        // Serialize unlock, create and lock while keeping Argon2 off the UI thread.
+        let mut guard = shared.lock();
+        let vault = if path.try_exists().map_err(|e| e.to_string())? {
+            Vault::unlock(&path, &password)
+        } else {
+            Vault::create(&path, &password)
+        };
+        *guard = Some(vault.map_err(|e| e.to_string())?);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn vault_lock(state: State<'_, AppState>) {
+    *state.vault.lock() = None;
+}
+
+#[tauri::command]
+fn vault_is_unlocked(state: State<'_, AppState>) -> bool {
+    state.vault.lock().is_some()
+}
+
+#[tauri::command]
+fn vault_entry_list(state: State<'_, AppState>) -> Result<Vec<vault::EntryInfo>, String> {
+    let guard = state.vault.lock();
+    Ok(guard.as_ref().ok_or("Tresor ist gesperrt.")?.list())
+}
+
+#[tauri::command]
+async fn vault_entry_save(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    label: String,
+    kind: String,
+    username: Option<String>,
+    secret: String,
+) -> Result<String, String> {
+    let entry = VaultEntry {
+        id: id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        label,
+        kind,
+        username,
+        secret,
+        public_key: None,
+    };
+    let mut guard = state.vault.lock();
+    let vault = guard.as_mut().ok_or("Tresor ist gesperrt.")?;
+    vault.put(entry).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn vault_entry_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut guard = state.vault.lock();
+    let vault = guard.as_mut().ok_or("Tresor ist gesperrt.")?;
+    vault.remove(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn vault_import_key(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    label: String,
+    username: Option<String>,
+    passphrase: Option<String>,
+) -> Result<Option<String>, String> {
+    let phrase = zeroize::Zeroizing::new(passphrase.unwrap_or_default());
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_title("Privaten SSH-Schlüssel importieren")
+        .pick_file()
+        .await
+    else {
+        return Ok(None);
+    };
+    // Only Rust receives the selected path and the key material.
+    let path = file.path().to_owned();
+    let entry = tokio::task::spawn_blocking(move || {
+        VaultEntry::import_key(&path, id, label, username, &phrase)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    let mut guard = state.vault.lock();
+    let vault = guard.as_mut().ok_or("Tresor ist gesperrt.")?;
+    vault.put(entry).map(Some).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn vault_generate_key(
+    state: State<'_, AppState>,
+    label: String,
+    username: Option<String>,
+) -> Result<vault::GeneratedKey, String> {
+    let mut guard = state.vault.lock();
+    let vault = guard.as_mut().ok_or("Tresor ist gesperrt.")?;
+    vault
+        .generate_key(label, username)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn vault_public_key(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    let guard = state.vault.lock();
+    let vault = guard.as_ref().ok_or("Tresor ist gesperrt.")?;
+    vault.public_key(&id).map_err(|e| e.to_string())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Snippet Commands (4)
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+async fn snippet_list(state: State<'_, AppState>) -> Result<Vec<Snippet>, String> {
+    state.snippets.list()
+}
+
+#[tauri::command]
+async fn snippet_save(state: State<'_, AppState>, snippet: Snippet) -> Result<(), String> {
+    if snippet.name.trim().is_empty() || snippet.id.is_empty() || snippet.content.is_empty() {
+        return Err("Bitte Name und Inhalt des Snippets angeben.".into());
+    }
+    state.snippets.update(|snippets| {
+        if let Some(existing) = snippets.iter_mut().find(|s| s.id == snippet.id) {
+            *existing = snippet;
+        } else {
+            snippets.push(snippet);
+        }
+    })
+}
+
+#[tauri::command]
+async fn snippet_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state
+        .snippets
+        .update(|snippets| snippets.retain(|s| s.id != id))
+}
+
+/// Send snippet text to a session. For PTY sessions, writes directly.
+#[tauri::command]
+fn snippet_send(
+    state: State<'_, AppState>,
+    session_kind: String,
+    session_id: String,
+    text: String,
+    execute: Option<bool>,
+) -> Result<(), String> {
+    let mut payload = text;
+    if execute.unwrap_or(false) && !payload.ends_with('\n') {
+        payload.push('\n');
+    }
+    match session_kind.as_str() {
+        "pty" => pty_write_impl(&session_id, &payload, &state.pty_sessions),
+        _ => Err(format!(
+            "Cannot send snippet to session kind '{session_kind}'"
+        )),
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Network Tool Commands (7)
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+async fn tcp_ping(
+    host: String,
+    port: u16,
+    attempts: Option<usize>,
+    timeout_ms: Option<u64>,
+) -> Result<TcpPingResult, String> {
+    let attempts = attempts.unwrap_or(4).clamp(1, 10);
+    let timeout_ms = timeout_ms.unwrap_or(2000).clamp(1, 5000);
+    let host = remote::host_name(&host, port)?.to_owned();
+    tokio::task::spawn_blocking(move || tcp_ping_sync(&host, port, attempts, timeout_ms))
+        .await
+        .map_err(|e| format!("Task error: {e}"))
+}
+
+#[tauri::command]
+async fn port_scan_spec(
+    host: String,
+    port_spec: String,
+    timeout_ms: Option<u64>,
+    concurrency: Option<usize>,
+) -> Result<PortScanResult, String> {
+    let ports = parse_port_spec(&port_spec);
+    if ports.is_empty() {
+        return Err("No valid ports in spec".into());
+    }
+    let timeout_ms = timeout_ms.unwrap_or(1000);
+    let concurrency = concurrency.unwrap_or(50);
+    let host_clone = host.clone();
+    tokio::task::spawn_blocking(move || {
+        port_scan_sync(&host_clone, &ports, timeout_ms, concurrency)
+    })
+    .await
+    .map_err(|e| format!("Task error: {e}"))
+}
+
+#[tauri::command]
+async fn dns_lookup(host: String, record_type: Option<String>) -> Result<DnsLookupResult, String> {
+    let rtype = record_type.unwrap_or_else(|| "A".into());
+    nettools_dns_lookup(&host, &rtype).await
+}
+
+#[tauri::command]
+async fn traceroute_cmd(host: String) -> Result<Vec<TracerouteHop>, String> {
+    nettools_traceroute(&host).await
+}
+
+#[tauri::command]
+async fn whois_cmd(query: String) -> Result<String, String> {
+    nettools_whois(&query).await
+}
+
+#[tauri::command]
+async fn netstat_cmd() -> Result<Vec<NetstatEntry>, String> {
+    nettools_netstat().await
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// App info command
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// App builder (run() entry point called from main.rs)
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    env_logger::init();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let app_dir = app
+                .path()
+                .app_data_dir()
+                .expect("Cannot resolve app data dir");
+            std::fs::create_dir_all(&app_dir).ok();
+
+            let state = AppState::new(app_dir);
+
+            app.manage(state);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            // Session profiles
+            session_list,
+            session_save,
+            session_delete,
+            import_sessions,
+            session_import_json,
+            session_export,
+            session_import_add,
+            // SSH + SFTP
+            ssh::pick_key_file,
+            ssh::ssh_connect_cmd,
+            ssh::interactive::ssh_auth_reply,
+            ssh::ssh_disconnect,
+            ssh::ssh_list,
+            ssh::ssh_write,
+            ssh::ssh_resize,
+            ssh::sftp::sftp_home,
+            ssh::sftp::sftp_list,
+            ssh::sftp::sftp_mkdir_cmd,
+            ssh::sftp::sftp_delete,
+            ssh::sftp::sftp_rename_cmd,
+            ssh::sftp::sftp_upload,
+            ssh::sftp::sftp_download,
+            // Local and remote terminals
+            pty::local_info,
+            remote::remote_pty_spawn,
+            remote::remote_desktop_open,
+            recording::recording_save,
+            pty_spawn,
+            pty_write,
+            pty_resize,
+            pty_kill,
+            // Vault
+            vault_exists,
+            vault_generate_key,
+            vault_import_key,
+            vault_public_key,
+            vault_unlock,
+            vault_lock,
+            vault_is_unlocked,
+            vault_entry_list,
+            vault_entry_save,
+            vault_entry_delete,
+            // Snippets (4)
+            snippet_list,
+            snippet_save,
+            snippet_delete,
+            snippet_send,
+            // Tunnels (3)
+            ssh::tunnel::tunnel_list,
+            ssh::tunnel::tunnel_open,
+            ssh::tunnel::tunnel_close,
+            // Network Tools (7)
+            tcp_ping,
+            port_scan_spec,
+            dns_lookup,
+            traceroute_cmd,
+            whois_cmd,
+            netstat_cmd,
+            // Serial
+            serial::serial_list_ports,
+            serial::serial_open,
+            serial::serial_write,
+            serial::serial_close,
+            // App (1)
+            app_version,
+        ])
+        .run(tauri::generate_context!())
+        .expect("Error running Alpty");
+}
