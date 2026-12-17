@@ -1,0 +1,227 @@
+.macro-library {
+  max-width: 1120px;
+}
+.macro-tools,
+.macro-entry,
+.macro-drop,
+.macro-title,
+.macro-destination label,
+.macro-choice,
+.macro-preview strong,
+.macro-step > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.macro-destination {
+  background: var(--side);
+  padding: 13px 15px;
+  gap: 18px;
+  border-block: 1px solid var(--line);
+}
+.macro-destination label {
+  flex: 1;
+  color: var(--muted);
+}
+.macro-destination select,
+.macro-dock input {
+  flex: 1;
+  min-width: 0;
+}
+.macro-search {
+  margin: 24px 0 10px;
+  color: var(--muted);
+}
+.macro-library .macro-search input[type='search']:not([type='checkbox']):not([type='range']) {
+  box-shadow: none;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  padding-inline: 2px;
+  width: 42%;
+}
+.macro-entry {
+  min-height: 53px;
+  border-bottom: 1px solid var(--line);
+  padding-inline: 4px;
+  gap: 6px;
+}
+.macro-title {
+  flex: 1;
+  justify-content: flex-start;
+  min-height: 47px;
+  text-align: left;
+}
+.macro-title svg,
+.macro-dock b,
+.macro-dock .macro-tools > svg {
+  color: var(--brand);
+}
+.macro-entry:hover,
+.macro-choice:hover {
+  background: var(--hover);
+}
+.macro-entry .btn,
+.macro-dock .btn {
+  height: 32px;
+}
+.macro-entry small {
+  margin-right: 10px;
+}
+.macro-drop {
+  width: 100%;
+  padding: 24px 10px;
+  justify-content: flex-start;
+  color: var(--body);
+  margin: 18px 0;
+  text-align: left;
+  gap: 15px;
+  border-block: 1px dashed var(--edge);
+  border-radius: 0;
+}
+.macro-drop small,
+.macro-choice small {
+  display: block;
+  margin-top: 5px;
+}
+.macro-drop:hover,
+.dropping .macro-drop {
+  color: var(--brand);
+  background: var(--active);
+  border-color: currentColor;
+}
+.macro-steps,
+.macro-preview,
+.macro-import-list {
+  max-height: 40vh;
+  overflow: auto;
+  min-width: 0;
+}
+.macro-step,
+.macro-preview li {
+  display: grid;
+  grid-template-columns: 24px 84px minmax(90px, 1fr) 40px 86px;
+  gap: 5px;
+  align-items: center;
+  padding: 6px 1px;
+  border-bottom: 1px solid var(--line);
+}
+.macro-step.captions {
+  color: var(--muted);
+  font-size: 11.5px;
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+.macro-step input[type='checkbox'] {
+  justify-self: center;
+}
+.macro-step .iconbtn {
+  min-width: 25px;
+  padding: 3px;
+}
+.macro-step > div {
+  gap: 0;
+}
+.macro-step .macro-text,
+.macro-dock input,
+.macro-preview code,
+.macro-dock code {
+  font: 12px/1.5 var(--mono);
+}
+.macro-preview {
+  margin: 0;
+  padding: 0;
+}
+.macro-preview li {
+  grid-template-columns: 24px 72px minmax(0, 1fr) 60px;
+  min-height: 38px;
+}
+.macro-preview li > span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.macro-preview strong {
+  color: var(--brand);
+  font-size: 11px;
+  gap: 5px;
+}
+.macro-preview code,
+.macro-dock code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  color: var(--text);
+  flex: 1;
+}
+.macro-import-list .macro-preview {
+  max-height: 26vh;
+}
+.macro-choice {
+  padding: 10px 4px;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+.macro-choice details {
+  flex: 1;
+  min-width: 0;
+}
+.macro-choice summary {
+  cursor: pointer;
+}
+.macro-dock {
+  padding: 11px 16px 13px;
+  border-top: 1px solid var(--edge);
+  background: var(--side);
+  display: flex;
+  flex: none;
+  gap: 8px;
+  flex-direction: column;
+  max-height: 42vh;
+  overflow: auto;
+}
+.macro-dock .macro-tools > span {
+  color: var(--muted);
+}
+.macro-dock .macro-tools > b {
+  overflow-wrap: anywhere;
+}
+.macro-dock code {
+  max-height: 18vh;
+  overflow: auto;
+}
+.macro-dock form input {
+  font-size: 13px;
+}
+.macro-tools small {
+  white-space: nowrap;
+}
+@media (max-width: 980px) {
+  .macro-destination label {
+    font-size: 0;
+    gap: 0;
+  }
+  .macro-destination select {
+    font-size: 13px;
+  }
+  .macro-entry small {
+    font-size: 11px;
+  }
+  .macro-entry .iconbtn {
+    min-width: 25px;
+    padding: 3px;
+  }
+}
+
+.macro-dock,
+.macro-library,
+.modalbody:has(.macro-preview) {
+  overflow-wrap: anywhere;
+}
+.macro-preview li code {
+  unicode-bidi: isolate;
+}

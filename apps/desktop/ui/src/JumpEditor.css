@@ -1,0 +1,30 @@
+.jump-list {
+  border-block: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.jump-list .gateway {
+  padding: 12px 0 14px 14px;
+  border-left: 2px solid var(--brand);
+  gap: 10px;
+}
+.jump-list .gateway + .gateway {
+  border-top: 1px solid var(--line);
+}
+.jump-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.jump-actions strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand);
+  margin-right: auto;
+}
+.jump-list > .jump-actions {
+  margin-top: 12px;
+  justify-content: space-between;
+}
+.jump-list .jump-actions button:focus-visible {
+  outline-offset: -1px;
+}

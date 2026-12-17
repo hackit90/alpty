@@ -22,6 +22,8 @@ export const shortcuts = {
   create: shortcut('app', 'N', 'New session', 'Neue Sitzung'),
   ssh: shortcut('app', 'J', 'New SSH session', 'Neue SSH-Sitzung', { shifted: true }),
   local: shortcut('app', 'T', 'Local terminal', 'Lokales Terminal'),
+  macros: shortcut('app', 'Y', 'Macros', 'Makros', { shifted: true }),
+  recordMacro: shortcut('terminal', 'G', 'Record macro', 'Makro aufnehmen', { shifted: true }),
   sidebar: shortcut('app', 'B', 'Toggle sidebar', 'Seitenleiste umschalten'),
   settings: shortcut('app', 'Comma', 'Settings', 'Einstellungen', { display: ',' }),
   help: shortcut('app', 'H', 'Keyboard shortcuts', 'Tastenkürzel', { shifted: true }),

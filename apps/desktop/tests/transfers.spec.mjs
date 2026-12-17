@@ -40,8 +40,16 @@ test.beforeEach(async ({ page }) => {
           case 'sftp_prepare': {
             window.prepared.push(args)
             const { selection } = args
-            const names = selection.names ?? selection.files?.map((file) => file.name) ?? window.files
-            return names.map((name) => ({ name, id: 'ticket-' + name }))
+            const names =
+              selection.names ??
+              selection.files?.map((file) => file.name) ??
+              (selection.kind === 'uploadfolder' ? ['build'] : window.files)
+            return names.map((name) => ({
+              name,
+              id: 'ticket-' + name,
+              folder: selection.kind === 'uploadfolder' || selection.folders?.includes(name),
+              parent: selection.kind === 'download' ? 'Downloads' : null,
+            }))
           }
           case 'sftp_transfer':
             window.started.push(args.id)
@@ -51,7 +59,7 @@ test.beforeEach(async ({ page }) => {
             })
           case 'sftp_transfer_cancel':
             window.cancelled.push(args.id)
-            if (args.id === window.active?.id) window.active.reject('Cancelled')
+            if (args.id === window.active?.id) window.active.reject(window.cancelReason ?? 'Cancelled')
             return
           case 'sftp_transfer_chunk':
             window.chunks.push({
@@ -238,4 +246,101 @@ test('a late upload completion never supersedes a pending folder change', async 
   await page.evaluate(() => window.openDocs())
   await expect(page.getByLabel('Path', { exact: true })).toHaveValue('/home/alice/docs')
   expect(await page.evaluate(() => window.listings)).toEqual(['/home/alice', '/home/alice/docs'])
+})
+
+test('folder picker requires explicit approval and never sends a local path', async ({ page }) => {
+  const choose = page.getByRole('button', { name: 'Upload folder', exact: true })
+  await choose.click()
+  const review = page.getByRole('dialog', { name: 'Confirm folder upload' })
+  for (const text of ['build', 'alice@target.example', '/home/alice', 'hidden files'])
+    await expect(review).toContainText(text)
+  await expect(review.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect.poll(() => page.evaluate(() => window.cancelled)).toEqual(['ticket-build'])
+  expect(await started(page)).toEqual([])
+  expect(await page.evaluate(() => window.prepared)).toEqual([
+    { sshId: 'sftp-1', path: '/home/alice', selection: { kind: 'uploadfolder' } },
+  ])
+  await choose.click()
+  await review.getByRole('button', { name: 'Upload (1)' }).click()
+  await expect.poll(() => started(page)).toEqual(['ticket-build'])
+  await page.evaluate(() =>
+    window.active.onProgress.onmessage({
+      bytes: 0,
+      total: null,
+      request: 0,
+      tree: { items: 2, count: null, path: 'build/sub' },
+    }),
+  )
+  await expect(row(page, 'build')).toContainText('Scanning')
+  await page.evaluate(() =>
+    window.active.onProgress.onmessage({
+      bytes: 512,
+      total: 1024,
+      request: 0,
+      tree: { items: 2, count: 4, path: 'sub/file.txt' },
+    }),
+  )
+  await expect(row(page, 'build')).toContainText('50%')
+  await expect(row(page, 'build')).toContainText('2 / 4')
+  await expect(row(page, 'build')).toContainText('sub/file.txt')
+  await page.getByTitle('Cancel build').click()
+  await expect(row(page, 'build')).toContainText('Cancelled')
+  await expect(page.locator('[data-transferring=true]')).toHaveCount(0)
+})
+test('mixed download preserves a single folder picker and separates folder children from files', async ({
+  page,
+}) => {
+  await page.getByLabel('Select docs', { exact: true }).check()
+  await page.getByLabel('Select one.txt', { exact: true }).check()
+  await page.getByTitle('Download selected').click()
+  const review = page.getByRole('dialog', { name: 'Confirm folder download' })
+  for (const text of ['Downloads', 'target.example', '/home/alice', 'docs', 'one.txt'])
+    await expect(review).toContainText(text)
+  expect(await page.evaluate(() => window.prepared)).toEqual([
+    {
+      sshId: 'sftp-1',
+      path: '/home/alice',
+      selection: { kind: 'download', names: ['docs', 'one.txt'], folders: ['docs'] },
+    },
+  ])
+  await review.getByRole('button', { name: 'Download (2)' }).click()
+  await expect.poll(() => started(page)).toEqual(['ticket-docs'])
+  await page.evaluate(() => window.active.reject('Folder already exists.'))
+  await expect(row(page, 'docs').getByRole('alert')).toContainText('already exists')
+  await expect(row(page, 'one.txt')).toContainText('25%')
+  await complete(page)
+  await expect(row(page, 'one.txt')).toContainText('512 B')
+})
+test('an unrelated active transfer cannot start a folder awaiting approval, disconnect releases it', async ({
+  page,
+}) => {
+  await page.getByTitle('Download one.txt').click()
+  await expect(row(page, 'one.txt')).toContainText('25%')
+  await page.getByTitle('Download folder', { exact: true }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await complete(page)
+  await expect(row(page, 'one.txt')).toContainText('512 B')
+  expect(await started(page)).toEqual(['ticket-one.txt'])
+  await page.evaluate(() =>
+    window.connection.onmessage({ event: 'error', data: { message: 'SSH transport: disconnected' } }),
+  )
+  await expect.poll(() => page.evaluate(() => window.cancelled)).toEqual(['ticket-docs'])
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('cancelling a folder preserves native partial-transfer warnings', async ({ page }) => {
+  await page.evaluate(
+    () => (window.cancelReason = 'Upload incomplete. Check partial files in /home/alice/build'),
+  )
+  await page.getByTitle('Upload folder', { exact: true }).click()
+  const review = page.getByRole('dialog')
+  await expect(review).toContainText('server keeps the partial folder')
+  await review.getByRole('button', { name: 'Upload (1)' }).click()
+  await expect.poll(() => started(page)).toEqual(['ticket-build'])
+  await page.getByTitle('Cancel build').click()
+  await expect(row(page, 'build')).toContainText('Cancelled')
+  await expect(row(page, 'build').getByRole('alert')).toContainText(
+    'Check partial files in /home/alice/build',
+  )
 })

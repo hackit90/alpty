@@ -1,0 +1,19 @@
+{
+  "format": "alpine-ty/macros",
+  "version": 1,
+  "macros": [
+    {
+      "name": "Show working directory",
+      "steps": [
+        { "delayMs": 0, "text": "pwd", "enter": true }
+      ]
+    },
+    {
+      "name": "Prepare greeting",
+      "steps": [
+        { "delayMs": 0, "text": "echo ", "enter": false },
+        { "delayMs": 500, "text": "hello", "enter": false }
+      ]
+    }
+  ]
+}

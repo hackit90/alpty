@@ -8,6 +8,8 @@ import {
   File,
   Folder,
   FolderPlus,
+  FolderDown,
+  FolderUp,
   Home,
   Pencil,
   Terminal,
@@ -98,7 +100,7 @@ function Browser({
       if (request !== serial.current) return
       if (p !== path) setFilter('')
       if (p !== path) select([])
-      else select((old) => old.filter((path) => items.some((item) => item.path === path && !item.is_dir)))
+      else select((old) => old.filter((path) => items.some((item) => item.path === path)))
       setPath(p)
       if (!background) setInput(p)
       setEntries(items)
@@ -148,7 +150,7 @@ function Browser({
     })
   return (
     <aside hidden={hidden} {...transfers.dropProps} className={'files ' + (standalone ? 'solo' : '')}>
-      <div className="filebar">
+      <div className="filebar transfer-toolbar">
         <b>SFTP</b>
         {busy && <Busy />}
         <div className="grow" />
@@ -193,6 +195,13 @@ function Browser({
           onClick={transfers.upload}
         >
           <Upload />
+        </IconBtn>
+        <IconBtn
+          title={t('Upload folder', 'Ordner hochladen')}
+          disabled={!path || busy || transfers.picking}
+          onClick={transfers.uploadFolder}
+        >
+          <FolderUp />
         </IconBtn>
       </div>
       <form
@@ -242,20 +251,14 @@ function Browser({
       <div className="filelist">
         {shown.map((item) => (
           <div className="file" key={item.name}>
-            {item.is_dir ? (
-              <span className="checkspace" />
-            ) : (
-              <input
-                type="checkbox"
-                aria-label={t('Select ', 'Auswählen · ') + item.name}
-                checked={selected.includes(item.path)}
-                onChange={(e) =>
-                  select(
-                    e.target.checked ? [...selected, item.path] : selected.filter((p) => p !== item.path),
-                  )
-                }
-              />
-            )}
+            <input
+              type="checkbox"
+              aria-label={t('Select ', 'Auswählen · ') + item.name}
+              checked={selected.includes(item.path)}
+              onChange={(e) =>
+                select(e.target.checked ? [...selected, item.path] : selected.filter((p) => p !== item.path))
+              }
+            />
             <button
               className="filelink"
               disabled={busy || (!item.is_dir && transfers.picking)}
@@ -280,8 +283,16 @@ function Browser({
                 </small>
               </>
             )}
-            {item.is_dir && standalone && <span className="file-spacer" />}
-            {!item.is_dir && (
+            {item.is_dir && standalone && <span className="file-spacer folder" />}
+            {item.is_dir ? (
+              <IconBtn
+                title={t('Download folder', 'Ordner herunterladen')}
+                disabled={busy || transfers.picking}
+                onClick={() => transfers.download([item])}
+              >
+                <FolderDown />
+              </IconBtn>
+            ) : (
               <>
                 <IconBtn
                   title={t('Edit file', 'Datei bearbeiten')}

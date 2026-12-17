@@ -27,7 +27,7 @@ const NAWS: u8 = 31;
 const DEADLINE: Duration = Duration::from_secs(12);
 
 pub enum Input {
-    Text(String),
+    Text(crate::macro_io::Input),
     Resize(PtySize),
 }
 
@@ -205,11 +205,7 @@ async fn stream(
             }
             input = keys.recv() => match input {
                 None => break,
-                Some(Input::Text(s)) => {
-                    // Keyboard input is UTF-8, so it cannot contain a raw IAC.
-                    let lines = s.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
-                    reply.extend_from_slice(lines.as_bytes());
-                }
+                Some(Input::Text(input)) => input.telnet(&mut socket,DEADLINE).await?,
                 Some(Input::Resize(size)) => parser.resize(size, &mut reply),
             }
         }

@@ -1,0 +1,655 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronRight,
+  CornerDownLeft,
+  Download,
+  FileUp,
+  FolderOpen,
+  MousePointerClick,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+  Video,
+} from 'lucide-react'
+import { invoke, type Connection } from './api'
+import { Busy, IconBtn, Modal, Notice, PageHead, useTask } from './common'
+import { t, uiError } from './i18n'
+import { address, tabTitle } from './profiles'
+import {
+  parseFile,
+  validation,
+  maxBytes,
+  maxSteps,
+  type Candidate,
+  type Macro,
+  type Definition,
+  type Step,
+} from './macroFormat'
+import { jumpHosts, jumpAddress } from './jump'
+import './Macros.css'
+
+const fresh = (): Step => ({ text: '', enter: true, delayMs: 0 })
+export const emptyMacro = (): Macro => ({ name: '', steps: [fresh()], id: crypto.randomUUID() })
+export function labelFor(tab: Connection) {
+  const via = jumpHosts(tab.profile.gateway).map(jumpAddress)
+  return tabTitle(tab) + ' · ' + address(tab.profile) + (via.length ? ' via ' + via.join(' → ') : '')
+}
+export type Target = { tab: string; backend: string; label: string }
+export type Operation = { target: Target; play?: { item: Macro; manual: boolean } }
+const brief = (value: Definition) =>
+  value.steps.length +
+  (value.steps.length === 1 ? t(' step', ' Schritt') : t(' steps', ' Schritte')) +
+  ' · ' +
+  Number((value.steps.reduce((sum, s) => sum + (s.delayMs || 0), 0) / 1000).toFixed(3)) +
+  ' s'
+const storeWarning = () =>
+  t(
+    'Saved macros are local, unencrypted text. Keep passwords and tokens out of them.',
+    'Gespeicherte Makros liegen lokal im Klartext. Verwende keine Passwörter oder Tokens.',
+  )
+const commit = (additions: Macro[], previous?: Macro) =>
+  invoke<Macro[]>('macro_commit', { additions, previous: previous ?? null })
+const targetOf = (tab: Connection): Target => ({ tab: tab.id, backend: tab.backendId!, label: labelFor(tab) })
+
+function Preview({ item }: { item: Definition }) {
+  return (
+    <ol className="macro-preview">
+      {item.steps.map((s, i) => (
+        <li key={i}>
+          <span>{i + 1}</span>
+          <small>{s.delayMs ? s.delayMs + ' ms' : '—'}</small>
+          <code dir="ltr">{s.text}</code>
+          {s.enter && (
+            <strong>
+              <CornerDownLeft size={14} />
+              Enter
+            </strong>
+          )}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+export function MacroEditor({
+  initial,
+  previous,
+  saved,
+  close,
+  recorded = false,
+}: {
+  initial: Macro
+  previous?: Macro
+  recorded?: boolean
+  saved: (items: Macro[]) => void
+  close: () => void
+}) {
+  const [item, setItem] = useState(initial)
+  const [discard, confirmDiscard] = useState(false)
+  const { run, error, busy } = useTask()
+  const modified = recorded || JSON.stringify(initial) !== JSON.stringify(item)
+  const issue = validation(item)
+  const exit = () => {
+    if (busy) return
+    if (discard) confirmDiscard(false)
+    else if (modified) confirmDiscard(true)
+    else close()
+  }
+  const change = (steps: Step[]) => setItem({ ...item, steps })
+  const patch = (index: number, p: Partial<Step>) =>
+    change(item.steps.map((step, i) => (index === i ? { ...step, ...p } : step)))
+  function move(i: number, delta: number) {
+    const updated = [...item.steps]
+    updated.splice(i + delta, 0, ...updated.splice(i, 1))
+    change(updated)
+  }
+  const list = useRef<HTMLDivElement>(null)
+  function add() {
+    change([...item.steps, fresh()])
+    requestAnimationFrame(() =>
+      list.current?.querySelector<HTMLInputElement>('.macro-step:last-child .macro-text')?.focus(),
+    )
+  }
+  return (
+    <Modal
+      wide
+      title={
+        recorded
+          ? t('Review recording', 'Aufnahme prüfen')
+          : previous
+            ? t('Edit macro', 'Makro bearbeiten')
+            : t('New macro', 'Neues Makro')
+      }
+      close={exit}
+    >
+      <div className="stack" data-macro-draft={modified || undefined}>
+        {discard ? (
+          <>
+            <p>{t('Discard your unsaved macro changes?', 'Ungespeicherte Änderungen am Makro verwerfen?')}</p>
+            <div className="bottom">
+              <button className="btn" autoFocus onClick={() => confirmDiscard(false)}>
+                {t('Keep editing', 'Weiter bearbeiten')}
+              </button>
+              <button className="btn redbtn" onClick={close}>
+                {t('Discard', 'Verwerfen')}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <label>
+              {t('Macro name', 'Makroname')}
+              <input
+                data-focus=""
+                value={item.name}
+                maxLength={80}
+                placeholder={t('e.g. Check workspace', 'z. B. Arbeitsordner prüfen')}
+                autoComplete="off"
+                onChange={(e) => setItem({ ...item, name: e.target.value })}
+              />
+            </label>
+            <div ref={list} className="macro-steps">
+              <div className="macro-step captions">
+                <span>#</span>
+                <span>{t('Wait (ms)', 'Pause (ms)')}</span>
+                <span>{t('Text to send', 'Zu sendender Text')}</span>
+                <span>Enter</span>
+              </div>
+              {item.steps.map((s, i) => (
+                <div key={i} className="macro-step">
+                  <small>{i + 1}</small>
+                  <input
+                    type="number"
+                    aria-label={t('Wait before step ', 'Pause vor Schritt ') + (i + 1)}
+                    min={0}
+                    max={60000}
+                    value={Number.isNaN(s.delayMs) ? '' : s.delayMs}
+                    onChange={(e) => patch(i, { delayMs: e.target.valueAsNumber })}
+                  />
+                  <input
+                    className="macro-text"
+                    aria-label={t('Step ', 'Schritt ') + (i + 1)}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    autoComplete="off"
+                    value={s.text}
+                    onPaste={(e) => {
+                      if (/[\r\n]/.test(e.clipboardData.getData('text/plain'))) {
+                        e.preventDefault()
+                        e.currentTarget.setCustomValidity(
+                          t('Paste one line per step.', 'Füge pro Schritt nur eine Zeile ein.'),
+                        )
+                        e.currentTarget.reportValidity()
+                      }
+                    }}
+                    onChange={(e) => {
+                      e.target.setCustomValidity('')
+                      patch(i, { text: e.target.value })
+                    }}
+                  />
+                  <input
+                    type="checkbox"
+                    aria-label={'Enter ' + (i + 1)}
+                    checked={s.enter}
+                    onChange={(e) => patch(i, { enter: e.target.checked })}
+                  />
+                  <div>
+                    <IconBtn title={t('Move up', 'Nach oben')} disabled={!i} onClick={() => move(i, -1)}>
+                      <ArrowUp />
+                    </IconBtn>
+                    <IconBtn
+                      title={t('Move down', 'Nach unten')}
+                      disabled={i === item.steps.length - 1}
+                      onClick={() => move(i, 1)}
+                    >
+                      <ArrowDown />
+                    </IconBtn>
+                    <IconBtn
+                      title={t('Remove step', 'Schritt entfernen')}
+                      disabled={item.steps.length === 1}
+                      onClick={() => change(item.steps.filter((_, j) => i !== j))}
+                    >
+                      <Trash2 />
+                    </IconBtn>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="macro-tools">
+              <button className="textbutton" onClick={add} disabled={item.steps.length >= maxSteps}>
+                <Plus />
+                {t('Add step', 'Schritt hinzufügen')}
+              </button>
+              <div className="grow" />
+              <small>{brief(item)}</small>
+            </div>
+            <p>{storeWarning()}</p>
+            <Notice>{error || (item.name && issue)}</Notice>
+            <div className="bottom">
+              <button className="btn" onClick={exit} disabled={busy}>
+                {t('Cancel', 'Abbrechen')}
+              </button>
+              <button
+                className="btn primary"
+                disabled={!!issue || busy}
+                onClick={() => run(async () => saved(await commit([item], previous)))}
+              >
+                <Check />
+                {t('Save macro', 'Makro speichern')}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+function ImportRow({ item }: { item: Definition }) {
+  const [expanded, expand] = useState(false)
+  return (
+    <details onToggle={(e) => expand(e.currentTarget.open)}>
+      <summary>
+        {item.name} <small>{brief(item)}</small>
+      </summary>
+      {expanded && <Preview item={item} />}
+    </details>
+  )
+}
+
+type ImportData = { filename: string; rows: Candidate[] }
+function ImportPreview({
+  data,
+  items,
+  close,
+  saved,
+}: {
+  data: ImportData
+  items: Macro[]
+  close: () => void
+  saved: (items: Macro[]) => void
+}) {
+  const [checked, setChecked] = useState<number[]>([])
+  const { busy, run, error } = useTask()
+  // Display the exact names the user will save, including collision suffixes.
+  const taken = new Set(items.map((i) => i.name.toLowerCase()))
+  const entries = data.rows.map((r) => {
+    if (!r.value) return r
+    let name = r.value.name,
+      n = 1
+    while (taken.has(name.toLowerCase()))
+      name = Array.from(r.value.name).slice(0, 72).join('') + ' (' + ++n + ')'
+    taken.add(name.toLowerCase())
+    return { ...r, name, value: { ...r.value, name } }
+  })
+  const good = entries.flatMap((r, i) => (r.value ? [i] : []))
+  return (
+    <Modal
+      wide
+      title={t('Review macro import', 'Makroimport prüfen')}
+      close={() => {
+        if (!busy) close()
+      }}
+    >
+      <div className="stack">
+        <strong className="truncate">{data.filename}</strong>
+        <p>
+          {t(
+            'Expand each entry to inspect its steps. Importing never runs a macro. Conflicting names receive a number.',
+            'Öffne die Einträge, um die Schritte zu prüfen. Der Import führt nichts aus. Doppelte Namen erhalten eine Nummer.',
+          )}
+        </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={!good.length}
+            checked={!!good.length && checked.length === good.length}
+            onChange={(e) => setChecked(e.target.checked ? good : [])}
+          />
+          {t('Select supported macros', 'Unterstützte Makros auswählen')} ({good.length}/{entries.length})
+        </label>
+        <div className="macro-import-list">
+          {entries.map((r, i) => (
+            <div className="macro-choice" key={i}>
+              <input
+                type="checkbox"
+                aria-label={r.name}
+                disabled={!r.value}
+                checked={checked.includes(i)}
+                onChange={(e) =>
+                  setChecked(e.target.checked ? [...checked, i] : checked.filter((row) => row !== i))
+                }
+              />
+              {r.value ? (
+                <ImportRow item={r.value} />
+              ) : (
+                <div>
+                  {r.name}
+                  <small>{r.problem}</small>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        <small>{storeWarning()}</small>
+        <Notice>
+          {error ||
+            (items.length + checked.length > 256
+              ? t('The library holds up to 256 macros.', 'Die Bibliothek fasst bis zu 256 Makros.')
+              : '')}
+        </Notice>
+        <div className="bottom">
+          <button className="btn" disabled={busy} onClick={close}>
+            {t('Cancel', 'Abbrechen')}
+          </button>
+          <button
+            className="btn primary"
+            disabled={!checked.length || busy || items.length + checked.length > 256}
+            onClick={() =>
+              run(async () => {
+                const selected = entries.flatMap((r, i) =>
+                  checked.includes(i) && r.value ? [{ ...r.value, id: crypto.randomUUID() }] : [],
+                )
+                saved(await commit(selected))
+              })
+            }
+          >
+            {t('Import selected', 'Auswahl importieren')} ({checked.length})
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+type Props = {
+  tabs: Connection[]
+  active: string
+  start: (op: Operation) => void
+  notify: (s: string) => void
+}
+export default function Macros({ tabs, active, start, notify }: Props) {
+  const [items, setItems] = useState<Macro[]>([])
+  const [editing, setEditing] = useState<{ item: Macro; previous?: Macro }>()
+  const [remove, setRemove] = useState<Macro>()
+  const [review, setReview] = useState<{ item: Macro; target: Target }>()
+  const [manual, manualMode] = useState(true)
+  const [upload, setUpload] = useState<ImportData>()
+  const [query, search] = useState('')
+  const [drag, dragging] = useState(false)
+  const [chosen, choose] = useState(active)
+  const tab = tabs.find((t) => t.id === chosen)
+  const ready = tab && review && tab.backendId === review.target.backend && tab.id === review.target.tab
+  const { busy, run, error, setError } = useTask()
+  const file = useRef<HTMLInputElement>(null)
+  const load = () => run(async () => setItems((await invoke<Macro[]>('macro_list')) ?? []))
+  useEffect(() => {
+    void load()
+  }, [])
+  const filtered = items.filter((i) => i.name.toLowerCase().includes(query.trim().toLowerCase()))
+  function saved(next: Macro[]) {
+    setEditing(undefined)
+    setUpload(undefined)
+    setRemove(undefined)
+    setError('')
+    setItems(next)
+    notify(t('Macro library updated.', 'Makrobibliothek aktualisiert.'))
+  }
+  function read(files: File[]) {
+    if (!files.length) return
+    run(async () => {
+      const f = files[0]
+      if (files.length !== 1 || f.size > maxBytes)
+        throw uiError('Choose one macro file up to 24 MiB.', 'Wähle eine Makrodatei bis 24 MiB.')
+      if (!/\.(json|ini|mxtmacros)$/i.test(f.name))
+        throw uiError(
+          'Choose a .json, .mxtmacros or .ini file.',
+          'Wähle eine .json-, .mxtmacros- oder .ini-Datei.',
+        )
+      if (!/\.json$/i.test(f.name) && f.size > 4 * 1024 * 1024)
+        throw uiError(
+          'MobaXterm files must be at most 4 MiB.',
+          'MobaXterm-Dateien dürfen maximal 4 MiB groß sein.',
+        )
+      const rows = parseFile(f.name, new Uint8Array(await f.arrayBuffer()))
+      setUpload({ filename: f.name, rows })
+    })
+  }
+  function download(entries: Macro[]) {
+    run(async () => {
+      if (await invoke<boolean>('macro_export', { items: entries }))
+        notify(t('Macros exported.', 'Makros exportiert.'))
+    })
+  }
+  return (
+    <div
+      className={'page macro-library' + (drag ? ' dropping' : '')}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          dragging(true)
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) dragging(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        dragging(false)
+        if (!document.querySelector('dialog[open]')) read(Array.from(e.dataTransfer.files))
+      }}
+    >
+      <PageHead title={t('Macros', 'Makros')}>
+        {busy && <Busy />}
+        <input
+          hidden
+          type="file"
+          ref={file}
+          accept=".json,.mxtmacros,.ini"
+          onChange={(e) => {
+            read(Array.from(e.target.files || []))
+            e.target.value = ''
+          }}
+        />
+        <button className="btn" disabled={busy} onClick={() => file.current?.click()}>
+          <FileUp />
+          {t('Import macros', 'Makros importieren')}
+        </button>
+        <button className="btn primary" disabled={busy} onClick={() => setEditing({ item: emptyMacro() })}>
+          <Plus />
+          {t('New macro', 'Neues Makro')}
+        </button>
+      </PageHead>
+      <div className="macro-tools macro-destination">
+        <label>
+          {t('Terminal', 'Terminal')}
+          <select
+            aria-label={t('Target terminal', 'Zielterminal')}
+            value={tab ? chosen : ''}
+            onChange={(e) => choose(e.target.value)}
+          >
+            <option value="">
+              {tabs.length
+                ? t('Choose a terminal', 'Terminal auswählen')
+                : t('Open a terminal to record or run', 'Öffne zum Aufnehmen oder Ausführen ein Terminal')}
+            </option>
+            {tabs.map((c) => (
+              <option key={c.id} value={c.id}>
+                {labelFor(c)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className="btn" onClick={() => tab && start({ target: targetOf(tab) })} disabled={!tab}>
+          <Video />
+          {t('Record macro', 'Makro aufnehmen')}
+        </button>
+      </div>
+      <div className="macro-tools macro-search">
+        <Search size={16} />
+        <input
+          type="search"
+          aria-label={t('Find macros', 'Makros suchen')}
+          placeholder={t('Find macros', 'Makros suchen')}
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        <div className="grow" />
+        <IconBtn title={t('Reload macros', 'Makros neu laden')} onClick={load} disabled={busy}>
+          <FolderOpen />
+        </IconBtn>
+        <button className="textbutton" onClick={() => download(items)} disabled={busy || !items.length}>
+          <Download />
+          {t('Export all', 'Alle exportieren')}
+        </button>
+      </div>
+      {!remove && <Notice>{error}</Notice>}
+      <div className="macro-list">
+        {filtered.map((item) => (
+          <div className="macro-entry" key={item.id}>
+            <button onClick={() => setEditing({ item, previous: item })} className="macro-title">
+              <ChevronRight size={15} />
+              <span className="truncate">{item.name}</span>
+            </button>
+            <small>{brief(item)}</small>
+            <IconBtn
+              title={t('Edit macro', 'Makro bearbeiten')}
+              onClick={() => setEditing({ item, previous: item })}
+            >
+              <Pencil />
+            </IconBtn>
+            <IconBtn
+              disabled={busy}
+              title={t('Export macro', 'Makro exportieren')}
+              onClick={() => download([item])}
+            >
+              <Download />
+            </IconBtn>
+            <IconBtn
+              title={t('Delete macro', 'Makro löschen')}
+              onClick={() => {
+                setError('')
+                setRemove(item)
+              }}
+            >
+              <Trash2 />
+            </IconBtn>
+            <button
+              className="btn"
+              disabled={!tab}
+              onClick={() => {
+                if (tab) {
+                  manualMode(true)
+                  setReview({ item, target: targetOf(tab) })
+                }
+              }}
+            >
+              <Play />
+              {t('Run', 'Starten')}
+            </button>
+          </div>
+        ))}
+        {!filtered.length && !!query && <p>{t('No matching macros.', 'Keine passenden Makros.')}</p>}
+      </div>
+      <button className="macro-drop" onClick={() => file.current?.click()} disabled={busy}>
+        <FileUp size={22} />
+        <span>
+          {t('Drop a macro file here or browse', 'Makrodatei hier ablegen oder auswählen')}
+          <small>Alpine Ty JSON · MobaXterm .mxtmacros · .ini [Macros]</small>
+        </span>
+      </button>
+      <small>{storeWarning()}</small>
+      {editing && (
+        <MacroEditor
+          initial={editing.item}
+          previous={editing.previous}
+          close={() => setEditing(undefined)}
+          saved={saved}
+        />
+      )}
+      {upload && (
+        <ImportPreview data={upload} items={items} close={() => setUpload(undefined)} saved={saved} />
+      )}
+      {remove && (
+        <Modal
+          title={t('Delete macro?', 'Makro löschen?')}
+          close={() => {
+            if (!busy) setRemove(undefined)
+          }}
+        >
+          <div className="stack">
+            <strong>{remove.name}</strong>
+            <Notice>{error}</Notice>
+            <div className="bottom">
+              <button className="btn" onClick={() => setRemove(undefined)} disabled={busy}>
+                {t('Cancel', 'Abbrechen')}
+              </button>
+              <button
+                className="btn redbtn"
+                disabled={busy}
+                onClick={() => run(async () => saved(await commit([], remove)))}
+              >
+                {t('Delete', 'Löschen')}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {review && (
+        <Modal wide title={t('Review macro', 'Makro prüfen')} close={() => setReview(undefined)}>
+          <div className="stack">
+            <strong>
+              {review.item.name} → {review.target.label}
+            </strong>
+            <Preview item={review.item} />
+            <label className="check">
+              <input type="checkbox" checked={manual} onChange={(e) => manualMode(e.target.checked)} />
+              <MousePointerClick size={16} />
+              {t('Confirm each step', 'Jeden Schritt bestätigen')}
+            </label>
+            <p>
+              {manual
+                ? t(
+                    'Send one step at a time. Delays are skipped.',
+                    'Sende jeden Schritt einzeln. Pausen werden übersprungen.',
+                  )
+                : t(
+                    'Timed playback does not wait for a shell prompt. Commands may execute immediately.',
+                    'Zeitgesteuerte Wiedergabe wartet nicht auf die Shell. Befehle können sofort ausgeführt werden.',
+                  )}
+            </p>
+            {!ready && (
+              <Notice>
+                {t(
+                  'The connection changed. Select the terminal again.',
+                  'Die Verbindung hat sich geändert. Wähle das Terminal erneut.',
+                )}
+              </Notice>
+            )}
+            <div className="bottom">
+              <button className="btn" onClick={() => setReview(undefined)}>
+                {t('Cancel', 'Abbrechen')}
+              </button>
+              <button
+                className={'btn ' + (manual ? 'primary' : 'redbtn')}
+                disabled={!ready}
+                onClick={() => start({ target: review.target, play: { item: review.item, manual } })}
+              >
+                {manual ? <MousePointerClick /> : <Play />}
+                {manual
+                  ? t('Start step by step', 'Schrittweise starten')
+                  : t('Run timed macro', 'Zeitgesteuert starten')}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}

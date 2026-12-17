@@ -1,4 +1,4 @@
-//! Two independent SSH servers. The fake gateway can resolve one test-only
+//! Independent SSH servers. Each fake gateway can resolve one test-only
 //! name and can only forward it to our disposable local server.
 use super::*;
 use tokio::{io::copy_bidirectional, sync::watch};
@@ -8,7 +8,11 @@ const INTERNAL_HOST: &str = "internal.invalid";
 #[derive(Clone)]
 struct Gateway {
     target_port: u16,
+    user: &'static str,
+    password: &'static str,
     logins: Arc<AtomicUsize>,
+    gate: Arc<tokio::sync::Notify>,
+    hold: Arc<std::sync::atomic::AtomicBool>,
     routes: Arc<AtomicUsize>,
     stop: watch::Receiver<()>,
 }
@@ -18,7 +22,10 @@ impl server::Handler for Gateway {
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         self.logins.fetch_add(1, Ordering::SeqCst);
-        Ok(if user == "gate" && password == "gate-secret" {
+        if self.hold.load(Ordering::SeqCst) {
+            self.gate.notified().await;
+        }
+        Ok(if user == self.user && password == self.password {
             Auth::Accept
         } else {
             Auth::reject()
@@ -63,10 +70,33 @@ struct Setup {
 impl Setup {
     async fn new() -> Result<Self> {
         let (target_port, target_logins) = server().await;
+        Self::via(target_port, target_logins, "gate", "gate-secret").await
+    }
+
+    async fn outer(inner: &Self) -> Result<Self> {
+        Self::via(
+            inner.port,
+            inner.gateway.logins.clone(),
+            "edge",
+            "outer-secret",
+        )
+        .await
+    }
+
+    async fn via(
+        target_port: u16,
+        target_logins: Arc<AtomicUsize>,
+        user: &'static str,
+        password: &'static str,
+    ) -> Result<Self> {
         let (stop, receiver) = watch::channel(());
         let gateway = Gateway {
             target_port,
+            user,
+            password,
             logins: Arc::default(),
+            gate: Arc::default(),
+            hold: Arc::default(),
             routes: Arc::default(),
             stop: receiver,
         };
@@ -329,5 +359,246 @@ async fn gateway_vault_login_fails_closed_until_unlocked() -> Result<()> {
     assert_eq!(setup.target_logins.load(Ordering::SeqCst), 1);
     disconnect(&state.ssh_sessions, &opened.id).await;
     std::fs::remove_dir_all(state.app_dir)?;
+    Ok(())
+}
+
+struct Chain {
+    outer: Setup,
+    inner: Setup,
+}
+
+impl Chain {
+    async fn new() -> Result<Self> {
+        let inner = Setup::new().await?;
+        let outer = Setup::outer(&inner).await?;
+        Ok(Self { outer, inner })
+    }
+
+    fn jumps(&self, keys: &[String]) -> serde_json::Value {
+        serde_json::json!([
+            {"host":"127.0.0.1","port":self.outer.port,"username":"edge","password":"outer-secret","trustFingerprint":keys.first()},
+            {"host":INTERNAL_HOST,"port":self.inner.port,"username":"gate","password":"gate-secret","trustFingerprint":keys.get(1)}
+        ])
+    }
+
+    async fn login(
+        &self,
+        state: &AppState,
+        keys: &[String],
+        output: Option<Output>,
+    ) -> Result<SshConnectResult> {
+        let credentials = Credentials {
+            jump: Some(serde_json::from_value(self.jumps(keys))?),
+            ..password()
+        };
+        connect(
+            state,
+            INTERNAL_HOST,
+            self.inner.gateway.target_port,
+            "alice",
+            credentials,
+            keys.get(2).cloned(),
+            output,
+        )
+        .await
+    }
+    fn counts(&self) -> [usize; 3] {
+        [
+            &self.outer.gateway.logins,
+            &self.inner.gateway.logins,
+            &self.inner.target_logins,
+        ]
+        .map(|n| n.load(Ordering::SeqCst))
+    }
+}
+
+#[tokio::test]
+async fn multiple_hops_verify_in_order_and_recheck_each_route_prefix() -> Result<()> {
+    let state = temp_state();
+    let mut chain = Chain::new().await?;
+    let mut keys = Vec::new();
+    for hop in 0..3 {
+        let result = chain.login(&state, &keys, None).await?;
+        assert!(result.id.is_empty());
+        assert_eq!(result.host_key_status, HostKeyStatus::Unknown);
+        assert_eq!(result.trust_hop, (hop < 2).then_some(hop));
+        assert_eq!(
+            result.trust_target,
+            if hop < 2 {
+                TrustTarget::Gateway
+            } else {
+                TrustTarget::Destination
+            }
+        );
+        assert!(!keys.contains(&result.fingerprint));
+        keys.push(result.fingerprint);
+        assert!(state.ssh_sessions.lock().is_empty());
+        assert_eq!(chain.counts(), [[0, 0, 0], [1, 0, 0], [2, 1, 0]][hop]);
+    }
+    let (term, mut events) = terminal();
+    let opened = chain
+        .login(&state, &keys, Some(Output::Shell(term)))
+        .await?;
+    assert_eq!(chain.counts(), [3, 2, 1]);
+    let shell = session(&state, &opened.id).unwrap();
+    assert_eq!(shell.gateways.len(), 2);
+    let (observer, mut sftp_events) = terminal();
+    let sftp = chain
+        .login(&state, &[], Some(Output::Sftp(observer.events)))
+        .await?;
+    assert_eq!(sftp.host_key_status, HostKeyStatus::KnownOk);
+    timeout(Duration::from_secs(5),async{
+        shell.input().unwrap().lock().await.data_bytes(b"through both".to_vec()).await?;
+        assert!(matches!(events.recv().await,Some(PtyEvent::Data{data}) if data=="through both"));
+        chain.outer.stop.send(())?;
+        assert!(matches!(events.recv().await,Some(PtyEvent::Error{message}) if message.starts_with("SSH transport:")));
+        assert!(matches!(sftp_events.recv().await,Some(PtyEvent::Error{message}) if message.starts_with("SSH transport:")));
+        assert!(events.recv().await.is_none() && sftp_events.recv().await.is_none());
+        assert!(state.ssh_sessions.lock().is_empty());
+        Ok::<_,anyhow::Error>(())
+    }).await??;
+    // Behind a different outer gateway, both the same inner host key and
+    // destination must be reviewed again.
+    chain.outer = Setup::outer(&chain.inner).await?;
+    let first = chain.login(&state, &[], None).await?;
+    assert_eq!(first.trust_hop, Some(0));
+    let mut next = vec![first.fingerprint];
+    let second = chain.login(&state, &next, None).await?;
+    assert_eq!(second.trust_hop, Some(1));
+    assert_eq!(second.fingerprint, keys[1]);
+    next.push(second.fingerprint);
+    let last = chain.login(&state, &next, None).await?;
+    assert_eq!(last.trust_target, TrustTarget::Destination);
+    assert_eq!(last.host_key_status, HostKeyStatus::Unknown);
+    assert_eq!(last.fingerprint, keys[2]);
+    std::fs::remove_dir_all(state.app_dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn second_hop_key_or_login_failure_never_attempts_destination_or_retry() -> Result<()> {
+    let state = temp_state();
+    let chain = Chain::new().await?;
+    let first = chain.login(&state, &[], None).await?;
+    let mut keys = vec![first.fingerprint];
+    let second = chain.login(&state, &keys, None).await?;
+    keys.push(keys[0].clone());
+    let error = chain.login(&state, &keys, None).await.err().unwrap();
+    let message = handshake::format_error(error);
+    assert!(message.contains("2 (internal.invalid:") && !message.starts_with("SSH transport:"));
+    assert_eq!(chain.counts(), [2, 0, 0]);
+    keys[1] = second.fingerprint;
+    let mut jumps = chain.jumps(&keys);
+    jumps[1]["password"] = "invalid-inner".into();
+    let wrong = Credentials {
+        jump: Some(serde_json::from_value(jumps)?),
+        ..password()
+    };
+    let result = connect(
+        &state,
+        INTERNAL_HOST,
+        chain.inner.gateway.target_port,
+        "alice",
+        wrong,
+        None,
+        None,
+    )
+    .await;
+    let message = handshake::format_error(result.err().unwrap());
+    assert!(message.contains("2 (internal.invalid:") && !message.starts_with("SSH transport:"));
+    assert!(!message.contains("invalid-inner") && !message.contains("outer-secret"));
+    assert_eq!(chain.counts(), [3, 1, 0]);
+    let path = state.app_dir.join("known_hosts.json");
+    let mut stored = serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path)?)?;
+    let inner_key = format!(
+        "{} via {}",
+        trust::endpoint(INTERNAL_HOST, chain.inner.port),
+        trust::endpoint("127.0.0.1", chain.outer.port)
+    );
+    stored["entries"][inner_key] = "changed".into();
+    std::fs::write(path, serde_json::to_vec(&stored)?)?;
+    let message = handshake::format_error(chain.login(&state, &keys, None).await.err().unwrap());
+    assert!(message.contains("2 (internal.invalid:") && !message.starts_with("SSH transport:"));
+    assert_eq!(chain.counts(), [4, 1, 0]);
+    assert_eq!(chain.inner.gateway.routes.load(Ordering::SeqCst), 0);
+    assert!(state.ssh_sessions.lock().is_empty());
+    std::fs::remove_dir_all(state.app_dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn malformed_or_duplicate_hops_fail_before_any_connection() -> Result<()> {
+    let state = temp_state();
+    let chain = Chain::new().await?;
+    let jumps = chain.jumps(&[]);
+    let sample = jumps[0].clone();
+    assert!(serde_json::from_str::<JumpRoute<Jump>>("[]").is_err());
+    assert!(
+        serde_json::from_value::<JumpRoute<Jump>>(serde_json::json!(vec![&sample; 6])).is_err()
+    );
+    assert!(serde_json::from_value::<JumpRoute<Jump>>(serde_json::json!(vec![&sample; 5])).is_ok());
+    let mut multiple_auth = jumps.clone();
+    multiple_auth[1]["useAgent"] = true.into();
+    let mut bad_host = jumps.clone();
+    bad_host[1]["host"] = "user@host".into();
+    let mut cycle = jumps.clone();
+    cycle[1]["port"] = chain.inner.gateway.target_port.into();
+    let duplicate = serde_json::json!([sample, sample]);
+    for input in [multiple_auth, bad_host, cycle, duplicate] {
+        let credentials = Credentials {
+            jump: Some(serde_json::from_value(input)?),
+            ..password()
+        };
+        let err = connect(
+            &state,
+            INTERNAL_HOST,
+            chain.inner.gateway.target_port,
+            "alice",
+            credentials,
+            None,
+            None,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(!handshake::format_error(err).starts_with("SSH transport:"));
+    }
+    assert_eq!(chain.counts(), [0, 0, 0]);
+    assert!(!state.app_dir.join("known_hosts.json").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn close_during_gateway_auth_cancels_an_entire_trusted_route() -> Result<()> {
+    let state = temp_state();
+    let chain = Chain::new().await?;
+    let mut keys = Vec::new();
+    for _ in 0..3 {
+        keys.push(chain.login(&state, &keys, None).await?.fingerprint);
+    }
+    let mut expected = chain.counts();
+    expected[0] += 1;
+    let outer = &chain.outer.gateway;
+    outer.hold.store(true, Ordering::SeqCst);
+    let attempts = super::super::attempt::Attempts::default();
+    let ticket = attempts.reserve().unwrap();
+    let run = attempts.run(ticket, async {
+        chain
+            .login(&state, &keys, None)
+            .await
+            .map_err(|e| e.to_string())
+    });
+    let cancel = async {
+        while chain.counts()[0] < expected[0] {
+            tokio::time::sleep(Duration::from_millis(5)).await
+        }
+        attempts.cancel(ticket);
+        outer.gate.notify_one();
+    };
+    let (result, ()) = timeout(Duration::from_secs(5), async { tokio::join!(run, cancel) }).await?;
+    assert!(result.is_err());
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(chain.counts(), expected);
+    assert!(state.ssh_sessions.lock().is_empty());
     Ok(())
 }

@@ -31,7 +31,7 @@ use tauri::ipc::Response;
 use tokio::time::{sleep_until, timeout, Instant};
 use transport::Stream;
 
-fn invalid_pdu() -> Failure {
+pub(super) fn invalid_pdu() -> Failure {
     Failure::stop(ui_text(
         "Unsupported or invalid RDP data.",
         "Nicht unterstützte oder ungültige RDP-Daten.",
@@ -78,6 +78,7 @@ fn translate(db: &mut Database, events: Vec<Input>, image: &DecodedImage) -> Vec
     let mut out = Vec::with_capacity(events.len());
     for event in events {
         let op = match event {
+            Input::Tool { .. } => continue,
             Input::Move { x, y } => Operation::MouseMove(MousePosition {
                 x: x.min(image.width() - 1),
                 y: y.min(image.height() - 1),
@@ -306,15 +307,37 @@ pub(super) async fn run(
     let mut dirty: Option<Rect> = None;
     let mut pending = false;
     let mut next_frame = Instant::now();
+    let mut tools = super::tools::Tools::default();
     desktop.ready(client)?;
     loop {
+        // Process revocation before a prepared clipboard reply can leave the
+        // client, including when a server packet won the select below.
+        if let Ok(request) = client.revoke.try_recv() {
+            tools.revoke(&mut stage, request);
+        }
+        if let Some(data) = tools.flush(&mut stage, client)? {
+            write(&mut stream, &data).await?;
+        }
+        let deadline = tools.deadline(&mut stage);
         let outputs = tokio::select! {
             packet = stream.read_pdu() => {
                 let (action, data) = packet.map_err(io_failure)?;
                 stage.process(&mut desktop.image, action, &data, stream.last_read_at()).map_err(|_| invalid_pdu())?
             }
+            request = client.revoke.recv() => {
+                tools.revoke(&mut stage, request.ok_or_else(Failure::closed)?);
+                continue;
+            }
             input = client.input.recv() => {
                 let mut input = input.ok_or_else(Failure::closed)?;
+                if matches!(input.first(),Some(Input::Tool{..})) {
+                    if let Some(Input::Tool { epoch, action }) = input.pop() {
+                        if let Some(data) = tools.apply(&mut stage, client, &epoch, action)? {
+                            write(&mut stream, &data).await?;
+                        }
+                    }
+                    continue;
+                }
                 input.retain(|event| match event {
                     Input::Wheel { horizontal: true, .. } => desktop.flags.contains(InputFlags::TS_MOUSE_HWHEEL),
                     Input::Button { button: 3.., .. } => desktop.flags.contains(InputFlags::MOUSEX),
@@ -324,6 +347,7 @@ pub(super) async fn run(
                 let events = translate(&mut db, input, &desktop.image);
                 input_frames(&mut stage, &mut desktop.image, desktop.flags, events)?
             }
+            _ = sleep_until(deadline.unwrap_or(next_frame)), if deadline.is_some() => continue,
             ack = client.ack.recv(), if pending => {
                 ack.ok_or_else(Failure::closed)?;
                 pending = false;

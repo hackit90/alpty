@@ -38,7 +38,7 @@ impl ironrdp_tokio::NetworkClient for NoKdc {
 }
 
 #[allow(deprecated)] // IronRDP Config still requires all fields in a literal.
-fn anonymous_config(width: u16, height: u16) -> connector::Config {
+fn anonymous_config(width: u16, height: u16, keyboard_layout: u32) -> connector::Config {
     connector::Config {
         // An empty username suppresses the unencrypted X.224 mstshash cookie.
         credentials: Credentials::UsernamePassword {
@@ -68,7 +68,7 @@ fn anonymous_config(width: u16, height: u16) -> connector::Config {
         monitor_layout: None,
         monitor_extended_layout: None,
         keyboard_type: KeyboardType::IBM_ENHANCED,
-        keyboard_layout: 0,
+        keyboard_layout,
         keyboard_subtype: 0,
         keyboard_functional_keys_count: 12,
         enable_server_pointer: false,
@@ -139,13 +139,16 @@ async fn begin(
     host: &str,
     port: u16,
     size: (u16, u16),
+    keyboard_layout: u32,
 ) -> Result<(TcpStream, ClientConnector, ironrdp_tokio::ShouldUpgrade), Failure> {
     let tcp = TcpStream::connect((host, port))
         .await
         .map_err(|_| Failure::network())?;
     crate::remote::desktop_socket(&tcp).map_err(|_| Failure::network())?;
     let local = tcp.local_addr().map_err(|_| Failure::network())?;
-    let mut connector = ClientConnector::new(anonymous_config(size.0, size.1), local);
+    let mut connector =
+        ClientConnector::new(anonymous_config(size.0, size.1, keyboard_layout), local);
+    super::tools::attach(&mut connector);
     let mut framed = TokioFramed::new(tcp);
     let upgrade = ironrdp_tokio::connect_begin(&mut framed, &mut connector)
         .await
@@ -171,7 +174,12 @@ pub(super) async fn connect(
     loop {
         let (tcp, mut connector, upgrade) = timeout(
             HANDSHAKE,
-            begin(host, endpoint.port, (endpoint.width, endpoint.height)),
+            begin(
+                host,
+                endpoint.port,
+                (endpoint.width, endpoint.height),
+                endpoint.keyboard_layout,
+            ),
         )
         .await
         .map_err(|_| Failure::network())??;
@@ -275,10 +283,12 @@ pub(super) async fn connect(
                 // The library clones its original Config into the reactivation
                 // factory. Drop that copy of the credentials after logon.
                 result.activation_factory = ConnectionActivationFactory::new(
-                    anonymous_config(endpoint.width, endpoint.height),
+                    anonymous_config(endpoint.width, endpoint.height, endpoint.keyboard_layout),
                     result.io_channel_id,
                     result.user_channel_id,
                 );
+                // Bound channel fragments before any clipboard or display PDU is processed.
+                result.static_channels.set_max_message_size(512 * 1024);
                 Ok((stream, result, digest))
             }
             ConnectionOutcome::Redirected(_) => Err(redirection()),

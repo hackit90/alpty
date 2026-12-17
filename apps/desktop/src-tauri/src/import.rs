@@ -158,9 +158,11 @@ impl From<ImportedSession> for SessionProfile {
 /// Remove credential references from both exported and incoming backups.
 /// Imported files must never select credentials from the destination machine.
 pub fn strip_credentials(profile: &mut SessionProfile) {
-    if let Some(gateway) = &mut profile.gateway {
-        gateway.vault_id = None;
-        gateway.auth_kind = "password".into();
+    if let Some(route) = &mut profile.gateway {
+        for gateway in route.iter_mut() {
+            gateway.vault_id = None;
+            gateway.auth_kind = "password".into();
+        }
     }
     profile.reconnect = None;
     match &mut profile.session {
@@ -828,6 +830,23 @@ server3#128#5%host3%5901%%
         assert_eq!(backup["session"]["auth_kind"], "password");
         assert!(backup["gateway"]["vault_id"].is_null() && backup["session"]["vault_id"].is_null());
         assert!(backup.get("reconnect").is_none());
+        let mut chain = json.clone();
+        chain["gateway"] = serde_json::json!([
+            json["gateway"],
+            {"host":"inner.test","username":"bob","port":22,"auth_kind":"agent","vault_id":"inner-key"}
+        ]);
+        let mut multi: SessionProfile = serde_json::from_value(chain.clone()).unwrap();
+        strip_credentials(&mut multi);
+        let clean = serde_json::to_value(multi).unwrap();
+        assert!(clean.get("reconnect").is_none());
+        assert_eq!(clean["gateway"][0]["host"], "gateway.test");
+        assert_eq!(clean["gateway"][1]["host"], "inner.test");
+        for hop in clean["gateway"].as_array().unwrap() {
+            assert!(hop["vault_id"].is_null());
+            assert_eq!(hop["auth_kind"], "password");
+        }
+        chain["gateway"][1]["password"] = "forbidden".into();
+        assert!(serde_json::from_value::<SessionProfile>(chain).is_err());
         let mut injected = json;
         injected["gateway"]["password"] = "forbidden".into();
         assert!(serde_json::from_value::<SessionProfile>(injected).is_err());

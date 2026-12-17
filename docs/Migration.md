@@ -6,37 +6,57 @@
 2. In Alpine Ty, choose **Import** and open the local `.mxtsessions`, `.moba` or `.ini` file. Review the names, folders and protocols in the preview.
 3. **Select all without warnings** applies only to supported entries with no detected omissions. Read the warnings for other sessions. You must check those entries individually. Unsupported protocols are skipped.
 4. Check the original route. Imported bookmarks connect directly by default. Leave entries unchecked if you cannot reproduce a required proxy, gateway or TLS tunnel.
-5. If SSH, SFTP or X11 requires one SSH gateway, edit the imported profile before connecting. Select **Use an SSH jump host**, enter its address, port and username, then choose a separate password, SSH agent or vault entry. Check the destination and its authentication method. Verify both host fingerprints independently on first use.
+5. If the bookmark needs SSH jump hosts, recreate its route before connecting. For SSH, SFTP or X11 select **Use an SSH jump host** and enter the first address, port and username. Use **Add jump host** for each subsequent hop in travel order, up to five. The arrows reorder the route. Each hop needs separate password, SSH agent or vault settings. Verify every fingerprint, including the destination, against an independent source.
 
-The parser recognizes some export layouts. Absence of a warning does not guarantee equivalent settings. Check your original profile if you rely on routing, startup scripts, key paths or forwarding. Passwords and saved commands are excluded. Repeated imports skip exact duplicates. Keep backup files private.
+Existing single-hop Alpine Ty profiles continue to work. Alpine Ty JSON session backups include hostnames and usernames along the route. They omit vault references, secrets and automatic reconnect settings. Recheck authentication after restoring a backup.
+
+The parser recognizes some export layouts. Absence of a warning does not guarantee equivalent settings. Check your original profile if you rely on routing, startup scripts, key paths or forwarding. Session import excludes passwords and saved commands. Use [macro import](#bringing-over-macros) separately. Repeated imports skip exact duplicates. Keep backup files private.
 
 ![Import preview with example profiles showing two omitted routes and one unsupported session](images/import.png)
 
 ## Workflow comparison
 
-The table maps everyday tasks from the [MobaXterm feature list](https://mobaxterm.mobatek.net/features.html) and [user guide](https://mobaxterm.mobatek.net/documentation.html) to Alpine Ty 0.5.0. Start with a test session and a disposable file.
+The table maps everyday tasks from the [MobaXterm feature list](https://mobaxterm.mobatek.net/features.html) and [user guide](https://mobaxterm.mobatek.net/documentation.html) to Alpine Ty 0.6.0. Start with a test session and a disposable file.
 
-| MobaXterm workflow | In Alpine Ty 0.5.0 | What to check |
+| MobaXterm workflow | In Alpine Ty 0.6.0 | What to check |
 | --- | --- | --- |
 | SSH tabs and local shell | Search, split up to eight panes, duplicate a tab with ⌘⇧U or Ctrl+Shift+U | A duplicate starts a fresh session from the same profile. Local commands depend on the tools installed on your computer. |
-| Graphical SSH browser | Filter the SFTP listing, drop files to upload, download selected files, rename, create folders and delete entries | Dragging works from the desktop into the pane. Downloads use a folder picker. Folder transfers, SCP fallback and transfer resume are unavailable. |
+| Graphical SSH browser | Upload and download files or nested folders, filter, rename, create folders and delete entries | Drop individual files or use the native picker for folders. No SCP fallback or automatic resume. |
 | MobaTextEditor | Choose **Edit file** beside a remote filename | Regular UTF-8 files up to 1 MiB. See [replacement limits](#editing-remote-files). |
 | MultiExec | **Send to multiple terminals** sends a single reviewed message to selected sessions | Each send requires confirmation. There is no live keystroke mirroring. |
-| Macros | Save reusable text as snippets. Record terminal output for playback. | Output recordings cannot replay commands on a server. Input macro recording is unavailable. |
+| Macros | Record commands in a dedicated field, edit steps and delays, import and export macros, review one target and run | Printable input, Enter and waits only. Mouse and desktop actions are unsupported. Terminal output recordings are for local playback. |
 | Terminal coloring | Enable **Settings → Terminal highlights → Highlight keywords** | Use comma-separated words and phrases. Matching ignores case. Highlighting skips alternate screens and has no custom syntax definitions. |
 | Remote monitoring | Optional Linux status strip in SSH and X11 tabs | Load, memory and uptime require SFTP access to Linux procfs. Polling pauses when hidden and stops after an error. |
-| RDP | Embedded IronRDP with TLS and NLA using NTLM | RD Gateway, Kerberos-only servers, audio, clipboard and drive redirection are unsupported. |
+| RDP | Embedded IronRDP with TLS and NLA using NTLM, per-connection keyboard layout, remote shortcuts, manual Unicode clipboard and dynamic display settings | Server policies and channels determine available tools. RD Gateway, Kerberos-only servers, audio and drive or file redirection are unsupported. |
 | VNC | Embedded noVNC over RFB with a local SSH tunnel selector | Confirm each direct connection, including loopback. Saved profiles retain the address only. Choose the active forward again when reconnecting. Reconnect manually. Text exchange is manual and limited to 16 KiB. Sending uses Latin-1. View-only mode disables the clipboard. |
 | Remote graphical applications | Sandboxed WebAssembly X server per X11 tab, over SSH only | The SSH server needs X11 forwarding and `xauth`. No XQuartz or local X11 port is required. |
-| SSH gateway and port forwarding | One manually configured jump host, local and remote forwarding, authenticated SOCKS5 | Recreate tunnels after reconnecting. Jump host chains are unsupported. |
+| SSH gateway and port forwarding | Up to five jump hosts, local and remote forwarding, authenticated SOCKS5 | Recreate the SSH route manually for MobaXterm bookmarks. Reopen tunnels after reconnecting. |
 | Other connections | Serial, Telnet and Mosh | Telnet uses plaintext. Mosh requires installed tools on both ends. FTP and XDMCP are unavailable. |
-| Credentials and history | Local encrypted vault, optional history, output recordings | Profiles, snippets and recordings are outside the vault. Recordings start only after confirmation and may contain sensitive output. |
+| Credentials and history | Local encrypted vault, optional history, output recordings | Profiles, snippets, macros and recordings are outside the vault. Recordings start only after confirmation and may contain sensitive output. |
+
+## Bringing over macros
+
+1. Keep a copy of the original file. Choose **Macros → Import macros** or drop one file in **Macros**. Alpine Ty accepts its own macro JSON and the `[Macros]` section in `.mxtmacros` and `.ini` files. Use UTF-8 or UTF-16 with a byte order mark. The MobaXterm reader supports a subset of printable character events, Enter and delays. An unknown action excludes that macro.
+2. Expand each entry in **Review macro import**. Check the text, Enter actions and timing, then use **Import selected**. Import does not run commands. Duplicate names receive a numeric suffix. Export one macro or use **Export all** to save Alpine Ty JSON. Both the library and exported commands are outside the encrypted vault.
+3. To recreate a macro, use **New macro**, or select a connected terminal and choose **Record macro**. Each submission from **Macro command** sends Enter immediately. Other terminal input is excluded. Avoid secrets. Choose **Stop recording**, inspect the draft, adjust delays and choose **Save macro**.
+4. Select the intended terminal and choose **Run**. Verify the target and all steps before confirming. **Confirm each step** skips delays and lets you send steps individually. Timed playback follows delays without waiting for a prompt. **Esc** stops further sends. Check what already ran before retrying.
+
+See [macro formats and examples](Macros.md) for compatibility details.
 
 ## Moving files alongside SSH
 
 1. Open **SFTP files** with **⌘⇧E** or **Ctrl+Shift+E**. If your shell sends OSC 7 working-directory reports, the terminal icon jumps to its folder once. Enable **Follow terminal folder** to follow subsequent reports. This option is off by default. Browsing manually turns it off again. Only the path on the connected server changes.
 2. Pick several files with **Upload** or drop files into the SFTP pane. Check the drop confirmation for the host, path and filenames. Click a remote filename to download it, or check several files and choose **Download selected**. Pick a local destination folder.
-3. Expand **Transfers** to check each file or cancel queued and active work. A name collision leaves the existing file intact and the queue continues. Downloads require a local filesystem with hard links. After a disconnect, check both folders before requeuing unfinished files. An interrupted connection can leave a temporary `.alpty-*.part` file on the server.
+3. Expand **Transfers** to check each file or cancel queued and active work. A name collision leaves the existing file intact and the queue continues. Individual file downloads require a local filesystem with hard links. After a disconnect, check both folders before requeuing unfinished files. An interrupted connection can leave a temporary `.alpty-*.part` file on the server.
+
+## Folder transfers
+
+Use **Upload folder** to pick a local directory. Use **Download folder** beside a remote directory, or check any combination of files and folders and choose **Download selected**. Inspect the names, destination and host before confirming. The queue shows a scanning phase, item counts and the active path. A folder acts as one cancellable job.
+
+- Hidden files and empty directories are included. Each folder is limited to 10,000 entries, 64 levels, 4,096 UTF-8 bytes per relative path and 1 TiB in total. A symbolic link, Windows junction, special file or unsafe name stops that folder. Use portable names. A collision on a case-insensitive or Unicode-normalizing filesystem can stop a copy.
+- Alpine Ty creates a new folder without merging. It copies file contents and directory structure. It does not preserve timestamps, ownership, permissions, hard links, ACLs or extended attributes. Coordinate with other writers. SFTP v3 cannot lock a snapshot of the tree or prevent concurrent changes between checks and reads.
+- Uploads create the remote folder before copying. If a transfer fails or is cancelled, the server keeps the partial folder, including any incomplete file. SFTP v3 cannot reliably identify a file replaced by another writer. Inspect the remote contents before choosing a fresh destination for a retry.
+- Downloads use a private local `.alpty-….part` folder. The destination appears only after a successful copy and an exclusive rename. If Alpine Ty cannot verify the identity of staged items during cleanup, it leaves the folder for manual inspection. Check the warning in **Transfers**.
 
 ## Editing remote files
 
@@ -61,6 +81,10 @@ Try a noncritical host first. Check the shell and SFTP account. For X11, run `xc
 
 For RDP, enter a username or `DOMAIN\user` and password. If the certificate is untrusted, compare the SHA-256 fingerprint with your administrator's copy before choosing **Trust once**. Both RDP and VNC offer **Open in an external client** for installed clients.
 
+For an embedded RDP session, choose **Remote keyboard layout** at sign-in. **Send keyboard shortcut** can send Ctrl+Alt+Delete, Alt+Tab and other supported key combinations. **Remote resolution** with **Desktop scaling** requests a size and DPI change through Display Control. Use **Fit to pane** for local scaling.
+
+**RDP clipboard** needs clipboard redirection. **Read text** previews remote text before **Copy text** changes your system clipboard. **Share text** offers up to 64 KiB of Unicode text to the server for one fetch within 60 seconds. A server may fetch it as soon as you share it. **Revoke** withdraws an unused offer. File and image transfers are unsupported. The RDP tools are unavailable in **View only** mode.
+
 ![SSH destination and jump host with independent sign-in settings and automatic reconnect enabled](images/jump.png)
 
 ## Recreate forwards
@@ -73,12 +97,12 @@ Open **SSH tunnels → New tunnel** and select an active SSH, SFTP or X11 connec
 
 ## Plan for disconnects
 
-**Reconnect automatically** retries dropped connections after delays of 2, 4 and 8 seconds. Authentication or server identity errors stop retries. SSH, SFTP and X11 require an agent or unlocked vault at each hop without an extra passphrase. The new connection starts without replaying commands or reopening tunnels.
+**Reconnect automatically** retries dropped connections after delays of 2, 4 and 8 seconds. Authentication or server identity errors stop retries. SSH, SFTP and X11 require an agent or unlocked vault at each hop and at the destination without an extra passphrase. The new connection starts without replaying commands or reopening tunnels.
 
 With automatic reconnect enabled, embedded RDP retains the password in process memory until the session ends. Retries require the exact same server certificate. After a certificate renewal, reconnect manually and verify the replacement.
 
 ## Choosing a header logo
 
-**Settings → Header logo** offers **Original** and five new designs. [Download the five 0.5.0 designs](https://github.com/hackit90/alpty/releases/download/v0.5.0/Alpine-Ty-0.5.0-logos.zip).
+**Ascent** is the packaged app icon and default header logo. **Settings → Header logo** also offers **Original** and four other designs. [Download the five 0.6.0 designs](https://github.com/hackit90/alpty/releases/download/v0.6.0/Alpine-Ty-0.6.0-logos.zip).
 
 ![Header logos Ascent, Glacier, Signal, Dusk and Traverse](images/marks.png)

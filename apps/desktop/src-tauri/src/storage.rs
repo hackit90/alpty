@@ -76,9 +76,16 @@ impl<T: DeserializeOwned + Serialize> ListStore<T> {
     }
 
     pub fn update<R>(&self, change: impl FnOnce(&mut Vec<T>) -> R) -> Result<R, String> {
+        self.try_update(|items| Ok(change(items)))
+    }
+
+    pub fn try_update<R>(
+        &self,
+        change: impl FnOnce(&mut Vec<T>) -> Result<R, String>,
+    ) -> Result<R, String> {
         let path = self.path.lock();
         let mut list = Self::read(&path)?;
-        let result = change(&mut list);
+        let result = change(&mut list)?;
         let data = serde_json::to_vec_pretty(&list).map_err(|e| e.to_string())?;
         atomic_write(&path, &data).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(result)

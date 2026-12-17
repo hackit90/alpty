@@ -129,6 +129,7 @@ fn acceptor() -> Acceptor {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scenario {
     Normal,
+    Tools,
     ChangedDuringTrust,
     Reconnect,
     ChangedOnReconnect,
@@ -147,6 +148,9 @@ impl Scenario {
 async fn serve(listener: TcpListener, tls: TlsAcceptor, public_key: Vec<u8>, scenario: Scenario) {
     for connection in 0..3 {
         let mut acceptor = acceptor();
+        if scenario == Scenario::Tools {
+            tools::tests::attach(&mut acceptor);
+        }
         let (tcp, _) = listener.accept().await.unwrap();
         let BeginResult::ShouldUpgrade(tcp) = accept_begin(TokioFramed::new(tcp), &mut acceptor)
             .await
@@ -195,7 +199,14 @@ async fn serve(listener: TcpListener, tls: TlsAcceptor, public_key: Vec<u8>, sce
             break;
         }
         login.unwrap();
-        let (mut stream, _) = accept_finalize(stream, &mut acceptor).await.unwrap();
+        let (mut stream, result) = accept_finalize(stream, &mut acceptor).await.unwrap();
+        assert_eq!(result.keyboard_layout, 0x0807);
+        if scenario == Scenario::Tools {
+            tools::tests::serve(&mut stream, result).await;
+            // Keep serving through the client's final FormatListResponse.
+            while stream.read_pdu().await.is_ok() {}
+            break;
+        }
         stream.write_all(&bitmap()).await.unwrap();
         let (_, payload) = stream.read_pdu().await.unwrap();
         let events = decode::<FastPathInput>(&payload).unwrap();
@@ -231,6 +242,7 @@ fn mock_client(
     let (events, rx_events) = mpsc::unbounded_channel();
     let (frames, rx_frames) = mpsc::unbounded_channel();
     let (input, rx_input) = mpsc::channel(4);
+    let (revoke, rx_revoke) = mpsc::channel(1);
     let (ack, rx_ack) = mpsc::channel(1);
     let (cancel, _) = oneshot::channel();
     let token = Arc::new(());
@@ -241,6 +253,7 @@ fn mock_client(
             _cancel: cancel,
             trust: None,
             input,
+            revoke,
             ack,
         },
     );
@@ -263,6 +276,7 @@ fn mock_client(
             Ok(())
         }),
         input: rx_input,
+        revoke: rx_revoke,
         ack: rx_ack,
     };
     (client, rx_events, rx_frames)
@@ -277,6 +291,7 @@ async fn loopback(scenario: Scenario) {
         port: listener.local_addr().unwrap().port(),
         username: USER.into(),
         password: Zeroizing::new(PASS.into()),
+        keyboard_layout: 0x0807,
         auto_reconnect: scenario.reconnect(),
         width: 1024,
         height: 768,
@@ -307,6 +322,11 @@ async fn loopback(scenario: Scenario) {
                 ready,
                 serde_json::json!({"type":"ready", "width":1024,"height":768})
             );
+            if scenario == Scenario::Tools {
+                tools::tests::observe(&sessions, &mut events).await;
+                sessions.0.lock().remove(ID);
+                break;
+            }
             let data = frames.recv().await.unwrap();
             assert_eq!(
                 data,
@@ -349,7 +369,10 @@ async fn loopback(scenario: Scenario) {
     let run = async {
         let failure = client.run(endpoint).await.unwrap_err();
         assert!(!failure.retryable, "{failure:?}");
-        if !matches!(scenario, Scenario::Normal | Scenario::Reconnect) {
+        if !matches!(
+            scenario,
+            Scenario::Normal | Scenario::Reconnect | Scenario::Tools
+        ) {
             assert_ne!(failure.message, Failure::closed().message);
             assert!(sessions.0.lock().contains_key(ID));
         } else {
@@ -417,4 +440,41 @@ fn input_limits() {
     assert!(!valid_batch(
         &(0..65).map(|_| Input::Release).collect::<Vec<_>>()
     ));
+}
+
+#[tokio::test]
+async fn clipboard_and_display_control_over_verified_nla() {
+    loopback(Scenario::Tools).await;
+}
+
+#[tokio::test]
+async fn revocation_bypasses_a_full_input_queue_and_waits_for_confirmation() {
+    let sessions = Sessions::default();
+    let (mut client, _, _) = mock_client(&sessions);
+    for _ in 0..4 {
+        dispatch(&sessions, ID, vec![Input::Release]).await.unwrap();
+    }
+    assert!(dispatch(&sessions, ID, vec![Input::Release]).await.is_err());
+    let epoch = uuid::Uuid::new_v4().to_string();
+    let request = || {
+        vec![Input::Tool {
+            epoch: epoch.clone(),
+            action: tools::Action::Clear,
+        }]
+    };
+    let mut pending = Box::pin(dispatch(&sessions, ID, request()));
+    assert!(timeout(Duration::from_millis(10), &mut pending)
+        .await
+        .is_err());
+    let (requested, ack) = client.revoke.try_recv().unwrap();
+    assert_eq!(requested, epoch);
+    assert_eq!(client.input.len(), 4);
+    ack.send(()).unwrap();
+    pending.await.unwrap();
+    let mut pending = Box::pin(dispatch(&sessions, ID, request()));
+    assert!(timeout(Duration::from_millis(10), &mut pending)
+        .await
+        .is_err());
+    drop(client.revoke.try_recv().unwrap());
+    assert!(pending.await.is_err());
 }

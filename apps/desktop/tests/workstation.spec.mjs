@@ -40,7 +40,7 @@ test.beforeEach(async ({ page, seedGerman }) => {
               home: '/Users/alice',
             }
           case 'app_version':
-            return '0.5.0'
+            return '0.6.0'
           case 'snippet_list':
           case 'serial_list_ports':
           case 'tunnel_list':
@@ -582,7 +582,7 @@ test.describe('Alpine Ty keyboard workflows', () => {
     await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Win32' }))
     await page.reload()
     // The load event can precede React's mount effects (including keyboard bindings).
-    await expect(page.locator('footer')).toContainText('v0.5.0')
+    await expect(page.locator('footer')).toContainText('v0.6.0')
     await page.keyboard.press('Control+t')
     const shell = page.locator('.xterm-helper-textarea')
     await expect(shell).toBeFocused()

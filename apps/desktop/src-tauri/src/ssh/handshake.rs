@@ -1,5 +1,5 @@
-//! Trust and authenticate each hop separately. A routed destination is always
-//! opened through the gateway, including its DNS lookup.
+//! Trust and authenticate each hop separately. Every downstream connection,
+//! including its DNS lookup, is opened by the preceding gateway.
 
 use super::*;
 use serde::{Deserialize, Deserializer};
@@ -70,17 +70,13 @@ pub(super) enum Handshake {
     Ready(Verified),
 }
 
-struct Gateway {
-    handle: Transport,
+struct Step<'a> {
+    previous: Option<&'a Transport>,
     endpoint: String,
+    hop: Option<usize>,
 }
 
-enum Route<'a> {
-    Gateway,
-    Destination(Option<&'a Gateway>),
-}
-
-fn validate<'a>(host: &'a str, port: u16, username: &str) -> Result<&'a str> {
+pub(super) fn validate<'a>(host: &'a str, port: u16, username: &str) -> Result<&'a str> {
     let host = host.trim();
     let host = host
         .strip_prefix('[')
@@ -89,6 +85,9 @@ fn validate<'a>(host: &'a str, port: u16, username: &str) -> Result<&'a str> {
     if host.is_empty()
         || host.contains(char::is_whitespace)
         || host.contains(char::is_control)
+        || host.contains(['@', '/', '\\', '?', '#', '[', ']'])
+        || host.starts_with('-')
+        || (host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err())
         || port == 0
         || username.trim().is_empty()
         || username.contains(char::is_control)
@@ -106,24 +105,17 @@ async fn verify(
     host: &str,
     port: u16,
     approved: Option<String>,
-    route: Route<'_>,
+    step: Step<'_>,
 ) -> Result<Handshake> {
     let (lifetime, closed) = oneshot::channel();
     let verification = Arc::new(Mutex::new(None));
-    let mut endpoint = trust::endpoint(host, port);
-    if let Route::Destination(Some(gateway)) = &route {
-        // Several gateways may lead to different private networks with the
-        // same names and addresses. Spaces are forbidden in direct endpoints.
-        endpoint.push_str(" via ");
-        endpoint.push_str(&gateway.endpoint);
-    }
     let display = DisplaySlot::default();
     let tunnels = tunnel::Tunnels::default();
     let handler = Client {
         display: display.clone(),
         tunnels: tunnels.clone(),
         store: state.known_hosts.clone(),
-        endpoint,
+        endpoint: step.endpoint,
         approved,
         verification: verification.clone(),
         lifetime: Some(lifetime),
@@ -134,15 +126,15 @@ async fn verify(
         nodelay: true,
         ..Default::default()
     });
-    let trust_target = match route {
-        Route::Gateway => TrustTarget::Gateway,
-        Route::Destination(_) => TrustTarget::Destination,
+    let trust_target = if step.hop.is_some() {
+        TrustTarget::Gateway
+    } else {
+        TrustTarget::Destination
     };
     let connection = timeout(CONNECT_TIMEOUT, async {
-        match route {
-            Route::Destination(Some(gateway)) => {
+        match step.previous {
+            Some(gateway) => {
                 let channel = gateway
-                    .handle
                     .channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0)
                     .await
                     .context(ui_text(
@@ -151,9 +143,7 @@ async fn verify(
                     ))?;
                 client::connect_stream(config, channel.into_stream(), handler).await
             }
-            Route::Gateway | Route::Destination(None) => {
-                client::connect(config, (host, port), handler).await
-            }
+            None => client::connect(config, (host, port), handler).await,
         }
     })
     .await
@@ -171,6 +161,7 @@ async fn verify(
             host_key_status: HostKeyStatus::Unknown,
             fingerprint,
             trust_target,
+            trust_hop: step.hop,
         }));
     }
     let handle = connection.map_err(|error| {
@@ -195,6 +186,7 @@ async fn verify(
             host_key_status,
             fingerprint,
             trust_target,
+            trust_hop: step.hop,
         },
     }))
 }
@@ -216,24 +208,66 @@ impl Jump {
     }
 }
 
+fn routed(endpoint: String, prefix: &str) -> String {
+    // Known-host lookups include the entire path, so identical private
+    // addresses behind different gateways have separate trust records.
+    if prefix.is_empty() {
+        endpoint
+    } else {
+        format!("{endpoint} via {prefix}")
+    }
+}
+
+fn hop_label(index: usize, endpoint: &str) -> String {
+    format!(
+        "{} {} ({endpoint})",
+        ui_text("Jump host", "Jump Host"),
+        index + 1
+    )
+}
+
 pub(super) async fn open(
     state: &AppState,
     host: &str,
     port: u16,
     username: &str,
     approved: Option<String>,
-    jump: Option<Jump>,
-) -> Result<(Handshake, Option<Transport>)> {
+    jump: Option<JumpRoute<Jump>>,
+) -> Result<(Handshake, Vec<Transport>)> {
     let host = validate(host, port, username)?;
-    let gateway = if let Some(mut jump) = jump {
+    let target_key = trust::endpoint(host, port);
+    let route = jump.map(|route| route.0).unwrap_or_default();
+    // Validate the complete request before opening any connection. A malformed
+    // second hop must not solicit credentials at the first one.
+    route::check_hops(
+        &target_key,
+        route
+            .iter()
+            .map(|hop| hop.validate().map(|hostname| (hostname, hop.port))),
+    )?;
+
+    let mut handles = Vec::with_capacity(route.len());
+    let mut prefix = String::new();
+    for (index, mut jump) in route.into_iter().enumerate() {
         let fingerprint = jump.trust_fingerprint.take();
         let gateway_host = jump.validate()?;
         let endpoint = trust::endpoint(gateway_host, jump.port);
-        let handshake = verify(state, gateway_host, jump.port, fingerprint, Route::Gateway)
-            .await
-            .context(ui_text("Jump host", "Jump Host"))?;
+        prefix = routed(endpoint.clone(), &prefix);
+        let handshake = verify(
+            state,
+            gateway_host,
+            jump.port,
+            fingerprint,
+            Step {
+                previous: handles.last(),
+                endpoint: prefix.clone(),
+                hop: Some(index),
+            },
+        )
+        .await
+        .with_context(|| hop_label(index, &endpoint))?;
         let Handshake::Ready(mut verified) = handshake else {
-            return Ok((handshake, None));
+            return Ok((handshake, Vec::new()));
         };
         let auth = Credentials {
             agent: jump
@@ -241,7 +275,8 @@ pub(super) async fn open(
                 .unwrap_or(false)
                 .then(agent_socket)
                 .transpose()
-                .map_err(anyhow::Error::msg)?,
+                .map_err(anyhow::Error::msg)
+                .with_context(|| hop_label(index, &endpoint))?,
             vault_id: jump.vault_id,
             password: jump.password,
             ..Default::default()
@@ -254,25 +289,28 @@ pub(super) async fn open(
         .context(ui_text(
             "Jump host login timed out.",
             "Zeitüberschreitung bei der Jump-Host-Anmeldung.",
-        ))?
-        .context(ui_text(
-            "Jump host login failed",
-            "Jump-Host-Anmeldung fehlgeschlagen",
-        ))?;
-        Some(Gateway {
-            handle: verified.handle,
-            endpoint,
+        ))
+        .and_then(|result| {
+            result.context(ui_text(
+                "Jump host login failed",
+                "Jump-Host-Anmeldung fehlgeschlagen",
+            ))
         })
-    } else {
-        None
-    };
+        .with_context(|| hop_label(index, &endpoint))?;
+        handles.push(verified.handle);
+    }
+
     let target = verify(
         state,
         host,
         port,
         approved,
-        Route::Destination(gateway.as_ref()),
+        Step {
+            previous: handles.last(),
+            endpoint: routed(target_key, &prefix),
+            hop: None,
+        },
     )
     .await?;
-    Ok((target, gateway.map(|g| g.handle)))
+    Ok((target, handles))
 }

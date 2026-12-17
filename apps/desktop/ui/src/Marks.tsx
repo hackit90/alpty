@@ -1,7 +1,8 @@
 import { t } from './i18n'
-const marks = ['original', 'ascent', 'glacier', 'signal', 'dusk', 'traverse']
+const marks = ['ascent', 'glacier', 'signal', 'dusk', 'traverse', 'original']
 export function logoSrc(value?: string) {
-  return value && marks.includes(value) && value !== 'original' ? '/marks/' + value + '.svg' : '/mark.svg'
+  if (value === 'original') return '/mark.svg'
+  return '/marks/' + (value && marks.includes(value) ? value : 'ascent') + '.svg'
 }
 export function MarkPicker({ value, change }: { value?: string; change: (value: string) => void }) {
   return (

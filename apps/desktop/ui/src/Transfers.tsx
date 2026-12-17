@@ -6,6 +6,8 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  FolderDown,
+  FolderUp,
   ListX,
   Upload,
   X,
@@ -15,9 +17,13 @@ import { IconBtn, Modal, Notice } from './common'
 import { t, uiError } from './i18n'
 import './Transfers.css'
 
-type Selection = { kind: 'upload' } | { kind: 'download'; names: string[] } | { kind: 'drop'; files: File[] }
-type Ticket = { id: string; name: string }
-type Progress = { bytes: number; total: number | null; request: number }
+type Selection =
+  | { kind: 'upload' | 'uploadfolder' }
+  | { kind: 'download'; names: string[]; folders?: string[] }
+  | { kind: 'drop'; files: File[] }
+type Ticket = { id: string; name: string; folder?: boolean; parent?: string }
+type Tree = { items: number; count: number | null; path: string }
+type Progress = { bytes: number; total: number | null; request: number; tree?: Tree }
 type Job = Ticket & {
   directory: string
   download: boolean
@@ -27,6 +33,7 @@ type Job = Ticket & {
 }
 type Row = Ticket & {
   download: boolean
+  tree?: Tree
   status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'done' | 'failed'
   bytes: number
   total?: number | null
@@ -50,6 +57,9 @@ function status(row: Row) {
     case 'queued':
       return t('Queued', 'Wartet')
     case 'running':
+      if (row.folder && row.tree?.count == null) return t('Scanning…', 'Wird geprüft …')
+      if (row.folder && row.tree && !row.total && row.tree.count)
+        return Math.floor((100 * row.tree.items) / row.tree.count) + '%'
       return row.total ? Math.floor((100 * row.bytes) / row.total) + '%' : size(row.bytes)
     case 'cancelling':
       return t('Cancelling…', 'Wird abgebrochen…')
@@ -68,6 +78,10 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
   const [collapsed, setCollapsed] = useState(false)
   const [error, setError] = useState<unknown>()
   const [dragging, setDragging] = useState(false)
+  // Keep picker results separate from pending. A running job may complete
+  // while the confirmation dialog is open and must never start these tickets.
+  const [review, setReview] = useState<Job[]>()
+  const awaiting = useRef<Job[]>([])
   const [drop, setDrop] = useState<{ directory: string; files: File[] }>()
   // One queue per connected pane. Never retain a File after its transfer ends.
   const pending = useRef(new Map<string, Job>()).current
@@ -90,6 +104,8 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
         void stop(job.id).catch(() => {})
       }
       pending.clear()
+      for (const job of awaiting.current) void stop(job.id).catch(() => {})
+      awaiting.current = []
     }
   }, [sshId, pending])
 
@@ -117,11 +133,11 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
     let readError: unknown
     let lastUpdate = -Infinity
     const onProgress = new Channel<Progress>()
-    onProgress.onmessage = async ({ bytes, total, request }) => {
+    onProgress.onmessage = async ({ bytes, total, request, tree }) => {
       if (job.cancelled || !pending.has(id)) return
       const now = performance.now()
       if (!request || now - lastUpdate >= 80) {
-        update(id, { bytes, total })
+        update(id, { bytes, total, tree })
         lastUpdate = now
       }
       if (!request || !file) return
@@ -144,15 +160,47 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
       if (mounted.current && !job.download && job.directory === current.current.path)
         current.current.refresh()
     } catch (err) {
-      update(id, job.cancelled ? { status: 'cancelled' } : { status: 'failed', error: readError ?? err })
+      // A cancellation may race a failed copy or incomplete cleanup. Surface
+      // the backend reason even when the user asked to stop the transfer.
+      update(id, { status: job.cancelled ? 'cancelled' : 'failed', error: readError ?? err })
+      if (job.folder && !job.download && mounted.current && job.directory === current.current.path)
+        current.current.refresh()
     } finally {
       pending.delete(id)
       void runNext()
     }
   }
 
+  function enqueue(jobs: Job[]) {
+    for (const job of jobs) pending.set(job.id, job)
+    setRows((items) => [
+      ...items,
+      ...jobs.map(({ id, download, name, folder }): Row => ({
+        id,
+        download,
+        name,
+        folder,
+        bytes: 0,
+        status: 'queued',
+      })),
+    ])
+    setCollapsed(false)
+    void runNext()
+  }
+  function finishReview(accept: boolean) {
+    const jobs = awaiting.current
+    awaiting.current = []
+    setReview(undefined)
+    if (accept) enqueue(jobs)
+    else
+      for (const job of jobs)
+        void stop(job.id).catch((err) => {
+          if (mounted.current) setError(err)
+        })
+  }
+
   async function prepare(selection: Selection, directory = path) {
-    if (!directory || picking) return
+    if (!directory || picking || awaiting.current.length) return
     setPicking(true)
     setError(undefined)
     const files = selection.kind === 'drop' ? selection.files : undefined
@@ -170,15 +218,11 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
       }
       if (!tickets.length) return
       const download = selection.kind === 'download'
-      tickets.forEach((ticket, index) => {
-        pending.set(ticket.id, { ...ticket, directory, download, file: files?.[index] })
-      })
-      setRows((items) => [
-        ...items,
-        ...tickets.map((ticket): Row => ({ ...ticket, download, bytes: 0, status: 'queued' })),
-      ])
-      setCollapsed(false)
-      void runNext()
+      const jobs = tickets.map((ticket, index) => ({ ...ticket, directory, download, file: files?.[index] }))
+      if (jobs.some((job) => job.folder)) {
+        awaiting.current = jobs
+        setReview(jobs)
+      } else enqueue(jobs)
     } catch (err) {
       if (mounted.current) setError(err)
     } finally {
@@ -188,11 +232,11 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
 
   const busy = rows.filter(active).length
   const dropProps = {
-    'data-transferring': picking || busy > 0 ? 'true' : undefined,
+    'data-transferring': picking || review || busy > 0 ? 'true' : undefined,
     onDragOver(event: DragEvent<HTMLElement>) {
       if (!event.dataTransfer.types.includes('Files')) return
       event.preventDefault()
-      const allowed = !!path && !picking && !drop
+      const allowed = !!path && !picking && !review && !drop
       event.dataTransfer.dropEffect = allowed ? 'copy' : 'none'
       setDragging(allowed)
     },
@@ -202,13 +246,13 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
     onDrop(event: DragEvent<HTMLElement>) {
       event.preventDefault()
       setDragging(false)
-      if (!path || picking || drop) return
+      if (!path || picking || review || drop) return
       const { items, files } = event.dataTransfer
       if (Array.from(items).some((item) => item.webkitGetAsEntry?.()?.isDirectory)) {
         setError(
           uiError(
-            'Drop files only. Folders cannot be uploaded.',
-            'Bitte nur Dateien ablegen. Ordner können nicht hochgeladen werden.',
+            'For folders, choose Upload folder in the toolbar.',
+            'Für Ordner wähle oben „Ordner hochladen“.',
           ),
         )
       } else if (files.length) {
@@ -219,6 +263,77 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
 
   const panel = (
     <>
+      {review && (
+        <Modal
+          title={
+            review[0].download
+              ? t('Confirm folder download', 'Ordnerdownload bestätigen')
+              : t('Confirm folder upload', 'Ordnerupload bestätigen')
+          }
+          icon={review[0].download ? FolderDown : FolderUp}
+          close={() => finishReview(false)}
+        >
+          <div className="stack transfer-confirm">
+            <div>
+              <strong>
+                {review[0].download
+                  ? t('Download from', 'Herunterladen von')
+                  : t('Upload to', 'Hochladen nach')}
+              </strong>
+              <div>
+                <bdi>{target}</bdi> <bdi>{review[0].directory}</bdi>
+              </div>
+            </div>
+            {review[0].download && (
+              <div>
+                <strong>{t('Local folder', 'Lokaler Ordner')}</strong>
+                <div>
+                  <bdi>
+                    {review.find((job) => job.parent)?.parent || t('Selected folder', 'Ausgewählter Ordner')}
+                  </bdi>
+                </div>
+              </div>
+            )}
+            <ul>
+              {review.map((job) => (
+                <li key={job.id}>
+                  <bdi>{job.name}</bdi>
+                  <small>{job.folder ? t('Folder', 'Ordner') : t('File', 'Datei')}</small>
+                </li>
+              ))}
+            </ul>
+            <p>
+              {t(
+                'All subfolders and hidden files are included. A link or special file stops that folder. Existing items are never replaced or merged.',
+                'Alle Unterordner und versteckten Dateien sind enthalten. Ein Link oder eine Sonderdatei stoppt den betroffenen Ordner. Bestehende Einträge bleiben unverändert.',
+              )}
+            </p>
+            {!review[0].download && (
+              <small className="transfer-note">
+                {t(
+                  'If the upload stops, the server keeps the partial folder. Check it before retrying.',
+                  'Bei Abbruch bleibt der unvollständige Ordner auf dem Server. Prüfe ihn vor einem neuen Versuch.',
+                )}
+              </small>
+            )}
+            <small className="transfer-note">
+              {t(
+                'Up to 10,000 items, 64 levels and 1 TiB per folder.',
+                'Pro Ordner bis zu 10 000 Einträge, 64 Ebenen und 1 TiB.',
+              )}
+            </small>
+            <div className="bottom">
+              <button className="btn" onClick={() => finishReview(false)}>
+                {t('Cancel', 'Abbrechen')}
+              </button>
+              <button className="btn primary" onClick={() => finishReview(true)}>
+                {review[0].download ? t('Download', 'Herunterladen') : t('Upload', 'Hochladen')} (
+                {review.length})
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {dragging && (
         <div className="transfer-drop">
           <Upload size={24} />
@@ -312,7 +427,13 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
                   ref={row.id === running ? runningRow : undefined}
                   className={'transfer-row ' + row.status}
                 >
-                  {row.download ? (
+                  {row.folder ? (
+                    row.download ? (
+                      <FolderDown size={15} aria-label={t('Download folder', 'Ordner herunterladen')} />
+                    ) : (
+                      <FolderUp size={15} aria-label={t('Upload folder', 'Ordner hochladen')} />
+                    )
+                  ) : row.download ? (
                     <ArrowDownToLine size={15} aria-label={t('Download', 'Herunterladen')} />
                   ) : (
                     <ArrowUpFromLine size={15} aria-label={t('Upload', 'Hochladen')} />
@@ -338,7 +459,20 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
                       value={row.total ? row.bytes : undefined}
                     />
                   )}
-                  {row.status === 'failed' && <span role="alert">{String(row.error)}</span>}
+                  {row.tree && (
+                    <small className="transfer-count">
+                      <span>
+                        {row.tree.items}
+                        {row.tree.count !== null && ' / ' + row.tree.count} {t('items', 'Einträge')}
+                      </span>
+                      {row.status === 'running' && (
+                        <bdi className="truncate" title={row.tree.path}>
+                          {row.tree.path}
+                        </bdi>
+                      )}
+                    </small>
+                  )}
+                  {row.error != null && <span role="alert">{String(row.error)}</span>}
                 </div>
               ))}
             </div>
@@ -350,8 +484,15 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
   return {
     picking,
     upload: () => prepare({ kind: 'upload' }),
-    download: (items: SftpEntry[]) =>
-      prepare({ kind: 'download', names: items.filter((item) => !item.is_dir).map((item) => item.name) }),
+    uploadFolder: () => prepare({ kind: 'uploadfolder' }),
+    download: (items: SftpEntry[]) => {
+      const folders = items.filter((item) => item.is_dir).map((item) => item.name)
+      return prepare({
+        kind: 'download',
+        names: items.map((item) => item.name),
+        ...(folders.length ? { folders } : {}),
+      })
+    },
     dropProps,
     panel,
   }

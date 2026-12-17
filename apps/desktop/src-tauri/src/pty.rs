@@ -1,8 +1,9 @@
 //! Local and externally launched terminals. PTY I/O runs on dedicated workers,
 //! so a blocked child never stalls the UI or holds the session registry lock.
 
+use crate::macro_io::Input;
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::{mpsc, Arc};
 
@@ -129,7 +130,7 @@ pub type Sessions = Mutex<HashMap<String, PtySession>>;
 
 pub enum PtySession {
     Process {
-        input: mpsc::SyncSender<Vec<u8>>,
+        input: mpsc::SyncSender<Input>,
         child: Box<dyn Child + Send + Sync>,
         master: Box<dyn MasterPty + Send>,
     },
@@ -191,7 +192,7 @@ pub(crate) fn spawn_command(
     drop(pair.slave);
 
     let id = uuid::Uuid::new_v4().to_string();
-    let (input, queue) = mpsc::sync_channel::<Vec<u8>>(512);
+    let (input, queue) = mpsc::sync_channel::<Input>(512);
     sessions.lock().insert(
         id.clone(),
         PtySession::Process {
@@ -203,8 +204,8 @@ pub(crate) fn spawn_command(
 
     let write_events = on_event.clone();
     std::thread::spawn(move || {
-        for bytes in queue {
-            if let Err(e) = writer.write_all(&bytes) {
+        for input in queue {
+            if let Err(e) = input.write(&mut writer) {
                 let _ = write_events.send(PtyEvent::Error {
                     message: e.to_string(),
                 });
@@ -250,12 +251,14 @@ pub(crate) fn spawn_command(
 }
 
 pub fn pty_write_impl(id: &str, data: &str, sessions: &Sessions) -> Result<(), String> {
+    enqueue(id, data.into(), sessions)
+}
+
+pub(crate) fn enqueue(id: &str, data: Input, sessions: &Sessions) -> Result<(), String> {
     match sessions.lock().get(id).ok_or("Terminal beendet")? {
-        PtySession::Process { input, .. } => input
-            .try_send(data.as_bytes().to_owned())
-            .map_err(|e| e.to_string()),
+        PtySession::Process { input, .. } => input.try_send(data).map_err(|e| e.to_string()),
         PtySession::Telnet(tx) => tx
-            .try_send(crate::telnet::Input::Text(data.to_owned()))
+            .try_send(crate::telnet::Input::Text(data))
             .map_err(|e| e.to_string()),
     }
 }

@@ -7,6 +7,7 @@ import { Busy, IconBtn, Notice } from './common'
 import { address, names } from './profiles'
 import { bindInput, draw, type RdpEvent } from './rdp'
 import { VncChannel, releaseOnBlur } from './vnc'
+import { RdpTools, type ToolsHandle } from './RdpTools'
 import { VncClipboard, receiveText, type ReceivedText } from './VncClipboard'
 import { t } from './i18n'
 import './desktop.css'
@@ -35,6 +36,7 @@ export default function DesktopPane(props: Props) {
   const [fit, scale] = useState(true)
   const [viewOnly, protect] = useState(false)
   const [size, setSize] = useState('')
+  const tools = useRef<ToolsHandle>(null)
   const rfb = useRef<RFB>()
   const vnc = useRef<VncChannel>()
   const directVnc = useRef(!tab.credentials?.tunnelId).current
@@ -52,6 +54,7 @@ export default function DesktopPane(props: Props) {
   current.current = props
   const connected = tab.state === 'connected' && !retrying
   const focus = () => {
+    if (!current.current.active || document.querySelector('dialog[open]')) return
     canvas.current?.focus()
     rfb.current?.focus()
   }
@@ -79,6 +82,7 @@ export default function DesktopPane(props: Props) {
         showClipboard(undefined)
       }
       if (session.type === 'rdp') {
+        tools.current?.reset()
         void invoke('rdp_close', { id }).catch(() => {})
         if (canvas.current) canvas.current.width = 0
       }
@@ -110,11 +114,15 @@ export default function DesktopPane(props: Props) {
             verify(undefined)
             void invoke('rdp_trust', { id, fingerprint: event.fingerprint }).catch(fail)
           }
+        } else if (event.type === 'tools' || event.type === 'clipboard') {
+          tools.current?.receive(event)
         } else if (event.type === 'reconnecting') {
+          tools.current?.reset()
           input.current?.pause()
           reconnect(event)
         } else if (event.type === 'ready') {
           reconnect(undefined)
+          tools.current?.resized()
           target.width = event.width
           target.height = event.height
           setSize(event.width + ' × ' + event.height)
@@ -136,6 +144,7 @@ export default function DesktopPane(props: Props) {
         host,
         port,
         autoReconnect: !!tab.profile.reconnect,
+        keyboardLayout: tab.credentials?.rdpLayout ?? 0,
         username: session.username ?? '',
         password: tab.credentials?.password ?? '',
         width: surface.clientWidth,
@@ -238,6 +247,19 @@ export default function DesktopPane(props: Props) {
         <span className="truncate">{address(tab.profile)}</span>
         <small>{names[session.type]}</small>
         <div className="grow" />
+        {session.type === 'rdp' && (
+          <RdpTools
+            ref={tools}
+            id={connected ? tab.backendId : undefined}
+            host={address(tab.profile)}
+            active={active}
+            viewOnly={viewOnly}
+            size={size}
+            paneSize={() => [screen.current?.clientWidth || 800, screen.current?.clientHeight || 600]}
+            shortcut={(combo) => input.current?.shortcut(combo)}
+            focus={focus}
+          />
+        )}
         {connected && (
           <>
             {size && <small>{size}</small>}
@@ -268,7 +290,7 @@ export default function DesktopPane(props: Props) {
               title={t('Send Ctrl+Alt+Delete', 'Strg+Alt+Entf senden')}
               disabled={viewOnly}
               onClick={() => {
-                input.current?.ctrlAltDel()
+                input.current?.shortcut('Ctrl+Alt+Delete')
                 rfb.current?.sendCtrlAltDel()
                 focus()
               }}
