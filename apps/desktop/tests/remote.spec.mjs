@@ -154,7 +154,8 @@ test('SFTP reconnect stops when vault or login fails and does not replay transfe
   await lost(page)
   await expect(page.locator('.errline')).toContainText('Authentication rejected')
   expect(await calls(page, 'ssh_connect_cmd')).toHaveLength(2)
-  expect(await calls(page, 'sftp_upload')).toHaveLength(0)
+  expect(await calls(page, 'sftp_prepare')).toHaveLength(0)
+  expect(await calls(page, 'sftp_transfer')).toHaveLength(0)
 })
 test('RDP verifies the certificate, draws RGBA, forwards input, pauses on retry and cleans up', async ({
   page,
@@ -309,4 +310,66 @@ test('saved VNC addresses require fresh consent and an active forward is identif
   expect(JSON.stringify(await calls(page, 'session_save'))).not.toContain('live-forward')
   await page.clock.fastForward(31000)
   await expect(page.locator('.errline')).toContainText('VNC handshake timed out')
+})
+test('SFTP follows only on request, never runs shell commands, and manual navigation disables following', async ({
+  page,
+}) => {
+  const form = await connect(page, 'ssh', 'alice@target.example')
+  await form.getByLabel('Authentication').selectOption('agent')
+  await submit(page)
+  const path = page.getByLabel('Path', { exact: true })
+  await expect(path).toHaveValue('/')
+  const osc = (value) =>
+    page.evaluate(
+      (value) => window.ssh.onmessage({ event: 'data', data: { data: '\x1b]7;' + value + '\x07' } }),
+      value,
+    )
+  await osc('file://host/home/test%20path')
+  await expect(page.getByTitle('Go to terminal directory · /home/test path')).toBeVisible()
+  await expect(path).toHaveValue('/')
+  const follow = page.getByTitle('Follow terminal folder')
+  await follow.click()
+  await expect(path).toHaveValue('/home/test path')
+  await osc('file://host/new')
+  await expect(path).toHaveValue('/new')
+  await osc('file://host/bad%0Apath')
+  await expect(page.getByText(/Waiting for the shell/)).toBeVisible()
+  await expect(path).toHaveValue('/new')
+  await page.getByTitle('Home directory').click()
+  await expect(follow).toHaveAttribute('aria-pressed', 'false')
+  await expect(path).toHaveValue('/')
+  expect(await calls(page, 'ssh_write')).toHaveLength(0)
+})
+
+test('a narrow split can switch from files to a visible terminal without losing an active upload', async ({
+  page,
+}) => {
+  const form = await connect(page, 'ssh', 'alice@target.example')
+  await form.getByLabel('Authentication').selectOption('agent')
+  await submit(page)
+  await expect(page.locator('.filelist')).toBeVisible()
+  await page.evaluate(() => {
+    const invoke = window.__TAURI_INTERNALS__.invoke
+    window.__TAURI_INTERNALS__.invoke = (cmd, ...args) => {
+      if (cmd === 'sftp_prepare') return Promise.resolve([{ name: 'sample', id: 'ticket' }])
+      if (cmd === 'sftp_transfer') return new Promise((resolve) => (window.finishUpload = resolve))
+      return invoke(cmd, ...args)
+    }
+  })
+  await page.keyboard.press('Meta+d')
+  const ssh = page.locator('.pane').first()
+  await expect(page.locator('.pane:visible')).toHaveCount(2)
+  await page.locator('.tabname').first().click()
+  await expect(ssh.locator('.termview')).toBeHidden()
+  await expect(ssh.getByLabel('Path', { exact: true })).toBeFocused()
+  await ssh.getByTitle('Upload', { exact: true }).click()
+  await expect(ssh.locator('[data-transferring=true]')).toBeVisible()
+  await page.keyboard.press('Meta+Shift+e')
+  await expect(ssh.locator('.termview')).toBeVisible()
+  await expect(ssh.locator('.xterm-helper-textarea')).toBeFocused()
+  await expect(ssh.locator('[data-transferring=true]')).toHaveCount(1)
+  await page.keyboard.press('Meta+Shift+e')
+  await expect(ssh.locator('.termview')).toBeHidden()
+  await page.evaluate(() => window.finishUpload(512))
+  await expect(ssh.locator('.transfer-row')).toContainText('512 B')
 })

@@ -369,6 +369,7 @@ export type Credentials = {
 }
 export type Protocol = SessionKind['type']
 export interface Connection {
+  activity?: boolean
   id: string
   profile: SessionProfile
   title?: string
@@ -378,6 +379,8 @@ export interface Connection {
   backendId?: string
 }
 export type Preferences = {
+  mark?: string
+  highlights?: import('./Highlights').HighlightPreferences
   theme: import('./themes').ThemeChoice
   fontSize: number
   cursor: 'block' | 'bar' | 'underline'

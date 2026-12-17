@@ -33,3 +33,7 @@ npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis -- --locke
 ```
 
 The resulting installer is under `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`. The Windows workflow builds on version tags and can be re-run on a tag. Only the publication job has permission to attach files to a release. It does not overwrite existing assets.
+
+## Header logo archive
+
+Run `bash scripts/package-logos.sh` on macOS to export the optional marks from `apps/desktop/ui/public/marks`. The archive under `release/` contains each original SVG, a 1024 px PNG, ICNS and ICO files, and the preview sheet. Attach it with its SHA-256 file to the release.

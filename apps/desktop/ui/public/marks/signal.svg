@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>Alpine Ty · Signal</title>
+  <rect x="4" y="4" width="120" height="120" rx="27" fill="#ee4035"/>
+  <circle cx="91" cy="35" r="12" fill="#ffdfab"/>
+  <path fill="#fff9ef" d="M14 77 51 24 88 77H72L51 46 30 77Z"/>
+  <path fill="#fff9ef" d="M26 60 34 48 64 81 40 105H21L45 81ZM65 91H105V104H52Z"/>
+</svg>

@@ -566,6 +566,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(rdp::Sessions::default())
         .manage(vnc::Sessions::default())
+        .manage(ssh::sftp::transfers::Transfers::default())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let app_dir = app
@@ -606,13 +607,18 @@ pub fn run() {
             ssh::ssh_list,
             ssh::ssh_write,
             ssh::ssh_resize,
+            ssh::sftp::monitor::sftp_linux_status,
             ssh::sftp::sftp_home,
             ssh::sftp::sftp_list,
             ssh::sftp::sftp_mkdir_cmd,
             ssh::sftp::sftp_delete,
             ssh::sftp::sftp_rename_cmd,
-            ssh::sftp::sftp_upload,
-            ssh::sftp::sftp_download,
+            ssh::sftp::editor::sftp_read_text,
+            ssh::sftp::editor::sftp_save_text,
+            ssh::sftp::transfers::sftp_prepare,
+            ssh::sftp::transfers::sftp_transfer,
+            ssh::sftp::transfers::sftp_transfer_chunk,
+            ssh::sftp::transfers::sftp_transfer_cancel,
             // Local and remote terminals
             pty::local_info,
             remote::remote_pty_spawn,

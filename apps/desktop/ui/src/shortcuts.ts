@@ -31,6 +31,7 @@ export const shortcuts = {
   tab: shortcut('workspace', 'Digit', 'Switch to tab', 'Zum Tab wechseln', { display: '1–9' }),
   rename: shortcut('workspace', 'R', 'Rename active tab', 'Aktiven Tab umbenennen', { shifted: true }),
   close: shortcut('workspace', 'W', 'Close active tab', 'Aktiven Tab schließen'),
+  duplicate: shortcut('workspace', 'U', 'Duplicate active tab', 'Aktiven Tab duplizieren', { shifted: true }),
   split: shortcut('workspace', 'D', 'Split with a local terminal', 'Mit lokalem Terminal teilen'),
   arrange: shortcut('workspace', 'S', 'Arrange split view', 'Geteilte Ansicht anordnen', { shifted: true }),
   find: shortcut('terminal', 'F', 'Find in terminal', 'Im Terminal suchen'),

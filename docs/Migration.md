@@ -14,19 +14,46 @@ The parser recognizes some export layouts. Absence of a warning does not guarant
 
 ## Workflow comparison
 
-This overview compares selected workflows in the [MobaXterm feature list](https://mobaxterm.mobatek.net/features.html) and [user guide](https://mobaxterm.mobatek.net/documentation.html) with Alpine Ty 0.4.0. Compatibility depends on your server and configuration.
+The table maps everyday tasks from the [MobaXterm feature list](https://mobaxterm.mobatek.net/features.html) and [user guide](https://mobaxterm.mobatek.net/documentation.html) to Alpine Ty 0.5.0. Start with a test session and a disposable file.
 
-| Workflow | Alpine Ty 0.4.0 | What to check |
+| MobaXterm workflow | In Alpine Ty 0.5.0 | What to check |
 | --- | --- | --- |
-| SSH and terminal tabs | SSH, local shell, search, up to eight split panes | The local shell uses tools already installed on your computer. |
-| File transfer alongside SSH | Integrated SFTP browser, upload, download, rename, create and delete | Use the terminal-directory button if your shell reports a path via OSC 7. There is no desktop drag-and-drop transfer. |
-| Several terminals at once | Broadcast to explicitly selected terminals | Review targets before each send. Snippets insert text and do not replay mouse actions. |
+| SSH tabs and local shell | Search, split up to eight panes, duplicate a tab with ⌘⇧U or Ctrl+Shift+U | A duplicate starts a fresh session from the same profile. Local commands depend on the tools installed on your computer. |
+| Graphical SSH browser | Filter the SFTP listing, drop files to upload, download selected files, rename, create folders and delete entries | Dragging works from the desktop into the pane. Downloads use a folder picker. Folder transfers, SCP fallback and transfer resume are unavailable. |
+| MobaTextEditor | Choose **Edit file** beside a remote filename | Regular UTF-8 files up to 1 MiB. See [replacement limits](#editing-remote-files). |
+| MultiExec | **Send to multiple terminals** sends a single reviewed message to selected sessions | Each send requires confirmation. There is no live keystroke mirroring. |
+| Macros | Save reusable text as snippets. Record terminal output for playback. | Output recordings cannot replay commands on a server. Input macro recording is unavailable. |
+| Terminal coloring | Enable **Settings → Terminal highlights → Highlight keywords** | Use comma-separated words and phrases. Matching ignores case. Highlighting skips alternate screens and has no custom syntax definitions. |
+| Remote monitoring | Optional Linux status strip in SSH and X11 tabs | Load, memory and uptime require SFTP access to Linux procfs. Polling pauses when hidden and stops after an error. |
 | RDP | Embedded IronRDP with TLS and NLA using NTLM | RD Gateway, Kerberos-only servers, audio, clipboard and drive redirection are unsupported. |
-| VNC | Embedded noVNC over RFB with a local SSH tunnel selector | Confirm each direct connection, including loopback. Saved profiles retain the address only. Choose the active forward again when reconnecting. Reconnect manually. Clipboard sharing is unavailable. |
+| VNC | Embedded noVNC over RFB with a local SSH tunnel selector | Confirm each direct connection, including loopback. Saved profiles retain the address only. Choose the active forward again when reconnecting. Reconnect manually. Text exchange is manual and limited to 16 KiB. Sending uses Latin-1. View-only mode disables the clipboard. |
 | Remote graphical applications | Sandboxed WebAssembly X server per X11 tab, over SSH only | The SSH server needs X11 forwarding and `xauth`. No XQuartz or local X11 port is required. |
 | SSH gateway and port forwarding | One manually configured jump host, local and remote forwarding, authenticated SOCKS5 | Recreate tunnels after reconnecting. Jump host chains are unsupported. |
 | Other connections | Serial, Telnet and Mosh | Telnet uses plaintext. Mosh requires installed tools on both ends. FTP and XDMCP are unavailable. |
 | Credentials and history | Local encrypted vault, optional history, output recordings | Profiles, snippets and recordings are outside the vault. Recordings start only after confirmation and may contain sensitive output. |
+
+## Moving files alongside SSH
+
+1. Open **SFTP files** with **⌘⇧E** or **Ctrl+Shift+E**. If your shell sends OSC 7 working-directory reports, the terminal icon jumps to its folder once. Enable **Follow terminal folder** to follow subsequent reports. This option is off by default. Browsing manually turns it off again. Only the path on the connected server changes.
+2. Pick several files with **Upload** or drop files into the SFTP pane. Check the drop confirmation for the host, path and filenames. Click a remote filename to download it, or check several files and choose **Download selected**. Pick a local destination folder.
+3. Expand **Transfers** to check each file or cancel queued and active work. A name collision leaves the existing file intact and the queue continues. Downloads require a local filesystem with hard links. After a disconnect, check both folders before requeuing unfinished files. An interrupted connection can leave a temporary `.alpty-*.part` file on the server.
+
+## Editing remote files
+
+Use **Edit file** and search with **⌘F** or **Ctrl+F**. The editor rejects symbolic links and binary files. It preserves an existing UTF-8 byte order mark and consistent line endings. Mixed line endings become LF on save.
+
+**Save a copy** creates a new file in the same folder and makes it the active document. Use it when another writer may be working on the file or when metadata matters. If the connection drops, use **Copy text** before closing to keep your draft.
+
+**Save** asks for confirmation before replacing a file. Alpine Ty uploads a temporary file, checks the original contents and metadata again, and requests an atomic rename using the server's `posix-rename@openssh.com` extension. Replacement requires a writable folder, matching owner and group, and ordinary Unix permissions that allow owner writes. Special mode bits prevent replacement.
+
+- The replacement has a new inode. Other hard links still refer to the previous contents. Access control lists (ACLs) and extended attributes may be lost.
+- The editor cannot lock the file between the final check and rename. A concurrent write in that interval can be lost. Coordinate with other writers before replacing a shared file.
+
+## Checking terminal input and output
+
+Hidden terminals show a **New output** indicator until their pane becomes visible. When clipboard text or a snippet contains line breaks, tabs or hidden controls, **Review paste** marks those characters and shows the target. Check even a final newline, which can execute a command. Confirming a shortened preview sends the full text.
+
+Use **⌘⇧M** or **Ctrl+Shift+M** to select the destination terminals. **Press Enter after sending** is off by default. Choose **Review input** and verify both the addresses and the message. A session change requires a fresh selection. Messages go to each terminal in sequence, so a failure can leave some destinations already updated.
 
 ## Check your first connection
 
@@ -49,3 +76,9 @@ Open **SSH tunnels → New tunnel** and select an active SSH, SFTP or X11 connec
 **Reconnect automatically** retries dropped connections after delays of 2, 4 and 8 seconds. Authentication or server identity errors stop retries. SSH, SFTP and X11 require an agent or unlocked vault at each hop without an extra passphrase. The new connection starts without replaying commands or reopening tunnels.
 
 With automatic reconnect enabled, embedded RDP retains the password in process memory until the session ends. Retries require the exact same server certificate. After a certificate renewal, reconnect manually and verify the replacement.
+
+## Choosing a header logo
+
+**Settings → Header logo** offers **Original** and five new designs. [Download the five 0.5.0 designs](https://github.com/hackit90/alpty/releases/download/v0.5.0/Alpine-Ty-0.5.0-logos.zip).
+
+![Header logos Ascent, Glacier, Signal, Dusk and Traverse](images/marks.png)
