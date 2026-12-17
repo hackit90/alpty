@@ -8,7 +8,7 @@ import { Notice } from './common'
 type Props = {
   op: Operation
   valid: boolean
-  write: (data: string, signal: AbortSignal) => Promise<void>
+  write: (data: string, signal: AbortSignal, waitFor?: string) => Promise<void>
   close: (message?: string) => void
   focus: () => void
 }
@@ -44,7 +44,7 @@ function Playback({ play, valid, write, close, op }: Props & { play: NonNullable
     setSending(true)
     try {
       const data = step.text + (step.enter ? '\r' : '')
-      if (data) await write(data, signal)
+      if (data) await write(data, signal, step.waitFor)
       if (signal.aborted) return
       if (index + 1 === item.steps.length)
         stop(
@@ -119,6 +119,12 @@ function Playback({ play, valid, write, close, op }: Props & { play: NonNullable
           <span>
             <CornerDownLeft size={14} /> Enter
           </span>
+        )}
+        {step.waitFor && (
+          <small className="truncate">
+            {sending ? t('Waiting for ', 'Warte auf ') : t('Then wait for ', 'Dann warten auf ')}
+            <bdi>{step.waitFor}</bdi>
+          </small>
         )}
         {manual ? (
           <button className="btn primary" onClick={next} disabled={sending || !valid}>

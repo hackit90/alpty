@@ -254,7 +254,30 @@ pub(super) async fn connect(
         connector.config.domain = domain;
         connector.config.credentials = Credentials::UsernamePassword {
             username,
-            password: if endpoint.auto_reconnect {
+            // Resolve only after the peer certificate and CredSSP have been checked.
+            // A locked or changed vault is checked again on each reconnect.
+            password: if let Some((slot, id)) = &endpoint.vault {
+                let guard = slot.lock();
+                let vault = guard.as_ref().ok_or_else(|| {
+                    Failure::stop(ui_text("The vault is locked.", "Tresor ist gesperrt."))
+                })?;
+                vault
+                    .get(id)
+                    .filter(|e| {
+                        e.kind == "password"
+                            && !e.secret.is_empty()
+                            && e.secret.len() <= 4096
+                            && !e.secret.contains('\0')
+                    })
+                    .ok_or_else(|| {
+                        Failure::stop(ui_text(
+                            "RDP vault password unavailable.",
+                            "RDP-Tresorpasswort nicht verfügbar.",
+                        ))
+                    })?
+                    .secret
+                    .clone()
+            } else if endpoint.auto_reconnect {
                 endpoint.password.to_string()
             } else {
                 std::mem::take(&mut *endpoint.password)

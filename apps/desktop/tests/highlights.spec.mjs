@@ -24,6 +24,7 @@ test.beforeEach(async ({ page }) => {
       },
     }
   })
+  await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/')
   await page.locator('.local-start').click()
   await expect(page.getByLabel('Terminal input')).toBeFocused()

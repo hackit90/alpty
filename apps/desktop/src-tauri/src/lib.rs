@@ -83,6 +83,8 @@ pub enum SessionKind {
         stop_bits: String,
         parity: String,
         flow_control: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        eol: Option<serial::LineEnding>,
     },
     LocalShell,
     X11 {
@@ -120,6 +122,10 @@ pub struct SessionProfile {
     pub gateway: Option<ssh::JumpRoute<Gateway>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconnect: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive_secs: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_secs: Option<u16>,
     pub id: String,
     pub name: String,
     pub folder: Option<String>,
@@ -146,8 +152,9 @@ pub struct AppState {
     ssh_auth: ssh::interactive::Requests,
     pub pty_sessions: Arc<Mutex<HashMap<String, PtySession>>>,
     serial_sessions: Arc<Mutex<HashMap<String, serial::SerialSession>>>,
-    pub vault: Arc<Mutex<Option<Vault>>>,
+    pub vault: Arc<vault::VaultSlot>,
     profiles: ListStore<SessionProfile>,
+    saved_tunnels: ssh::tunnel::saved::Store,
     snippets: ListStore<Snippet>,
     macros: ListStore<macros::Macro>,
     macro_writes: macro_io::Tickets,
@@ -165,8 +172,9 @@ impl AppState {
             ssh_auth: ssh::interactive::Requests::default(),
             pty_sessions: Arc::new(Mutex::new(HashMap::new())),
             serial_sessions: Arc::default(),
-            vault: Arc::new(Mutex::new(None)),
+            vault: Arc::default(),
             profiles: ListStore::new(app_dir.join("sessions.json")),
+            saved_tunnels: ssh::tunnel::saved::Store::new(app_dir.join("tunnels.json")),
             snippets: ListStore::new(app_dir.join("snippets.json")),
             macros: ListStore::new(app_dir.join("macros.json")),
             macro_writes: macro_io::Tickets::default(),
@@ -313,7 +321,11 @@ fn vault_exists(state: State<'_, AppState>) -> Result<bool, String> {
 }
 
 #[tauri::command]
-async fn vault_unlock(state: State<'_, AppState>, master_password: String) -> Result<(), String> {
+async fn vault_unlock(
+    state: State<'_, AppState>,
+    master_password: String,
+    minutes: Option<u8>,
+) -> Result<(), String> {
     let path = state.vault_path();
     let shared = Arc::clone(&state.vault);
     let password = zeroize::Zeroizing::new(master_password);
@@ -325,11 +337,35 @@ async fn vault_unlock(state: State<'_, AppState>, master_password: String) -> Re
         } else {
             Vault::create(&path, &password)
         };
-        *guard = Some(vault.map_err(|e| e.to_string())?);
-        Ok(())
+        let mut vault = vault.map_err(|e| e.to_string())?;
+        vault.idle_minutes(minutes.unwrap_or(15));
+        *guard = Some(vault);
+        Ok::<_, String>(())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    state.vault.watch();
+    Ok(())
+}
+
+#[tauri::command]
+fn vault_activity(state: State<'_, AppState>, minutes: u8, active: bool) -> bool {
+    state.vault.activity(minutes, active)
+}
+
+#[tauri::command]
+async fn vault_change_password(
+    state: State<'_, AppState>,
+    current_password: String,
+    new_password: String,
+) -> Result<(), String> {
+    let current = zeroize::Zeroizing::new(current_password);
+    let replacement = zeroize::Zeroizing::new(new_password);
+    let shared = Arc::clone(&state.vault);
+    let session = shared.session()?;
+    tokio::task::spawn_blocking(move || shared.change_password(session, current, replacement))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -386,6 +422,7 @@ async fn vault_import_key(
     passphrase: Option<String>,
 ) -> Result<Option<String>, String> {
     let phrase = zeroize::Zeroizing::new(passphrase.unwrap_or_default());
+    let session = state.vault.session()?;
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title(crate::ui_text(
             "Import private SSH key",
@@ -404,9 +441,9 @@ async fn vault_import_key(
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
-    let mut guard = state.vault.lock();
-    let vault = guard.as_mut().ok_or("Tresor ist gesperrt.")?;
-    vault.put(entry).map(Some).map_err(|e| e.to_string())
+    state
+        .vault
+        .commit(session, |vault| vault.put(entry).map(Some))
 }
 
 #[tauri::command]
@@ -414,12 +451,18 @@ async fn vault_generate_key(
     state: State<'_, AppState>,
     label: String,
     username: Option<String>,
+    algorithm: Option<vault::KeyType>,
 ) -> Result<vault::GeneratedKey, String> {
-    let mut guard = state.vault.lock();
-    let vault = guard.as_mut().ok_or("Tresor ist gesperrt.")?;
-    vault
-        .generate_key(label, username)
-        .map_err(|e| e.to_string())
+    let session = state.vault.session()?;
+    // RSA generation can take seconds. Keep it off both the async executor
+    // and the vault mutex, and discard the key if the user locks meanwhile.
+    let entry = tokio::task::spawn_blocking(move || {
+        VaultEntry::generate(label, username, algorithm.unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    state.vault.commit(session, |vault| vault.save_key(entry))
 }
 
 #[tauri::command]
@@ -624,6 +667,9 @@ pub fn run() {
             ssh::sftp::monitor::sftp_linux_status,
             ssh::sftp::sftp_home,
             ssh::sftp::sftp_list,
+            ssh::sftp::access::sftp_chmod,
+            ssh::sftp::transfers::local::sftp_local_browse,
+            ssh::sftp::transfers::local::sftp_local_forget,
             ssh::sftp::sftp_mkdir_cmd,
             ssh::sftp::sftp_delete,
             ssh::sftp::sftp_rename_cmd,
@@ -653,6 +699,8 @@ pub fn run() {
             vault_import_key,
             vault_public_key,
             vault_unlock,
+            vault_activity,
+            vault_change_password,
             vault_lock,
             vault_is_unlocked,
             vault_entry_list,
@@ -663,10 +711,15 @@ pub fn run() {
             snippet_save,
             snippet_delete,
             snippet_send,
-            // Tunnels (3)
+            // Tunnels (8)
             ssh::tunnel::tunnel_list,
             ssh::tunnel::tunnel_open,
             ssh::tunnel::tunnel_close,
+            ssh::tunnel::saved::tunnel_saved,
+            ssh::tunnel::saved::tunnel_save,
+            ssh::tunnel::saved::tunnel_start,
+            ssh::tunnel::saved::tunnel_forget,
+            ssh::tunnel::saved::tunnel_restore,
             // Network Tools (7)
             tcp_ping,
             port_scan_spec,
@@ -678,6 +731,7 @@ pub fn run() {
             serial::serial_list_ports,
             serial::serial_open,
             serial::serial_write,
+            serial::serial_break,
             serial::serial_close,
             // App
             app_version,

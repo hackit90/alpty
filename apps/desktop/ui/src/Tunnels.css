@@ -1,0 +1,42 @@
+.tunnel-page {
+  container-type: inline-size;
+}
+.tunnel-row {
+  padding-inline: 0;
+}
+.tunnel-info {
+  min-width: 0;
+}
+.tunnel-info .actions {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.tunnel-info .actions > * {
+  margin-top: 0;
+}
+.tunnel-path {
+  overflow-wrap: anywhere;
+}
+.tunnel-traffic {
+  font-variant-numeric: tabular-nums;
+  min-width: 76px;
+  text-align: right;
+  white-space: nowrap;
+}
+@container (width < 630px) {
+  .tunnel-row {
+    flex-wrap: wrap;
+  }
+  .tunnel-info {
+    flex-basis: 100%;
+  }
+  .tunnel-traffic {
+    display: flex;
+    gap: 12px;
+    margin-right: auto;
+  }
+  .tunnel-page .pagehead {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

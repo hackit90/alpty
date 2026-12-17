@@ -11,6 +11,9 @@ test.beforeEach(async ({ page }) => {
     window.chunks = []
     window.files = ['alpha.bin', 'beta.txt', 'gamma.txt']
     window.listings = []
+    window.local = []
+    window.forgotten = []
+    window.changes = []
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' } },
       transformCallback: () => ++index,
@@ -36,7 +39,35 @@ test.beforeEach(async ({ page }) => {
               path: args.path + '/' + name,
               is_dir: name === 'docs',
               size: 512,
+              uid: 1001,
+              gid: 100,
+              modified: 1700000000,
+              permissions: name === 'docs' ? 0o40750 : 0o100640,
             }))
+          case 'sftp_local_browse': {
+            window.local.push(args)
+            const parent = args.action.kind === 'enter'
+            return {
+              grant: 'local-' + window.local.length,
+              label: parent ? 'Project/assets' : 'Project',
+              parent,
+              skipped: 0,
+              entries: parent
+                ? []
+                : [
+                    { name: 'assets', is_dir: true },
+                    { name: 'hello.txt', is_dir: false, size: 19 },
+                  ],
+            }
+          }
+          case 'sftp_local_forget':
+            window.forgotten.push(args)
+            return
+          case 'sftp_delete':
+          case 'sftp_rename_cmd':
+          case 'sftp_chmod':
+            window.changes.push({ cmd, ...args })
+            return window.failed || []
           case 'sftp_prepare': {
             window.prepared.push(args)
             const { selection } = args
@@ -47,6 +78,7 @@ test.beforeEach(async ({ page }) => {
             return names.map((name) => ({
               name,
               id: 'ticket-' + name,
+              verify: args.verify,
               folder: selection.kind === 'uploadfolder' || selection.folders?.includes(name),
               parent: selection.kind === 'download' ? 'Downloads' : null,
             }))
@@ -343,4 +375,208 @@ test('cancelling a folder preserves native partial-transfer warnings', async ({ 
   await expect(row(page, 'build').getByRole('alert')).toContainText(
     'Check partial files in /home/alice/build',
   )
+})
+
+test('permission grid preserves metadata in a reviewed non-recursive batch, reporting partial changes', async ({
+  page,
+}) => {
+  const dialog = page.getByRole('dialog', { name: 'Permissions' })
+  await page.getByLabel('Select docs', { exact: true }).check()
+  const one = page.getByLabel('Select one.txt', { exact: true })
+  await one.check()
+  await one.press('Alt+Enter')
+  await expect(dialog).toContainText('UID 1001')
+  await expect(dialog).toContainText('GID 100')
+  const mode = dialog.getByLabel('Octal mode')
+  await expect(mode).toHaveValue('')
+  const apply = dialog.getByRole('button', { name: 'Apply permissions' })
+  await expect(apply).toBeDisabled()
+  await mode.fill('888')
+  await expect(apply).toBeDisabled()
+  await mode.fill('200')
+  await expect(dialog).toContainText('can lock you out')
+  await mode.fill('700')
+  await dialog.getByLabel('Group · Read').check()
+  await expect(mode).toHaveValue('740')
+  await page.evaluate(() => (window.failed = [{ path: '/home/alice/docs', reason: 'Access denied' }]))
+  await apply.click()
+  await expect(dialog).toContainText('1 of 2 changes failed')
+  await expect(dialog).toContainText('Access denied')
+  await dialog.getByText('Refresh folder').click()
+  expect(await page.evaluate(() => window.changes)).toEqual([
+    {
+      cmd: 'sftp_chmod',
+      sshId: 'sftp-1',
+      mode: 0o740,
+      targets: [
+        {
+          path: '/home/alice/docs',
+          uid: 1001,
+          gid: 100,
+          size: 512,
+          permissions: 0o40750,
+          modified: 1700000000,
+        },
+        {
+          path: '/home/alice/one.txt',
+          uid: 1001,
+          gid: 100,
+          size: 512,
+          permissions: 0o100640,
+          modified: 1700000000,
+        },
+      ],
+    },
+  ])
+  await expect(one).not.toBeChecked()
+})
+
+test('filtered keyboard selection previews bulk rename and requires a fresh confirmation for deletion', async ({
+  page,
+}) => {
+  await page.getByLabel('Filter files', { exact: true }).fill('txt')
+  const one = page.getByLabel('Select one.txt', { exact: true })
+  await one.press('Control+a')
+  await expect(one).toBeChecked()
+  await one.press('F2')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Prefix').fill('../')
+  await expect(dialog.getByRole('button', { name: 'Rename' })).toBeDisabled()
+  await dialog.getByLabel('Prefix').fill('old-')
+  await expect(dialog).toContainText('old-one.txt')
+  await expect(dialog).toContainText('old-two.txt')
+  await expect(dialog).not.toContainText('docs')
+  await dialog.getByRole('button', { name: 'Rename' }).click()
+  await expect(dialog).toHaveCount(0)
+  await one.press('Control+a')
+  await one.press('Delete')
+  await expect(dialog).toContainText('Only empty folders')
+  await page.keyboard.press('Escape')
+  expect(await page.evaluate(() => window.changes)).toEqual(
+    ['one.txt', 'two.txt'].map((name) => ({
+      cmd: 'sftp_rename_cmd',
+      sshId: 'sftp-1',
+      from: '/home/alice/' + name,
+      to: '/home/alice/old-' + name,
+      expected: { permissions: 0o100640, uid: 1001, gid: 100, size: 512, modified: 1700000000 },
+    })),
+  )
+})
+
+test('local pane drag uses only the current folder grant, asks before both directions and refreshes after download', async ({
+  page,
+}) => {
+  await page.getByTitle('Choose local folder').click()
+  await expect(page.getByTitle('Local parent folder')).toBeDisabled()
+  const local = page.getByLabel('Local files', { exact: true })
+  const remote = page.getByLabel('Remote files', { exact: true })
+  await local.getByTitle('Upload hello.txt').dragTo(remote)
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Project')
+  await expect(dialog).toContainText('/home/alice')
+  expect(await started(page)).toEqual([])
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByTitle('Download one.txt').dragTo(local)
+  await expect(dialog).toHaveAccessibleName('Confirm download')
+  expect(await started(page)).toEqual([])
+  await dialog.getByRole('button', { name: 'Download (1)' }).click()
+  await expect.poll(() => started(page)).toEqual(['ticket-one.txt'])
+  await complete(page)
+  await expect.poll(() => page.evaluate(() => window.local.length)).toBe(2)
+  await local.getByTitle('Open local · assets').click()
+  await expect(local).toContainText('Project/assets')
+  await expect(page.getByTitle('Local parent folder')).toBeEnabled()
+  await page.getByTitle('Close local folder').click()
+  await expect(local).toHaveCount(0)
+  expect(await page.evaluate(() => window.forgotten)).toEqual([{ grant: 'local-3', sshId: 'sftp-1' }])
+  expect(await page.evaluate(() => window.prepared)).toEqual(
+    ['hello.txt', 'one.txt'].map((name, i) => ({
+      sshId: 'sftp-1',
+      path: '/home/alice',
+      selection: { kind: 'pane', grant: 'local-1', download: !!i, names: [name], folders: [] },
+    })),
+  )
+})
+
+test('local pane supports multiple selections without drag and revokes browsing on disconnect', async ({
+  page,
+}) => {
+  await page.getByTitle('Choose local folder').click()
+  await page.getByLabel('Select all local files').check()
+  await page.getByTitle('Upload selected').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toHaveAccessibleName('Confirm folder upload')
+  await expect(dialog).toContainText('hidden files')
+  await page.keyboard.press('Escape')
+  expect(await started(page)).toEqual([])
+  expect(await page.evaluate(() => window.prepared[0].selection)).toEqual({
+    kind: 'pane',
+    grant: 'local-1',
+    download: false,
+    names: ['assets', 'hello.txt'],
+    folders: ['assets'],
+  })
+  await page.evaluate(() =>
+    window.connection.onmessage({ event: 'error', data: { message: 'SSH transport: disconnected' } }),
+  )
+  await expect
+    .poll(() => page.evaluate(() => window.forgotten))
+    .toEqual([{ grant: 'local-1', sshId: 'sftp-1' }])
+})
+
+test('compact local and remote panes remain within the viewport and ignore unrelated drops', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 680 })
+  await page.getByTitle('Choose local folder').click()
+  const local = page.getByLabel('Local files', { exact: true })
+  const rogue = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.setData('application/x-alpine-ty-files', 'not-this-session')
+    return data
+  })
+  await local.dispatchEvent('drop', { dataTransfer: rogue })
+  expect(await page.evaluate(() => window.prepared)).toEqual([])
+  for (const selector of ['.file-panes', '.filelist', '.local-list']) {
+    const pane = page.locator(selector)
+    await expect(pane).toBeVisible()
+    expect(await pane.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1)
+  }
+})
+
+test('SHA-256 readback is opt-in and stays bound to the ticket through verification, failure and cancellation', async ({
+  page,
+}) => {
+  const toggle = page.getByLabel('Verify transfers with SHA-256')
+  await expect(toggle).not.toBeChecked()
+  await toggle.check()
+  await expect(page.getByText(/doubling file traffic/)).toBeVisible()
+  await page.getByTitle('Download one.txt').click()
+  await toggle.uncheck()
+  await page.evaluate(() =>
+    window.active.onProgress.onmessage({ bytes: 512, total: 512, request: 0, verifying: true }),
+  )
+  await expect(row(page, 'one.txt')).toContainText('Checking SHA-256')
+  await complete(page)
+  await expect(row(page, 'one.txt')).toContainText('512 B · SHA-256')
+  await toggle.check()
+  await page.getByTitle('Download two.txt').click()
+  await page.evaluate(() => window.active.reject('SHA-256 verification failed'))
+  await expect(row(page, 'two.txt')).toContainText('Failed')
+  await expect(row(page, 'two.txt').getByRole('alert')).toContainText('SHA-256 verification failed')
+  await page.getByTitle('Download folder', { exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Download (1)' }).click()
+  await page.evaluate(() =>
+    window.active.onProgress.onmessage({
+      bytes: 512,
+      total: 512,
+      request: 0,
+      verifying: true,
+      tree: { items: 0, count: 1, path: 'one.bin' },
+    }),
+  )
+  await expect(row(page, 'docs')).toContainText('Checking SHA-256')
+  await page.getByTitle('Cancel docs').click()
+  await expect(row(page, 'docs')).toContainText('Cancelled')
+  expect(await page.evaluate(() => window.prepared.map((job) => job.verify))).toEqual([true, true, true])
 })

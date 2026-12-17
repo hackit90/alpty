@@ -1,0 +1,70 @@
+.terminal-colors .modalhead h2 {
+  margin: 0;
+}
+.terminal-colors .actions,
+.color-source,
+.base-colors > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.terminal-colors .actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.color-source .btn {
+  flex: none;
+}
+.color-source select {
+  min-width: 0;
+  max-width: 68%;
+}
+.color-preview {
+  padding: 17px 14px;
+  font: 13px/1.6 var(--mono);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+}
+.color-preview i {
+  display: inline-block;
+  vertical-align: -2px;
+  width: 0.6em;
+  height: 1.2em;
+}
+.base-colors,
+.ansi-colors {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.ansi-colors {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+.base-colors label,
+.ansi-colors label {
+  position: relative;
+  display: block;
+  height: 30px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px #8885;
+  overflow: hidden;
+}
+.base-colors label {
+  flex: 0 0 30px;
+}
+.color-editor label:has(:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.color-editor label:hover {
+  box-shadow: inset 0 0 0 2px var(--text);
+}
+.color-editor input[type='color']:not([type='checkbox']):not([type='range']) {
+  position: absolute;
+  opacity: 0;
+  cursor: pointer;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+}

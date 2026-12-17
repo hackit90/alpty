@@ -21,6 +21,9 @@ const messages = new Map<string, string>([
   ['Falsches Passwort oder beschädigter Tresor.', 'Incorrect password or damaged vault.'],
   ['Unbekanntes oder ungültiges Tresorformat.', 'Unknown or invalid vault format.'],
   ['Master-Passwort fehlt.', 'Enter the master password.'],
+  ['Wähle ein anderes Master-Passwort.', 'Choose a different master password.'],
+  ['Das aktuelle Master-Passwort stimmt nicht.', 'The current master password is incorrect.'],
+  ['Der SSH-Schlüssel konnte nicht erzeugt werden.', 'Could not generate the SSH key.'],
   ['Verschlüsselung fehlgeschlagen.', 'Encryption failed.'],
   ['Tresor kann nicht gelesen oder geschrieben werden', 'Could not read or write the vault'],
   [

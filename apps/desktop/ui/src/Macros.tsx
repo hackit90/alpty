@@ -1,3 +1,5 @@
+import { Parameters } from './ParameterDialog'
+import { parameterNames } from './parameters'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDown,
@@ -15,8 +17,9 @@ import {
   Search,
   Trash2,
   Video,
+  Timer,
 } from 'lucide-react'
-import { invoke, type Connection } from './api'
+import { invoke, type Snippet, type Connection } from './api'
 import { Busy, IconBtn, Modal, Notice, PageHead, useTask } from './common'
 import { t, uiError } from './i18n'
 import { address, tabTitle } from './profiles'
@@ -56,6 +59,10 @@ const commit = (additions: Macro[], previous?: Macro) =>
   invoke<Macro[]>('macro_commit', { additions, previous: previous ?? null })
 const targetOf = (tab: Connection): Target => ({ tab: tab.id, backend: tab.backendId!, label: labelFor(tab) })
 
+function bind(item: Macro, lines: string[]): Macro {
+  return { ...item, steps: item.steps.map((s, i) => ({ ...s, text: lines[i] })) }
+}
+
 function Preview({ item }: { item: Definition }) {
   return (
     <ol className="macro-preview">
@@ -63,7 +70,15 @@ function Preview({ item }: { item: Definition }) {
         <li key={i}>
           <span>{i + 1}</span>
           <small>{s.delayMs ? s.delayMs + ' ms' : '—'}</small>
-          <code dir="ltr">{s.text}</code>
+          <code dir="ltr">
+            {s.text}
+            {s.waitFor && (
+              <span className="macro-check">
+                {t('Then wait for ', 'Dann warten auf ')}
+                <bdi>{s.waitFor}</bdi> · 30 s
+              </span>
+            )}
+          </code>
           {s.enter && (
             <strong>
               <CornerDownLeft size={14} />
@@ -82,9 +97,11 @@ export function MacroEditor({
   saved,
   close,
   recorded = false,
+  snippets = [],
 }: {
   initial: Macro
   previous?: Macro
+  snippets?: Snippet[]
   recorded?: boolean
   saved: (items: Macro[]) => void
   close: () => void
@@ -109,8 +126,21 @@ export function MacroEditor({
     change(updated)
   }
   const list = useRef<HTMLDivElement>(null)
-  function add() {
-    change([...item.steps, fresh()])
+  const choices = snippets.filter(
+    (s) =>
+      !!s.content && !validation({ name: 'Snippet', steps: [{ text: s.content, enter: false, delayMs: 0 }] }),
+  )
+  function add(text?: string) {
+    const step = text ? { ...fresh(), text, enter: false } : fresh()
+    change(
+      text &&
+        item.steps.length === 1 &&
+        !item.steps[0].text &&
+        !item.steps[0].delayMs &&
+        !item.steps[0].waitFor
+        ? [step]
+        : [...item.steps, step],
+    )
     requestAnimationFrame(() =>
       list.current?.querySelector<HTMLInputElement>('.macro-step:last-child .macro-text')?.focus(),
     )
@@ -153,6 +183,12 @@ export function MacroEditor({
                 onChange={(e) => setItem({ ...item, name: e.target.value })}
               />
             </label>
+            <small>
+              {t(
+                'Use %name% to ask for a value before playback.',
+                'Mit %name% vor dem Abspielen einen Wert abfragen.',
+              )}
+            </small>
             <div ref={list} className="macro-steps">
               <div className="macro-step captions">
                 <span>#</span>
@@ -200,6 +236,17 @@ export function MacroEditor({
                     onChange={(e) => patch(i, { enter: e.target.checked })}
                   />
                   <div>
+                    <IconBtn
+                      title={
+                        s.waitFor === undefined
+                          ? t('Wait for output', 'Auf Ausgabe warten')
+                          : t('Remove output check', 'Ausgabeprüfung entfernen')
+                      }
+                      className={s.waitFor !== undefined ? 'lit' : ''}
+                      onClick={() => patch(i, { waitFor: s.waitFor === undefined ? '' : undefined })}
+                    >
+                      <Timer />
+                    </IconBtn>
                     <IconBtn title={t('Move up', 'Nach oben')} disabled={!i} onClick={() => move(i, -1)}>
                       <ArrowUp />
                     </IconBtn>
@@ -218,15 +265,48 @@ export function MacroEditor({
                       <Trash2 />
                     </IconBtn>
                   </div>
+                  {s.waitFor !== undefined && (
+                    <label className="macro-match">
+                      {t('Wait for output', 'Auf Ausgabe warten')}
+                      <input
+                        value={s.waitFor}
+                        autoComplete="off"
+                        spellCheck={false}
+                        onChange={(e) => patch(i, { waitFor: e.target.value })}
+                        maxLength={128}
+                      />
+                      <small>30 s</small>
+                    </label>
+                  )}
                 </div>
               ))}
             </div>
             <div className="macro-tools">
-              <button className="textbutton" onClick={add} disabled={item.steps.length >= maxSteps}>
+              <button className="textbutton" onClick={() => add()} disabled={item.steps.length >= maxSteps}>
                 <Plus />
                 {t('Add step', 'Schritt hinzufügen')}
               </button>
               <div className="grow" />
+              {!!choices.length && (
+                <select
+                  className="snippet-choice"
+                  value=""
+                  aria-label={t('Insert snippet', 'Snippet einfügen')}
+                  disabled={item.steps.length >= maxSteps}
+                  onChange={(e) => {
+                    const snippet = choices.find((s) => s.id === e.target.value)
+                    if (snippet) add(snippet.content)
+                  }}
+                >
+                  <option value="">{t('Insert snippet', 'Snippet einfügen')}</option>
+                  {choices.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.folder ? s.folder + ' / ' : ''}
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <small>{brief(item)}</small>
             </div>
             <p>{storeWarning()}</p>
@@ -369,15 +449,17 @@ function ImportPreview({
 }
 
 type Props = {
+  snippets: Snippet[]
   tabs: Connection[]
   active: string
   start: (op: Operation) => void
   notify: (s: string) => void
 }
-export default function Macros({ tabs, active, start, notify }: Props) {
+export default function Macros({ tabs, active, start, notify, snippets }: Props) {
   const [items, setItems] = useState<Macro[]>([])
   const [editing, setEditing] = useState<{ item: Macro; previous?: Macro }>()
   const [remove, setRemove] = useState<Macro>()
+  const [template, fill] = useState<{ item: Macro; target: Target }>()
   const [review, setReview] = useState<{ item: Macro; target: Target }>()
   const [manual, manualMode] = useState(true)
   const [upload, setUpload] = useState<ImportData>()
@@ -546,7 +628,9 @@ export default function Macros({ tabs, active, start, notify }: Props) {
               onClick={() => {
                 if (tab) {
                   manualMode(true)
-                  setReview({ item, target: targetOf(tab) })
+                  const draft = { item, target: targetOf(tab) }
+                  if (parameterNames(item.steps.map((s) => s.text)).length) fill(draft)
+                  else setReview(draft)
                 }
               }}
             >
@@ -567,6 +651,7 @@ export default function Macros({ tabs, active, start, notify }: Props) {
       <small>{storeWarning()}</small>
       {editing && (
         <MacroEditor
+          snippets={snippets}
           initial={editing.item}
           previous={editing.previous}
           close={() => setEditing(undefined)}
@@ -601,6 +686,19 @@ export default function Macros({ tabs, active, start, notify }: Props) {
           </div>
         </Modal>
       )}
+      {template && (
+        <Parameters
+          lines={template.item.steps.map((s) => s.text)}
+          target={template.target.label}
+          ready={tab?.id === template.target.tab && tab.backendId === template.target.backend}
+          close={() => fill(undefined)}
+          check={(lines) => validation(bind(template.item, lines))}
+          apply={(lines) => {
+            setReview({ ...template, item: bind(template.item, lines) })
+            fill(undefined)
+          }}
+        />
+      )}
       {review && (
         <Modal wide title={t('Review macro', 'Makro prüfen')} close={() => setReview(undefined)}>
           <div className="stack">
@@ -608,6 +706,14 @@ export default function Macros({ tabs, active, start, notify }: Props) {
               {review.item.name} → {review.target.label}
             </strong>
             <Preview item={review.item} />
+            {review.item.steps.some((s) => s.waitFor) && (
+              <p>
+                {t(
+                  'Output checks match exact new text, including command echoes. No match in 30 seconds stops playback.',
+                  'Ausgabeprüfungen erkennen exakten neuen Text, auch ein Befehlsecho. Ohne Treffer endet die Wiedergabe nach 30 Sekunden.',
+                )}
+              </p>
+            )}
             <label className="check">
               <input type="checkbox" checked={manual} onChange={(e) => manualMode(e.target.checked)} />
               <MousePointerClick size={16} />

@@ -7,15 +7,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::integrity;
 use anyhow::{bail, ensure, Context, Result};
 use russh_sftp::{
     client::{error::Error as SftpError, RawSftpSession, SftpSession},
     protocol::{FileAttributes, OpenFlags, StatusCode},
 };
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tauri::ipc::Channel;
 use tokio::{fs, io::AsyncWriteExt, sync::oneshot, time::timeout};
-mod staging;
+pub(super) mod staging;
 use staging::Staging;
 
 use super::super::{open, session, CONNECT_TIMEOUT};
@@ -63,11 +65,43 @@ pub(super) struct Details {
 }
 
 struct Reporter<'a> {
+    verify: bool,
     channel: &'a Channel<Progress>,
     last: Option<Instant>,
 }
 
 impl Reporter<'_> {
+    fn checking(
+        &mut self,
+        bytes: u64,
+        total: Option<u64>,
+        items: usize,
+        count: Option<usize>,
+        path: &str,
+        size: u64,
+    ) -> Result<()> {
+        if size < super::CHUNK as u64
+            && self
+                .last
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(80))
+        {
+            return Ok(());
+        }
+        self.channel.send(Progress {
+            verifying: true,
+            bytes,
+            total,
+            request: 0,
+            tree: Some(Details {
+                items,
+                count,
+                path: path.to_owned(),
+            }),
+        })?;
+        self.last = None;
+        Ok(())
+    }
+
     fn send(
         &mut self,
         bytes: u64,
@@ -84,6 +118,7 @@ impl Reporter<'_> {
             return Ok(());
         }
         self.channel.send(Progress {
+            verifying: false,
             bytes,
             total,
             request: 0,
@@ -142,7 +177,7 @@ impl Plan {
     }
 }
 
-fn is_link(metadata: &std::fs::Metadata) -> bool {
+pub(super) fn is_link(metadata: &std::fs::Metadata) -> bool {
     // Windows junctions and other reparse points may not look like symlinks.
     #[cfg(windows)]
     {
@@ -154,7 +189,7 @@ fn is_link(metadata: &std::fs::Metadata) -> bool {
     metadata.is_symlink()
 }
 
-async fn local_dir(path: &Path) -> Result<PathBuf> {
+pub(super) async fn local_dir(path: &Path) -> Result<PathBuf> {
     let meta = fs::symlink_metadata(path).await?;
     ensure!(meta.is_dir() && !is_link(&meta), unsupported());
     Ok(fs::canonicalize(path).await?)
@@ -294,11 +329,13 @@ pub(super) async fn run(
     ensure!(valid_local_name(&job.name), INVALID);
     let remote = join(&job.directory, &job.name);
     let mut reporter = Reporter {
+        verify: job.verify,
         channel: progress,
         last: None,
     };
     reporter.send(0, None, 0, None, "")?;
     let preflight = async {
+        job.check_scope().await?;
         let (plan, local, upload) = match &job.local {
             Local::UploadFolder(source) => {
                 ensure!(
@@ -306,10 +343,13 @@ pub(super) async fn run(
                     INVALID
                 );
                 let root = local_dir(source).await?;
+                ensure!(job.bound.is_none() || &root == source, changed());
                 (scan_local(&root, &mut reporter).await?, root, true)
             }
             Local::DownloadFolder(parent) => {
-                let path = local_dir(parent).await?.join(&job.name);
+                let base = local_dir(parent).await?;
+                ensure!(job.bound.is_none() || &base == parent, changed());
+                let path = base.join(&job.name);
                 match fs::symlink_metadata(&path).await {
                     Ok(_) => bail!(conflict()),
                     Err(e) if e.kind() == io::ErrorKind::NotFound => (),
@@ -334,6 +374,7 @@ pub(super) async fn run(
         _=&mut *cancelled=>bail!(INCOMPLETE),
         result=preflight=>result?
     };
+    job.check_scope().await?;
     let copy = Tree {
         remote: &remote,
         local: &local,
@@ -440,6 +481,57 @@ impl Tree<'_> {
             ensure!(fs::canonicalize(&local).await? == local, changed());
             let mut source = open_local(&local).await?;
             ensure!(source.metadata().await?.len() == size, changed());
+            if report.verify {
+                // Reserve a private sibling and only expose the final filename
+                // after an independent SFTP read has matched the source.
+                let dir = join(self.remote, parent);
+                let (temp, mut output) = super::stage(self.sftp, &dir).await?;
+                let writing = async {
+                    let mut hash = Sha256::new();
+                    let bytes = stream(
+                        Input::Reader(&mut source),
+                        &mut output,
+                        Some(size),
+                        Some(&mut hash),
+                        |n, _| report.send(done + n, total, index, count, rel),
+                    )
+                    .await?;
+                    output.close().await?;
+                    report.checking(done + bytes, total, index, count, rel, bytes)?;
+                    integrity::remote(self.sftp, &temp, bytes, hash).await?;
+                    ensure!(
+                        self.sftp.canonicalize(&dir).await? == join(canonical, parent),
+                        changed()
+                    );
+                    super::ensure_absent(self.sftp, &remote).await?;
+                    Ok::<_, anyhow::Error>(bytes)
+                };
+                let result = async {
+                    let bytes = tokio::select! {
+                        biased;
+                        _=&mut *cancel=>bail!(INCOMPLETE),
+                        result=writing=>result?,
+                    };
+                    ensure!(
+                        cancel.try_recv() == Err(oneshot::error::TryRecvError::Empty),
+                        INCOMPLETE
+                    );
+                    self.sftp.rename(&temp, &remote).await?;
+                    Ok::<_, anyhow::Error>(bytes)
+                }
+                .await;
+                if result.is_err()
+                    && self
+                        .sftp
+                        .canonicalize(&dir)
+                        .await
+                        .is_ok_and(|p| p == join(canonical, parent))
+                {
+                    let _ = self.sftp.remove_file(&temp).await;
+                }
+                done += result.with_context(|| rel.clone())?;
+                continue;
+            }
             let mut output = self
                 .sftp
                 .open_with_flags_and_attributes(
@@ -455,6 +547,7 @@ impl Tree<'_> {
                 Input::Reader(&mut source),
                 &mut output,
                 Some(size),
+                None,
                 |n, _| report.send(done + n, total, index, count, rel),
             );
             let copied = tokio::select! {
@@ -547,27 +640,37 @@ impl Tree<'_> {
             let actual = source.metadata().await?;
             ensure!(actual.is_regular() && actual.size == Some(size), changed());
             let mut options = fs::OpenOptions::new();
-            options.create_new(true).write(true);
+            options.create_new(true).write(true).read(report.verify);
             #[cfg(unix)]
             options.mode(0o600);
             #[cfg(target_os = "macos")]
             options.custom_flags(0x20000000); // O_NOFOLLOW_ANY
             let mut output = options.open(&local).await?;
             stage.register(&local, &output).await?;
-            let copying = stream(
-                Input::Reader(&mut source),
-                &mut output,
-                Some(size),
-                |n, _| report.send(done + n, total, index, count, rel),
-            );
+            let copying = async {
+                let mut hash = report.verify.then(Sha256::new);
+                let bytes = stream(
+                    Input::Reader(&mut source),
+                    &mut output,
+                    Some(size),
+                    hash.as_mut(),
+                    |n, _| report.send(done + n, total, index, count, rel),
+                )
+                .await?;
+                source.close().await?;
+                output.flush().await?;
+                output.sync_all().await?;
+                if let Some(hash) = hash {
+                    report.checking(done + bytes, total, index, count, rel, bytes)?;
+                    integrity::local(&mut output, bytes, hash).await?;
+                }
+                Ok::<_, anyhow::Error>(bytes)
+            };
             done += tokio::select! {
                 biased;
                 _=&mut *cancel=>bail!(INCOMPLETE),
                 result=copying=>result.with_context(||rel.clone())?,
             };
-            source.close().await?;
-            output.flush().await?;
-            output.sync_all().await?;
         }
         report.send(done, total, self.plan.entries.len(), count, "")?;
         Ok(done)

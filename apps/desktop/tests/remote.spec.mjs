@@ -15,6 +15,13 @@ test.beforeEach(async ({ page }) => {
       invoke: async (cmd, args) => {
         window.calls.push([cmd, args])
         switch (cmd) {
+          case 'vault_is_unlocked':
+            return true
+          case 'vault_entry_list':
+            return [
+              { id: 'p1', kind: 'password', label: 'Desktop', username: 'alice' },
+              { id: 'k1', kind: 'ssh_key', label: 'SSH key' },
+            ]
           case 'local_info':
             return { shell: 'zsh', hostname: 'localhost', username: 'alice', os: 'macOS' }
           case 'session_list':
@@ -372,4 +379,17 @@ test('a narrow split can switch from files to a visible terminal without losing 
   await expect(ssh.locator('.termview')).toBeHidden()
   await page.evaluate(() => window.finishUpload(512))
   await expect(ssh.locator('.transfer-row')).toContainText('512 B')
+})
+
+test('RDP passes only a password reference to the native client', async ({ page }) => {
+  const form = await connect(page, 'rdp', 'alice@pc.example')
+  await form.getByLabel('Authentication').selectOption('vault')
+  await form.getByLabel('Credentials').selectOption('p1')
+  await expect(form.getByLabel('Credentials').locator('option')).toHaveCount(2)
+  await expect(form.locator('input[type=password]')).toHaveCount(0)
+  await submit(page)
+  await page.waitForFunction(() => window.rdp)
+  const [args] = await calls(page, 'rdp_open')
+  expect(args.vaultId).toBe('p1')
+  expect(args.password).toBeUndefined()
 })

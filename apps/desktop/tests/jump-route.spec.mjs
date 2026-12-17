@@ -40,6 +40,7 @@ test.beforeEach(async ({ page }) => {
             window.session = args.onEvent || args.onDisconnect
             window.connections.push({
               host: args.host,
+              keepaliveSecs: args.keepaliveSecs,
               jump: args.jump,
               trustFingerprint: args.trustFingerprint,
               password: args.password,
@@ -134,6 +135,9 @@ test('SFTP retries the full agent and vault route, then stops on a new key', asy
   await inner.getByLabel('Jump authentication').selectOption('vault')
   await inner.getByLabel('Jump credentials').selectOption('vault-b')
   await form.getByLabel('Reconnect automatically').check()
+  await form.getByLabel('Keepalive (s, 0 = off)').fill('0')
+  await form.getByLabel('First retry (s)').fill('1')
+  await expect(form).toContainText('Retry after 1, 2 and 4 seconds.')
   await submit(page)
   await expect(page.locator('.panehead .connected')).toBeVisible()
   await page.evaluate(
@@ -145,6 +149,7 @@ test('SFTP retries the full agent and vault route, then stops on a new key', asy
   await drop(page)
   await expect(page.locator('.errline')).toContainText('Verify the host key before reconnecting.')
   const [first, second] = await getCalls(page)
+  expect([first.keepaliveSecs, second.keepaliveSecs]).toEqual([0, 0])
   expect(second.jump).toEqual(first.jump)
   expect(second.jump[0]).toMatchObject({ host: 'edge.example', useAgent: true })
   expect(second.jump[1]).toMatchObject({ host: 'inner.example', vaultId: 'vault-b' })

@@ -8,12 +8,17 @@ use aes_gcm::{
 };
 use argon2::Argon2;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use ctutils::CtEq;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
+use uuid::Uuid;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
+
+mod session;
+pub use session::VaultSlot;
 
 #[derive(Debug, Error)]
 pub enum VaultError {
@@ -25,6 +30,12 @@ pub enum VaultError {
     Invalid,
     #[error("Master-Passwort fehlt.")]
     Password,
+    #[error("Wähle ein anderes Master-Passwort.")]
+    UnchangedPassword,
+    #[error("Das aktuelle Master-Passwort stimmt nicht.")]
+    CurrentPassword,
+    #[error("Der SSH-Schlüssel konnte nicht erzeugt werden.")]
+    KeyGeneration,
     #[error("Verschlüsselung fehlgeschlagen.")]
     Encrypt,
     #[error("Tresor kann nicht gelesen oder geschrieben werden: {0}")]
@@ -90,7 +101,73 @@ pub struct VaultEntry {
     pub public_key: Option<String>,
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeyType {
+    #[default]
+    Ed25519,
+    EcdsaP256,
+    EcdsaP384,
+    EcdsaP521,
+    Rsa3072,
+    Rsa4096,
+}
+
+impl KeyType {
+    fn generate(self) -> Result<ssh_key::PrivateKey, VaultError> {
+        use ssh_key::{private::RsaKeypair, Algorithm, EcdsaCurve, PrivateKey};
+        let mut rng = rand::rng();
+        match self {
+            Self::Ed25519 => PrivateKey::random(&mut rng, Algorithm::Ed25519),
+            Self::EcdsaP256 => PrivateKey::random(
+                &mut rng,
+                Algorithm::Ecdsa {
+                    curve: EcdsaCurve::NistP256,
+                },
+            ),
+            Self::EcdsaP384 => PrivateKey::random(
+                &mut rng,
+                Algorithm::Ecdsa {
+                    curve: EcdsaCurve::NistP384,
+                },
+            ),
+            Self::EcdsaP521 => PrivateKey::random(
+                &mut rng,
+                Algorithm::Ecdsa {
+                    curve: EcdsaCurve::NistP521,
+                },
+            ),
+            Self::Rsa3072 => RsaKeypair::random(&mut rng, 3072).map(PrivateKey::from),
+            Self::Rsa4096 => RsaKeypair::random(&mut rng, 4096).map(PrivateKey::from),
+        }
+        .map_err(|_| VaultError::KeyGeneration)
+    }
+}
+
 impl VaultEntry {
+    pub(crate) fn generate(
+        label: String,
+        username: Option<String>,
+        algorithm: KeyType,
+    ) -> Result<Self, VaultError> {
+        if label.trim().is_empty() {
+            return Err(VaultError::MissingValue);
+        }
+        let key = algorithm.generate()?;
+        let public_key = key.public_key().to_openssh().map_err(|_| VaultError::Key)?;
+        let private = key
+            .to_openssh(ssh_key::LineEnding::LF)
+            .map_err(|_| VaultError::KeyGeneration)?;
+        Ok(Self {
+            id: Uuid::new_v4().to_string(),
+            label,
+            kind: "ssh_key".into(),
+            username,
+            secret: private.to_string(),
+            public_key: Some(public_key),
+        })
+    }
+
     pub fn import_key(
         path: &Path,
         id: Option<String>,
@@ -142,38 +219,75 @@ pub struct GeneratedKey {
     public_key: String,
 }
 
-pub struct Vault {
-    key_bytes: Zeroizing<[u8; 32]>,
-    entries: Vec<VaultEntry>,
-    path: PathBuf,
+#[derive(Clone)]
+struct Derivation {
     salt: Vec<u8>,
     m_cost: u32,
     t_cost: u32,
     p_cost: u32,
-    // Retain only encrypted bytes, to detect other writers before replacing.
-    previous: Vec<u8>,
 }
 
-impl Vault {
-    pub fn create(path: &Path, master_password: &str) -> Result<Self, VaultError> {
-        if master_password.is_empty() {
+impl Derivation {
+    fn derive(self, password: &str) -> Result<FileKey, VaultError> {
+        let bytes = derive_key(
+            password.as_bytes(),
+            &self.salt,
+            self.m_cost,
+            self.t_cost,
+            self.p_cost,
+        )?;
+        Ok(FileKey {
+            bytes,
+            params: self,
+        })
+    }
+}
+
+struct FileKey {
+    bytes: Zeroizing<[u8; 32]>,
+    params: Derivation,
+}
+
+impl FileKey {
+    fn fresh(password: &str) -> Result<Self, VaultError> {
+        if password.is_empty() {
             return Err(VaultError::Password);
         }
         let mut salt = vec![0u8; 16];
         getrandom::fill(&mut salt).map_err(|_| VaultError::Rng)?;
-        let (m_cost, t_cost, p_cost) = (65536, 3, 1);
-        let key_bytes = derive_key(master_password.as_bytes(), &salt, m_cost, t_cost, p_cost)?;
+        Derivation {
+            salt,
+            m_cost: 65536,
+            t_cost: 3,
+            p_cost: 1,
+        }
+        .derive(password)
+    }
+}
+
+pub struct Vault {
+    key: FileKey,
+    entries: Vec<VaultEntry>,
+    path: PathBuf,
+    // Retain only encrypted bytes, to detect other writers before replacing.
+    previous: Vec<u8>,
+    // An import, password change or key generation started before locking must
+    // never be committed to a different unlock, even for the same vault file.
+    session: Uuid,
+    idle: session::Idle,
+}
+
+impl Vault {
+    pub fn create(path: &Path, master_password: &str) -> Result<Self, VaultError> {
         let mut vault = Self {
-            key_bytes,
+            key: FileKey::fresh(master_password)?,
             entries: Vec::new(),
             path: path.to_owned(),
-            salt,
-            m_cost,
-            t_cost,
-            p_cost,
             previous: Vec::new(),
+            session: Uuid::new_v4(),
+            idle: session::Idle::default(),
         };
-        vault.previous = vault.encode()?;
+        vault.previous = vault.encode(&vault.key)?;
         atomic_create(path, &vault.previous)?;
         Ok(vault)
     }
@@ -191,8 +305,14 @@ impl Vault {
         {
             return Err(VaultError::Invalid);
         }
-        let key_bytes = derive_key(master_password.as_bytes(), &salt, m_cost, t_cost, p_cost)?;
-        let cipher = make_cipher(&key_bytes);
+        let key = Derivation {
+            salt,
+            m_cost,
+            t_cost,
+            p_cost,
+        }
+        .derive(master_password)?;
+        let cipher = make_cipher(&key.bytes);
         let entries = match (file.version, file.sealed, file.entries) {
             (2, Some(sealed), None) => {
                 let bytes = decrypt(&cipher, sealed)?;
@@ -220,31 +340,29 @@ impl Vault {
             _ => return Err(VaultError::Invalid),
         };
         Ok(Self {
-            key_bytes,
+            key,
             entries,
             path: path.to_owned(),
-            salt,
-            m_cost,
-            t_cost,
-            p_cost,
             previous,
+            session: Uuid::new_v4(),
+            idle: session::Idle::default(),
         })
     }
 
-    fn encode(&self) -> Result<Vec<u8>, VaultError> {
+    fn encode(&self, key: &FileKey) -> Result<Vec<u8>, VaultError> {
         let mut nonce = [0u8; 12];
         getrandom::fill(&mut nonce).map_err(|_| VaultError::Rng)?;
         let plaintext =
             Zeroizing::new(serde_json::to_vec(&self.entries).map_err(|_| VaultError::Invalid)?);
-        let ciphertext = make_cipher(&self.key_bytes)
+        let ciphertext = make_cipher(&key.bytes)
             .encrypt(&aes_gcm::Nonce::from(nonce), plaintext.as_slice())
             .map_err(|_| VaultError::Encrypt)?;
         let file = VaultFile {
             version: 2,
-            salt: B64.encode(&self.salt),
-            argon2_m_cost: self.m_cost,
-            argon2_t_cost: self.t_cost,
-            argon2_p_cost: self.p_cost,
+            salt: B64.encode(&key.params.salt),
+            argon2_m_cost: key.params.m_cost,
+            argon2_t_cost: key.params.t_cost,
+            argon2_p_cost: key.params.p_cost,
             sealed: Some(Sealed {
                 nonce: B64.encode(nonce),
                 ciphertext: B64.encode(ciphertext),
@@ -255,11 +373,35 @@ impl Vault {
     }
 
     fn save(&mut self) -> Result<(), VaultError> {
-        let bytes = self.encode()?;
+        self.publish(self.encode(&self.key)?, atomic_write)
+    }
+
+    // Vault v2 protects the whole collection under one file key. Rotate the
+    // salt, key and nonce together. Switch the live key only after the private
+    // staging file was synced and renamed, so a failed change is a no-op.
+    fn change_key(
+        &mut self,
+        current: FileKey,
+        replacement: FileKey,
+        write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+    ) -> Result<(), VaultError> {
+        if !bool::from(self.key.bytes.ct_eq(&current.bytes)) {
+            return Err(VaultError::CurrentPassword);
+        }
+        self.publish(self.encode(&replacement)?, write)?;
+        self.key = replacement;
+        Ok(())
+    }
+
+    fn publish(
+        &mut self,
+        bytes: Vec<u8>,
+        write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+    ) -> Result<(), VaultError> {
         if fs::read(&self.path)? != self.previous {
             return Err(VaultError::Changed);
         }
-        atomic_write(&self.path, &bytes)?;
+        write(&self.path, &bytes)?;
         self.previous = bytes;
         Ok(())
     }
@@ -327,25 +469,18 @@ impl Vault {
         self.entries.iter().find(|e| e.id == id)
     }
 
+    #[cfg(test)]
     pub fn generate_key(
         &mut self,
         label: String,
         username: Option<String>,
     ) -> Result<GeneratedKey, VaultError> {
-        let key = ssh_key::PrivateKey::random(&mut rand::rng(), ssh_key::Algorithm::Ed25519)
-            .map_err(|_| VaultError::Key)?;
-        let public_key = key.public_key().to_openssh().map_err(|_| VaultError::Key)?;
-        let private = key
-            .to_openssh(ssh_key::LineEnding::LF)
-            .map_err(|_| VaultError::Key)?;
-        let id = self.put(VaultEntry {
-            id: uuid::Uuid::new_v4().to_string(),
-            label,
-            kind: "ssh_key".into(),
-            username,
-            secret: private.to_string(),
-            public_key: Some(public_key.clone()),
-        })?;
+        self.save_key(VaultEntry::generate(label, username, KeyType::default())?)
+    }
+
+    pub(crate) fn save_key(&mut self, entry: VaultEntry) -> Result<GeneratedKey, VaultError> {
+        let public_key = entry.public_key.clone().ok_or(VaultError::Key)?;
+        let id = self.put(entry)?;
         Ok(GeneratedKey { id, public_key })
     }
 
@@ -404,7 +539,7 @@ fn make_cipher(key_bytes: &[u8; 32]) -> Aes256Gcm {
 mod tests {
     use super::*;
 
-    fn tmp_path() -> PathBuf {
+    pub(super) fn tmp_path() -> PathBuf {
         std::env::temp_dir().join(format!("alpty_vault_{}.json", uuid::Uuid::new_v4()))
     }
 
@@ -496,6 +631,127 @@ mod tests {
         assert!(response[0].get("secret").is_none());
         assert!(!fs::read_to_string(&p).unwrap().contains("PRIVATE KEY"));
         fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn key_generation_accepts_only_supported_types_and_roundtrips_the_curves() {
+        for name in ["", "rsa", "rsa1024", "dsa", "ecdsa-p224"] {
+            assert!(serde_json::from_str::<KeyType>(&format!("\"{name}\"")).is_err());
+        }
+        for (name, prefix) in [
+            ("ed25519", "ssh-ed25519 "),
+            ("ecdsa-p256", "ecdsa-sha2-nistp256 "),
+            ("ecdsa-p384", "ecdsa-sha2-nistp384 "),
+            ("ecdsa-p521", "ecdsa-sha2-nistp521 "),
+        ] {
+            let kind = serde_json::from_str::<KeyType>(&format!("\"{name}\"")).unwrap();
+            let entry = VaultEntry::generate("lab".into(), None, kind).unwrap();
+            let parsed = russh::keys::decode_secret_key(&entry.secret, None).unwrap();
+            let public = parsed.public_key().to_openssh().unwrap();
+            assert!(public.starts_with(prefix));
+            assert_eq!(entry.public_key.as_ref(), Some(&public));
+        }
+    }
+
+    #[test]
+    fn rsa_key_generation_honors_the_requested_modulus() {
+        for (name, bits) in [("rsa3072", 3072), ("rsa4096", 4096)] {
+            let kind = serde_json::from_str::<KeyType>(&format!("\"{name}\"")).unwrap();
+            let entry = VaultEntry::generate("lab".into(), None, kind).unwrap();
+            let parsed = russh::keys::decode_secret_key(&entry.secret, None).unwrap();
+            assert_eq!(
+                parsed.public_key().key_data().rsa().unwrap().key_size(),
+                bits
+            );
+            assert_eq!(
+                entry.public_key.as_ref(),
+                Some(&parsed.public_key().to_openssh().unwrap())
+            );
+        }
+    }
+
+    #[test]
+    fn password_change_authenticates_then_rotates_salt_and_preserves_entries() {
+        let path = tmp_path();
+        let slot = VaultSlot::default();
+        let mut vault = Vault::create(&path, "old").unwrap();
+        let generated = vault.generate_key("SSH key".into(), None).unwrap();
+        let original = fs::read(&path).unwrap();
+        let salt = vault.key.params.salt.clone();
+        *slot.lock() = Some(vault);
+        let session = slot.session().unwrap();
+        let change = |current: &str, next: &str| {
+            slot.change_password(
+                session,
+                Zeroizing::new(current.to_owned()),
+                Zeroizing::new(next.to_owned()),
+            )
+        };
+        assert!(change("wrong", "next").is_err());
+        assert!(change("old", "").is_err());
+        assert!(change("old", "old").is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        change("old", "next").unwrap();
+        let mut reopened = Vault::unlock(&path, "next").unwrap();
+        assert_ne!(reopened.key.params.salt, salt);
+        assert_eq!(
+            reopened.public_key(&generated.id).unwrap(),
+            generated.public_key
+        );
+        assert!(Vault::unlock(&path, "old").is_err());
+        assert!(!fs::read_to_string(&path).unwrap().contains("PRIVATE KEY"));
+        reopened.remove(&generated.id).unwrap();
+        assert!(Vault::unlock(&path, "next").unwrap().list().is_empty());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn interrupted_password_change_keeps_the_old_key_live_and_disk_untouched() {
+        let path = tmp_path();
+        let mut vault = Vault::create(&path, "old").unwrap();
+        let generated = vault.generate_key("SSH key".into(), None).unwrap();
+        let original = fs::read(&path).unwrap();
+        let old = vault.key.params.clone().derive("old").unwrap();
+        let next = FileKey::fresh("new").unwrap();
+        let failure = vault.change_key(old, next, |target, bytes| {
+            assert_eq!(target, path);
+            assert_ne!(bytes, original);
+            Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
+        });
+        assert!(matches!(failure, Err(VaultError::Io(_))));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(vault.previous, original);
+        assert_eq!(
+            vault.public_key(&generated.id).unwrap(),
+            generated.public_key
+        );
+        // A subsequent successful save from the same instance must still
+        // encrypt under the original key, including the unchanged collection.
+        vault.save().unwrap();
+        assert_eq!(
+            Vault::unlock(&path, "old")
+                .unwrap()
+                .public_key(&generated.id)
+                .unwrap(),
+            generated.public_key
+        );
+        assert!(Vault::unlock(&path, "new").is_err());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn password_change_refuses_external_corruption() {
+        let path = tmp_path();
+        let mut vault = Vault::create(&path, "old").unwrap();
+        let old = vault.key.params.clone().derive("old").unwrap();
+        let next = FileKey::fresh("new").unwrap();
+        fs::write(&path, b"truncated").unwrap();
+        assert!(matches!(
+            vault.change_key(old, next, atomic_write),
+            Err(VaultError::Changed)
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"truncated");
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -51,6 +51,9 @@ export function Connect(props: Props) {
   const [route, setRoute] = useState(() => draftRoute(initial.gateway))
   const routeUsesVault = route.some((hop) => hop.gateway.auth_kind === 'vault')
   const [auto, setAuto] = useState(!!initial.reconnect)
+  const [keepalive, setKeepalive] = useState(String(initial.keepalive_secs ?? 15))
+  const [backoff, setBackoff] = useState(String(initial.retry_secs ?? 2))
+  const interval = Number(backoff) || 2
   const [confirmedVnc, confirmVnc] = useState('')
   const [tunnels, setTunnels] = useState<api.TunnelConfig[]>([])
   const [rdpLayout, setRdpLayout] = useState(0)
@@ -60,11 +63,24 @@ export function Connect(props: Props) {
   const [remember, rememberSet] = useState(mode === 'create')
   const { busy, error, run, setError } = useTask()
   useEffect(() => {
-    if (s.type === 'serial')
-      api
-        .serialListPorts()
-        .then(setPorts)
-        .catch((e) => setError(String(e)))
+    if (s.type !== 'serial') return
+    let stop = false
+    let timer: number | undefined
+    async function refresh() {
+      try {
+        const latest = await api.serialListPorts()
+        if (!stop) setPorts(latest)
+      } catch (e) {
+        if (!stop) setError(String(e))
+      } finally {
+        if (!stop) timer = window.setTimeout(refresh, 3000)
+      }
+    }
+    void refresh()
+    return () => {
+      stop = true
+      window.clearTimeout(timer)
+    }
   }, [s.type, setError])
   useEffect(() => {
     if (unlocked && (auth === 'vault' || routeUsesVault))
@@ -89,6 +105,7 @@ export function Connect(props: Props) {
   }, [s.type, external])
   const canRetry =
     (auth === 'agent' || (auth === 'vault' && !pass)) && route.every(({ gateway }) => reusableJump(gateway))
+  const embeddedRdp = s.type === 'rdp' && !external
   const desktop = s.type === 'rdp' || s.type === 'vnc'
   const serialLabels: Record<string, string> = {
     none: t('None', 'Keine'),
@@ -105,6 +122,8 @@ export function Connect(props: Props) {
     setExternal(false)
     confirmVnc('')
     selectTunnel('')
+    setKeepalive('15')
+    setBackoff('2')
     setAuto(false)
     setAuth('password')
     setPass('')
@@ -153,7 +172,15 @@ export function Connect(props: Props) {
         throw Error(
           t('Confirm the direct VNC connection first.', 'Bestätige zuerst die direkte VNC-Verbindung.'),
         )
-      if (connect && s.type === 'rdp' && !external && !pass)
+      if (session.type === 'rdp') {
+        session.vault_id = embeddedRdp && auth === 'vault' ? vaultId : undefined
+        if (embeddedRdp && auth === 'vault') {
+          if (!vaultId || !unlocked || !entries.some((e) => e.id === vaultId && e.kind === 'password'))
+            throw Error(t('Choose a vault password.', 'Wähle ein Passwort aus dem Tresor.'))
+          credentials.vaultId = vaultId
+        }
+      }
+      if (connect && embeddedRdp && auth !== 'vault' && !pass)
         throw Error(t('Enter the RDP password.', 'RDP-Passwort eingeben.'))
       if (desktop) {
         if (s.type === 'vnc' && !external) {
@@ -162,13 +189,15 @@ export function Connect(props: Props) {
         }
         credentials.external = external
         if (s.type === 'rdp' && !external) {
-          credentials.password = pass
+          if (auth !== 'vault') credentials.password = pass
           credentials.rdpLayout = rdpLayout
         }
       }
       const p = {
         ...initial,
         gateway,
+        keepalive_secs: secure && Number(keepalive) !== 15 ? Number(keepalive) : undefined,
+        retry_secs: secure && interval !== 2 ? interval : undefined,
         reconnect: (auto && ((secure && canRetry) || (s.type === 'rdp' && !external))) || undefined,
         session,
         name:
@@ -202,7 +231,7 @@ export function Connect(props: Props) {
       wide
     >
       <form
-        className="stack"
+        className="stack connection-form"
         onSubmit={(e) => {
           e.preventDefault()
           void submit(mode !== 'edit')
@@ -232,7 +261,9 @@ export function Connect(props: Props) {
                 />
                 <datalist id="devices">
                   {ports.map((p) => (
-                    <option key={p.port_name}>{p.port_name}</option>
+                    <option key={p.port_name} value={p.port_name}>
+                      {p.description || p.port_name}
+                    </option>
                   ))}
                 </datalist>
               </label>
@@ -272,6 +303,14 @@ export function Connect(props: Props) {
                 </label>
               ))}
             </div>
+            <label>
+              {t('Send Enter as', 'Enter senden als')}
+              <select value={s.eol ?? 'cr'} onChange={(e) => patch({ eol: e.target.value as typeof s.eol })}>
+                <option value="cr">CR</option>
+                <option value="lf">LF</option>
+                <option value="crlf">CR + LF</option>
+              </select>
+            </label>
           </>
         ) : s.type === 'local_shell' ? (
           <div className="hint">
@@ -319,7 +358,7 @@ export function Connect(props: Props) {
                   />
                 </label>
               )}
-              {secure && (
+              {(secure || embeddedRdp) && (
                 <label>
                   {t('Authentication', 'Anmeldung')}
                   <select
@@ -330,9 +369,15 @@ export function Connect(props: Props) {
                     }}
                   >
                     <option value="password">{t('Password', 'Passwort')}</option>
-                    <option value="key">{t('Private key file', 'Schlüsseldatei')}</option>
-                    <option value="agent">{t('SSH agent', 'SSH-Agent')}</option>
-                    <option value="interactive">{t('Keyboard-interactive (MFA)', 'Interaktiv (MFA)')}</option>
+                    {secure && (
+                      <>
+                        <option value="key">{t('Private key file', 'Schlüsseldatei')}</option>
+                        <option value="agent">{t('SSH agent', 'SSH-Agent')}</option>
+                        <option value="interactive">
+                          {t('Keyboard-interactive (MFA)', 'Interaktiv (MFA)')}
+                        </option>
+                      </>
+                    )}
                     <option value="vault">{t('Vault', 'Tresor')}</option>
                   </select>
                 </label>
@@ -363,7 +408,7 @@ export function Connect(props: Props) {
                 )}
               </span>
             )}
-            {secure &&
+            {(secure || embeddedRdp) &&
               (auth === 'vault' || (!unlocked && routeUsesVault)) &&
               (!unlocked ? (
                 <div className="fields end">
@@ -411,11 +456,13 @@ export function Connect(props: Props) {
                     }}
                   >
                     <option value="">{t('Select an entry', 'Eintrag auswählen')}</option>
-                    {entries.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.label}
-                      </option>
-                    ))}
+                    {entries
+                      .filter((a) => !embeddedRdp || a.kind === 'password')
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.label}
+                        </option>
+                      ))}
                   </select>
                 </label>
               ))}
@@ -455,11 +502,40 @@ export function Connect(props: Props) {
                   />
                   {t('Reconnect automatically', 'Automatisch neu verbinden')}
                 </label>
+                <details open={auto && canRetry ? true : undefined}>
+                  <summary>{t('SSH timing', 'SSH-Zeitintervalle')}</summary>
+                  <div className="fields">
+                    <label>
+                      {t('Keepalive (s, 0 = off)', 'Keepalive (s, 0 = aus)')}
+                      <input
+                        type="number"
+                        required
+                        min="0"
+                        max="300"
+                        value={keepalive}
+                        onChange={(e) => setKeepalive(e.currentTarget.value)}
+                      />
+                    </label>
+                    {auto && canRetry && (
+                      <label>
+                        {t('First retry (s)', 'Erster Versuch (s)')}
+                        <input
+                          type="number"
+                          required
+                          min="1"
+                          max="60"
+                          value={backoff}
+                          onChange={(e) => setBackoff(e.currentTarget.value)}
+                        />
+                      </label>
+                    )}
+                  </div>
+                </details>
                 <small>
                   {canRetry
                     ? t(
-                        'Retry after 2, 4 and 8 seconds. Opens a new session without replaying commands.',
-                        'Neuer Versuch nach 2, 4 und 8 Sekunden. Startet eine neue Sitzung ohne Befehle zu wiederholen.',
+                        `Retry after ${interval}, ${interval * 2} and ${interval * 4} seconds. Opens a new session without replaying commands.`,
+                        `Neuer Versuch nach ${interval}, ${interval * 2} und ${interval * 4} Sekunden. Startet eine neue Sitzung ohne Befehle zu wiederholen.`,
                       )
                     : t(
                         'Automatic retries require an SSH agent or unlocked vault at each hop, with no extra passphrase.',
@@ -484,16 +560,18 @@ export function Connect(props: Props) {
                 {!external &&
                   (s.type === 'rdp' ? (
                     <>
-                      <label>
-                        {t('Password', 'Passwort')}
-                        <input
-                          type="password"
-                          autoComplete="off"
-                          value={pass}
-                          placeholder={t('For this connection only', 'Nur für diese Verbindung')}
-                          onChange={(e) => setPass(e.target.value)}
-                        />
-                      </label>
+                      {auth !== 'vault' && (
+                        <label>
+                          {t('Password', 'Passwort')}
+                          <input
+                            type="password"
+                            autoComplete="off"
+                            value={pass}
+                            placeholder={t('For this connection only', 'Nur für diese Verbindung')}
+                            onChange={(e) => setPass(e.target.value)}
+                          />
+                        </label>
+                      )}
                       <label>
                         {t('Remote keyboard layout', 'Remote-Tastaturlayout')}
                         <select
@@ -514,10 +592,15 @@ export function Connect(props: Props) {
                       </label>
                       {auto && (
                         <small>
-                          {t(
-                            'Keeps the password in memory until this session ends. Retries only with the same server certificate.',
-                            'Hält das Passwort bis zum Sitzungsende im Arbeitsspeicher. Neue Versuche nur mit demselben Serverzertifikat.',
-                          )}
+                          {auth === 'vault'
+                            ? t(
+                                'Retries require an unlocked vault and the same server certificate.',
+                                'Neue Versuche erfordern einen offenen Tresor und dasselbe Serverzertifikat.',
+                              )
+                            : t(
+                                'Keeps the password in memory until this session ends. Retries only with the same server certificate.',
+                                'Hält das Passwort bis zum Sitzungsende im Arbeitsspeicher. Neue Versuche nur mit demselben Serverzertifikat.',
+                              )}
                         </small>
                       )}
                     </>
@@ -673,7 +756,22 @@ export function Connect(props: Props) {
 
 const importable = (item: api.ImportedSession) =>
   item.kind.type !== 'unknown' && !item.warnings?.includes('unsupported_protocol')
-const withoutWarnings = (item: api.ImportedSession) => importable(item) && !item.warnings?.length
+// Same folder and name can hide different hosts or authentication choices.
+// Keep conflicts out of bulk selection. Native merge still performs exact deduplication.
+function importConflicts(items: api.ImportedSession[], saved: api.SessionProfile[]) {
+  const key = (row: { name: string; folder?: string }) =>
+    JSON.stringify([(row.folder || '').split(/[\\/]/).filter(Boolean), row.name.trim()])
+      .normalize('NFC')
+      .toLowerCase()
+  const counts = new Map<string, number>()
+  for (const row of saved) counts.set(key(row), 1)
+  for (const item of items) {
+    if (!importable(item)) continue
+    const id = key(item)
+    counts.set(id, (counts.get(id) || 0) + 1)
+  }
+  return new Set(items.filter((item) => importable(item) && (counts.get(key(item)) || 0) > 1))
+}
 
 function importTarget(kind: api.ImportedSession['kind']) {
   if (kind.type === 'unknown') return ''
@@ -682,11 +780,25 @@ function importTarget(kind: api.ImportedSession['kind']) {
   return ('username' in kind && kind.username ? kind.username + '@' : '') + host + ':' + kind.port
 }
 
-function importWarning(item: api.ImportedSession) {
+function importWarning(item: api.ImportedSession, conflict: boolean) {
   if (!importable(item))
     return t('Skipped. Unsupported protocol.', 'Übersprungen. Dieses Protokoll wird nicht unterstützt.')
   const warnings = item.warnings || []
   const messages: string[] = []
+  if (conflict)
+    messages.push(
+      t(
+        'Same name in this folder. Selecting keeps both profiles and skips exact duplicates.',
+        'Gleicher Name in diesem Ordner. Bei Auswahl bleiben beide Profile erhalten. Exakte Duplikate werden übersprungen.',
+      ),
+    )
+  if (warnings.includes('omitted_fields'))
+    messages.push(
+      t(
+        'Additional settings are omitted. Check the destination.',
+        'Weitere Einstellungen entfallen. Prüfe das Ziel.',
+      ),
+    )
   const route = []
   if (warnings.includes('gateway')) route.push(t('gateway', 'Gateway'))
   if (warnings.includes('proxy')) route.push(t('proxy', 'Proxy'))
@@ -720,11 +832,12 @@ function importWarning(item: api.ImportedSession) {
 export function ImportDialog({ close, done }: { close: () => void; done: (n: number) => Promise<void> }) {
   const [items, setItems] = useState<api.ImportedSession[]>([]),
     [selected, setSelected] = useState(new Set<api.ImportedSession>()),
+    [conflicts, setConflicts] = useState(new Set<api.ImportedSession>()),
     [backup, setBackup] = useState<{ content: string; count: number }>()
   const { busy, error, run } = useTask()
   const supported = items.filter(importable)
   const skipped = items.length - supported.length
-  const clean = items.filter(withoutWarnings)
+  const clean = supported.filter((item) => !item.warnings?.length && !conflicts.has(item))
   const warned = supported.length - clean.length
   const cleanSelected = clean.filter((item) => selected.has(item)).length
   const toImport = supported.filter((item) => selected.has(item))
@@ -741,6 +854,7 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
   const parse = (file: File) =>
     run(async () => {
       setItems([])
+      setConflicts(new Set())
       setSelected(new Set())
       setBackup(undefined)
       if (file.size > 16 * 1024 * 1024)
@@ -771,7 +885,11 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
         setBackup({ content, count: data.length })
         return
       }
-      const result = await api.invoke<api.ImportedSession[]>('import_sessions', { format: 'auto', content })
+      const format = file.name.toLowerCase().endsWith('.xml') ? 'xml' : 'auto'
+      const [result, saved] = await Promise.all([
+        api.invoke<api.ImportedSession[]>('import_sessions', { format, content }),
+        api.sessionList(),
+      ])
       if (!result.length)
         throw Error(
           t(
@@ -779,8 +897,12 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
             'Keine unterstützten Sitzungen in der Datei gefunden.',
           ),
         )
+      const collisions = importConflicts(result, saved)
       setItems(result)
-      setSelected(new Set(result.filter(withoutWarnings)))
+      setConflicts(collisions)
+      setSelected(
+        new Set(result.filter((item) => importable(item) && !item.warnings?.length && !collisions.has(item))),
+      )
     })
   return (
     <Modal
@@ -793,8 +915,8 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
         {!items.length && (
           <p>
             {t(
-              'Import MobaXterm (.mxtsessions, .ini), PuTTY (.reg), OpenSSH (config) or an Alpine Ty backup (.json). Passwords are excluded.',
-              'MobaXterm (.mxtsessions, .ini), PuTTY (.reg), OpenSSH (config) oder eine Alpine Ty-Sicherung (.json). Passwörter werden nicht übernommen.',
+              'Import MobaXterm (.mxtsessions, .ini), PuTTY (.reg), OpenSSH (config), session XML (.xml) or an Alpine Ty backup (.json). Passwords are excluded.',
+              'MobaXterm (.mxtsessions, .ini), PuTTY (.reg), OpenSSH (config), Sitzungs-XML (.xml) oder eine Alpine Ty-Sicherung (.json). Passwörter werden nicht übernommen.',
             )}
           </p>
         )}
@@ -885,7 +1007,8 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
             <ul className="import-rows">
               {items.map((item, i) => {
                 const canSelect = importable(item)
-                const warning = !canSelect || !!item.warnings?.length
+                const conflict = conflicts.has(item)
+                const warning = !canSelect || !!item.warnings?.length || conflict
                 const details = (
                   <span className="import-details">
                     <span className="import-name">
@@ -899,7 +1022,7 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
                     {warning && (
                       <span className={canSelect ? 'import-warning warning' : 'hint'}>
                         {canSelect && <TriangleAlert size={14} aria-hidden="true" />}
-                        {importWarning(item)}
+                        {importWarning(item, conflict)}
                       </span>
                     )}
                   </span>

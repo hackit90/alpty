@@ -46,7 +46,7 @@ test.beforeEach(async ({ page }) => {
               home: '/Users/alice',
             }
           case 'app_version':
-            return '0.6.0'
+            return '0.7.0'
           case 'pty_spawn':
             window.channels.push(args.onEvent)
             return 'shell-' + window.channels.length
@@ -79,7 +79,7 @@ test.beforeEach(async ({ page }) => {
     }
   })
   await page.goto('/')
-  await expect(page.locator('footer')).toContainText('v0.6.0')
+  await expect(page.locator('footer')).toContainText('v0.7.0')
 })
 async function terminal(page) {
   await page.keyboard.press('Meta+t')
@@ -230,3 +230,59 @@ test('stop cancels an outstanding native ticket and preserves previously acknowl
   await expect(dialog(page).locator('.macro-text')).toHaveCount(1)
   await expect(dialog(page).locator('.macro-text')).toHaveValue('pwd')
 })
+
+test('parameters are reviewed without writing, saved values or hidden line breaks', async ({ page }) => {
+  await terminal(page)
+  await page.evaluate((item) => {
+    window.store = [{ ...item, steps: [{ text: 'echo %folder%/%folder%', enter: true, delayMs: 0 }] }]
+  }, sample)
+  await library(page)
+  await button(page, 'Run').click()
+  const field = dialog(page).getByLabel('%folder%')
+  await field.fill('x;echo')
+  await expect(button(dialog(page), 'Review macro')).toBeDisabled()
+  await field.evaluate((el) => {
+    const data = new DataTransfer()
+    data.setData('text/plain', 'foo\nbar')
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await expect(button(dialog(page), 'Review macro')).toBeDisabled()
+  await field.fill('docs')
+  await button(dialog(page), 'Review macro').click()
+  await expect(dialog(page)).toContainText('echo docs/docs')
+  expect(await writes(page)).toEqual([])
+  await button(dialog(page), 'Start step by step').click()
+  await button(page, 'Send step').click()
+  await expect.poll(() => writes(page)).toEqual([{ id: 'shell-1', data: 'echo docs/docs\r' }])
+  expect(await page.evaluate(() => window.store[0].steps[0].text)).toBe('echo %folder%/%folder%')
+})
+
+for (const cancel of [true, false]) {
+  test(
+    'wait for new output across chunks ' + (cancel ? 'honors Escape' : 'before continuing'),
+    async ({ page }) => {
+      await terminal(page)
+      await page.evaluate((item) => {
+        item.steps[0].waitFor = 'READY.'
+        item.steps[1].delayMs = 0
+        window.store = [item]
+      }, sample)
+      const output = (data) =>
+        page.evaluate((data) => window.channels[0].onmessage({ event: 'data', data: { data } }), data)
+      await output('READY.')
+      await library(page)
+      await button(page, 'Run').click()
+      await expect(dialog(page)).toContainText('Then wait for READY.')
+      await dialog(page).getByRole('checkbox').uncheck()
+      await button(dialog(page), 'Run timed macro').click()
+      await expect.poll(() => writes(page)).toHaveLength(1)
+      await output('READYa')
+      await output('RE')
+      await expect(page.locator('.macro-dock')).toContainText('Waiting for READY.')
+      if (cancel) await page.keyboard.press('Escape')
+      await output('ADY.')
+      await expect(page.locator('.macro-dock')).toHaveCount(0)
+      expect(await writes(page)).toHaveLength(cancel ? 1 : 2)
+    },
+  )
+}

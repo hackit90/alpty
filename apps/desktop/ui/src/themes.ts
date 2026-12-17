@@ -1,3 +1,4 @@
+import { selectionText, storedColors, type Colors } from './terminalColors'
 import { t } from './i18n'
 import type { CSSProperties } from 'react'
 import type { ITheme } from '@xterm/xterm'
@@ -125,6 +126,42 @@ export const themes = {
     ['#625748', '#ff8c7f', '#c2dd85', '#ffc158', '#91c6ed', '#dfa8dd', '#86d8c7', '#eee2cd'],
     ['#ac9984', '#ffa690', '#d3f89d', '#ffac63', '#b8ddfc', '#ffcbef', '#b5eadb', '#fff7e8'],
   ),
+  fjord: palette(
+    'Fjord',
+    false,
+    ['#101c1e', '#122326', '#122023', '#192c30', '#253a3c', '#0e1c1f', '#395355', '#2d4347'],
+    ['#f2fff9', '#cbe5e3', '#a9c4c0', '#9ab8b7', '#54ebd3', '#a3fcea', '#043633', '#13433c'],
+    ['#091819', '#cff6eb', '#25544e'],
+    ['#4a6866', '#ff9693', '#8eeeac', '#f7d892', '#8ecbff', '#c5adff', '#54ebd3', '#d4efe4'],
+    ['#84a6a2', '#ffc2ad', '#befcc6', '#ffe4b3', '#b5dfff', '#ebd5ff', '#acfff0', '#ffffff'],
+  ),
+  rose: palette(
+    'Rose',
+    false,
+    ['#191318', '#241c22', '#20181e', '#2d212a', '#402e39', '#1a1218', '#503646', '#402d39'],
+    ['#fff4f7', '#eddce5', '#cfb5c4', '#bea5b4', '#ff95b1', '#ffc8dc', '#411326', '#502337'],
+    ['#140e13', '#fae6ed', '#633451'],
+    ['#705664', '#ff9091', '#a8df9a', '#ffd485', '#99cbff', '#daa8ff', '#7edee0', '#eedce5'],
+    ['#b19ba5', '#ffb9c8', '#d5ffbe', '#ffe4b8', '#ccdaff', '#fcd1ff', '#b3ecf1', '#fff6fa'],
+  ),
+  contrast: palette(
+    'Kontrast',
+    false,
+    ['#000000', '#090909', '#050505', '#101010', '#1a1a1a', '#000000', '#a0a0a0', '#757575'],
+    ['#ffffff', '#fcfcfc', '#ededed', '#dddddd', '#ffeb38', '#fff8ab', '#000000', '#403a00'],
+    ['#000000', '#ffffff', '#364a92'],
+    ['#797979', '#ff707a', '#6eff76', '#ffeb38', '#8cbcff', '#fb97ff', '#32f6ff', '#efefef'],
+    ['#adadad', '#ffac9e', '#baffb5', '#fff9b0', '#d3e6ff', '#fddaff', '#bcffff', '#ffffff'],
+  ),
+  frost: palette(
+    'Eis',
+    true,
+    ['#f1f8fb', '#e6f1f5', '#edf6fa', '#ffffff', '#d8eaf0', '#fcfeff', '#b6cfd8', '#c9dfe6'],
+    ['#092533', '#21434e', '#395663', '#415e69', '#006277', '#004957', '#ffffff', '#cfebf1'],
+    ['#f5fcff', '#0f3140', '#bbdfec'],
+    ['#18343e', '#b12948', '#00644a', '#775000', '#154fa3', '#743a97', '#006277', '#5a6e79'],
+    ['#405761', '#9c224e', '#005334', '#924100', '#123e8b', '#592e8e', '#004d5a', '#2a4e5e'],
+  ),
   light: palette(
     'Hell',
     true,
@@ -157,10 +194,21 @@ const englishNames: Record<ThemeName, string> = {
   polar: 'Polar',
   violet: 'Violet',
   amber: 'Amber',
+  fjord: 'Fjord',
+  rose: 'Rose',
+  contrast: 'High contrast',
+  frost: 'Frost',
   light: 'Light',
   paper: 'Paper',
 }
 export const themeName = (choice: ThemeChoice) =>
   choice === 'auto' ? 'System' : t(englishNames[choice], themes[choice].name)
-export const terminalTheme = (choice: ThemeChoice, systemLight: boolean) =>
-  themes[resolveTheme(choice, systemLight)].terminal
+export function terminalTheme(choice: ThemeChoice, systemLight: boolean, custom?: Colors): ITheme {
+  const palette = storedColors(custom)
+  if (!palette) return themes[resolveTheme(choice, systemLight)].terminal
+  return {
+    ...palette,
+    cursorAccent: selectionText(palette.cursor),
+    selectionForeground: selectionText(palette.selectionBackground),
+  }
+}

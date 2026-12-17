@@ -68,6 +68,7 @@ mod mac {
 
     fn reporter(channel: &Channel<Progress>) -> Reporter<'_> {
         Reporter {
+            verify: false,
             channel,
             last: None,
         }
@@ -94,6 +95,7 @@ mod mac {
             Ok(())
         });
         let mut progress = reporter(&channel);
+        progress.verify = true;
         let (_tx, mut cancel) = oneshot::channel();
         let plan = scan_local(&local, &mut progress).await?;
         assert_eq!(plan.entries.len(), 5);

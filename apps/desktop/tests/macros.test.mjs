@@ -65,3 +65,25 @@ test('published JSON and MobaXterm examples describe identical actions', async (
   assert.deepEqual(examples[0], examples[1])
   assert.ok(examples[0].length === 2 && examples[0].every((row) => row.value))
 })
+
+test('portable literal waitFor checks round-trip and have bounded work', () => {
+  const waiting = { ...one.steps[0], waitFor: 'ready.' }
+  const item = { ...one, steps: [waiting] }
+  assert.deepEqual(decode(pack([item]), 'steps.json')[0].value, item)
+  for (const bad of [null, 3, true, ' ', 'a\n', 'a'.repeat(129)]) {
+    assert.equal(
+      decode(pack([{ ...item, steps: [{ ...waiting, waitFor: bad }] }]), 'steps.json')[0].value,
+      undefined,
+    )
+  }
+  assert.ok(validation({ ...item, steps: Array(21).fill(waiting) }))
+})
+test('missing literal output times out and stops listening', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { waitForOutput } = await import('../ui/src/outputWait.ts')
+  const waiting = waitForOutput('ready.', new AbortController().signal)
+  waiting.push('readyX')
+  t.mock.timers.tick(30000)
+  await assert.rejects(waiting.done, /30 seconds/)
+  waiting.push('ready.')
+})

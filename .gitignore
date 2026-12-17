@@ -20,7 +20,6 @@ playwright-report/
 **/snippets.json
 **/known_hosts.json
 /.kiro/
-/MASTERPLAN.md
 /docs/LLM-MASTERPLAN-BRIEFING.md
 /docs/STATUS-*.md
 /docs/security/

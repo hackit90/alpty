@@ -11,7 +11,6 @@ use russh::client;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tokio::{
-    io::copy_bidirectional,
     net::{TcpListener, TcpStream},
     sync::mpsc,
     task::{JoinHandle, JoinSet},
@@ -21,6 +20,11 @@ use zeroize::Zeroizing;
 
 use super::{session, socks, AppState, SshSession, CONNECT_TIMEOUT};
 use crate::ui_text;
+
+mod traffic;
+pub(super) use traffic::Traffic;
+pub mod saved;
+pub(super) use saved::Peer;
 
 const MAX_CLIENTS: usize = 128;
 
@@ -43,6 +47,9 @@ pub struct TunnelConfig {
     target_host: String,
     target_port: u16,
     active: bool,
+    saved_id: Option<String>,
+    bytes_forward: u64,
+    bytes_return: u64,
 }
 
 type Incoming = (russh::Channel<client::Msg>, client::ChannelOpenHandle);
@@ -50,6 +57,8 @@ pub(super) type Tunnels = Arc<Mutex<Vec<Tunnel>>>;
 
 pub(super) struct Tunnel {
     config: TunnelConfig,
+    requested_port: u16,
+    traffic: Arc<Traffic>,
     incoming: Option<mpsc::Sender<Incoming>>,
     task: JoinHandle<()>,
 }
@@ -86,6 +95,7 @@ async fn local_client(
     peer: SocketAddr,
     session: Weak<SshSession>,
     target: Arc<LocalTarget>,
+    traffic: Arc<Traffic>,
 ) {
     let (host, port) = match &*target {
         LocalTarget::Fixed(host, port) => (host.clone(), *port),
@@ -126,11 +136,16 @@ async fn local_client(
         }
     }
     if let Ok(Ok(channel)) = result {
-        let _ = copy_bidirectional(&mut socket, &mut channel.into_stream()).await;
+        let _ = traffic.relay(socket, channel.into_stream()).await;
     }
 }
 
-pub(super) async fn serve(listener: TcpListener, session: Weak<SshSession>, target: LocalTarget) {
+pub(super) async fn serve(
+    listener: TcpListener,
+    session: Weak<SshSession>,
+    target: LocalTarget,
+    traffic: Arc<Traffic>,
+) {
     let mut clients = JoinSet::new();
     let target = Arc::new(target);
     loop {
@@ -138,7 +153,7 @@ pub(super) async fn serve(listener: TcpListener, session: Weak<SshSession>, targ
             accepted = listener.accept(), if clients.len() < MAX_CLIENTS => {
                 let Ok((socket, peer)) = accepted else { break };
                 if peer.ip().is_loopback() {
-                    clients.spawn(local_client(socket, peer, session.clone(), target.clone()));
+                    clients.spawn(local_client(socket, peer, session.clone(), target.clone(), traffic.clone()));
                 }
             }
             _ = clients.join_next(), if !clients.is_empty() => {}
@@ -176,7 +191,11 @@ pub(super) fn forwarded(
     }
 }
 
-async fn remote_listener(mut requests: mpsc::Receiver<Incoming>, destination: SocketAddr) {
+async fn remote_listener(
+    mut requests: mpsc::Receiver<Incoming>,
+    destination: SocketAddr,
+    traffic: Arc<Traffic>,
+) {
     let mut clients = JoinSet::new();
     loop {
         tokio::select! {
@@ -185,13 +204,14 @@ async fn remote_listener(mut requests: mpsc::Receiver<Incoming>, destination: So
                 if clients.len() >= MAX_CLIENTS {
                     continue;
                 }
+                let traffic = traffic.clone();
                 clients.spawn(async move {
-                    let Ok(Ok(mut socket)) = timeout(CONNECT_TIMEOUT, TcpStream::connect(destination)).await else {
+                    let Ok(Ok(socket)) = timeout(CONNECT_TIMEOUT, TcpStream::connect(destination)).await else {
                         reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
                         return;
                     };
                     reply.accept().await;
-                    let _ = copy_bidirectional(&mut channel.into_stream(), &mut socket).await;
+                    let _ = traffic.relay(channel.into_stream(), socket).await;
                 });
             }
             _ = clients.join_next(), if !clients.is_empty() => {}
@@ -214,11 +234,21 @@ pub(crate) fn active_forward(state: &AppState, id: &str, host: &str, port: u16) 
 
 #[tauri::command]
 pub fn tunnel_list(state: State<'_, AppState>) -> Vec<TunnelConfig> {
+    list(&state)
+}
+
+fn list(state: &AppState) -> Vec<TunnelConfig> {
     let mut configs = Vec::new();
     for session in state.ssh_sessions.lock().values() {
         let mut tunnels = session.tunnels.lock();
         tunnels.retain(|tunnel| !tunnel.task.is_finished());
-        configs.extend(tunnels.iter().map(|tunnel| tunnel.config.clone()));
+        if !session.handle.is_closed() {
+            configs.extend(tunnels.iter().map(|tunnel| {
+                let mut config = tunnel.config.clone();
+                (config.bytes_forward, config.bytes_return) = tunnel.traffic.snapshot();
+                config
+            }));
+        }
     }
     configs
 }
@@ -244,6 +274,9 @@ pub async fn tunnel_open(
         target_host,
         target_port,
         active: true,
+        saved_id: None,
+        bytes_forward: 0,
+        bytes_return: 0,
     };
     open(&state, config, socks_password.map(Zeroizing::new)).await
 }
@@ -258,12 +291,20 @@ async fn open(
     config.bind_host = bind_ip.to_string();
     if config.mode != Mode::Dynamic
         && (config.target_host.is_empty()
+            || config.target_host.len() > 255
+            || config
+                .target_host
+                .contains(['@', '/', '\\', '?', '#', '[', ']'])
+            || (config.target_host.contains(':')
+                && config.target_host.parse::<std::net::Ipv6Addr>().is_err())
             || config.target_host.contains(char::is_whitespace)
             || config.target_host.contains(char::is_control)
             || config.target_port == 0)
     {
         return Err(ui_text("Invalid tunnel destination.", "Ungültiges Tunnelziel.").into());
     }
+    let requested_port = config.bind_port;
+    let traffic = Arc::new(Traffic::default());
     let (task, incoming) = if config.mode == Mode::Remote {
         let destination = SocketAddr::new(loopback(&config.target_host)?, config.target_port);
         config.target_host = destination.ip().to_string();
@@ -297,7 +338,7 @@ async fn open(
         }
         let (sender, receiver) = mpsc::channel(16);
         (
-            tokio::spawn(remote_listener(receiver, destination)),
+            tokio::spawn(remote_listener(receiver, destination, traffic.clone())),
             Some(sender),
         )
     } else {
@@ -326,13 +367,20 @@ async fn open(
             })?;
         config.bind_port = listener.local_addr().map_err(|e| e.to_string())?.port();
         (
-            tokio::spawn(serve(listener, Arc::downgrade(&session), target)),
+            tokio::spawn(serve(
+                listener,
+                Arc::downgrade(&session),
+                target,
+                traffic.clone(),
+            )),
             None,
         )
     };
 
     let id = config.id.clone();
     let tunnel = Tunnel {
+        requested_port,
+        traffic,
         config,
         task,
         incoming,
@@ -359,6 +407,7 @@ async fn close(state: &AppState, tunnel_id: &str) -> Result<(), String> {
         let config = tunnels.swap_remove(index).config.clone();
         Some((session.clone(), config))
     });
+    state.saved_tunnels.disarm(tunnel_id);
     if let Some((session, config)) = removed {
         // Routing is already disabled if the server rejects cancellation.
         if config.mode == Mode::Remote && !session.handle.is_closed() {

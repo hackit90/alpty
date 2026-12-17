@@ -1,3 +1,5 @@
+import { TerminalColors } from './ColorEditor'
+import { terminalTheme } from './themes'
 import { MarkPicker } from './Marks'
 import { PastePreview } from './PasteReview'
 import { HighlightSettings, defaultHighlights } from './Highlights'
@@ -76,7 +78,7 @@ export function Snippets({
             <div key={s.id} className="row">
               <Braces className="purple" size={20} />
               <div className="grow">
-                <strong>{s.name}</strong>
+                <strong>{s.name}</strong> {s.folder && <small>{s.folder}</small>}
                 <code className="truncate">{s.content}</code>
               </div>
               {paste && (
@@ -154,6 +156,14 @@ export function Snippets({
               />
             </label>
             <label>
+              {t('Folder', 'Ordner')}
+              <input
+                maxLength={160}
+                value={draft.folder || ''}
+                onChange={(e) => set({ ...draft, folder: e.target.value || undefined })}
+              />
+            </label>
+            <label>
               {t('Content', 'Inhalt')}
               <textarea
                 rows={6}
@@ -163,6 +173,12 @@ export function Snippets({
                 spellCheck={false}
               />
             </label>
+            <small>
+              {t(
+                'Use %name% to ask for a value before pasting.',
+                'Mit %name% vor dem Einfügen einen Wert abfragen.',
+              )}
+            </small>
             <Notice>{task.error}</Notice>
             <button disabled={task.busy || !draft.name.trim()} className="btn primary">
               {t('Save', 'Speichern')}
@@ -200,7 +216,7 @@ export function Snippets({
 }
 
 export const defaults: api.Preferences = {
-  theme: 'neon',
+  theme: 'auto',
   highlights: defaultHighlights,
   fontSize: 14,
   cursor: 'block',
@@ -235,6 +251,11 @@ export function Settings({
       <MarkPicker value={prefs.mark} change={(mark) => patch({ mark })} />
       <h2>Terminal</h2>
       <section className="list">
+        <TerminalColors
+          base={terminalTheme(prefs.theme, systemLight)}
+          value={prefs.terminalColors}
+          change={(terminalColors) => patch({ terminalColors })}
+        />
         <div className="row">
           <span>{t('Terminal font', 'Terminalschrift')}</span>
           <select
@@ -259,6 +280,21 @@ export function Settings({
               onChange={(e) => patch({ fontSize: +e.target.value })}
             />
             {prefs.fontSize} px
+          </div>
+        </div>
+        <div className="row">
+          <span>{t('Line spacing', 'Zeilenabstand')}</span>
+          <div className="actions">
+            <input
+              type="range"
+              aria-label={t('Line spacing', 'Zeilenabstand')}
+              min={100}
+              max={180}
+              step={2}
+              value={Math.round((prefs.lineHeight ?? 1.22) * 100)}
+              onChange={(e) => patch({ lineHeight: Number(e.currentTarget.value) / 100 })}
+            />
+            {Math.round((prefs.lineHeight ?? 1.22) * 100)}%
           </div>
         </div>
         <div className="row">
@@ -299,6 +335,22 @@ export function Settings({
             )}
           </span>
           <input type="checkbox" checked={prefs.sftp} onChange={(e) => patch({ sftp: e.target.checked })} />
+        </label>
+        <label className="row">
+          <span>
+            {t('Restore tabs and layout on startup', 'Tabs und Anordnung beim Start wiederherstellen')}
+            <small>
+              {t(
+                'Saved profiles and local tabs reopen offline. Tab names are stored locally.',
+                'Gespeicherte Profile und lokale Tabs öffnen offline. Tabnamen werden lokal gespeichert.',
+              )}
+            </small>
+          </span>
+          <input
+            type="checkbox"
+            checked={!!prefs.restore}
+            onChange={(e) => patch({ restore: e.target.checked })}
+          />
         </label>
         <label className="row">
           <span>

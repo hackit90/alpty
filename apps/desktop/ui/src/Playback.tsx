@@ -25,7 +25,6 @@ function display(container: HTMLElement, cast: Cast, appearance: ITerminalOption
     rows: cast.height,
     disableStdin: true,
     cursorInactiveStyle: 'none',
-    lineHeight: 1.22,
     linkHandler: { activate: () => {} },
   })
   for (const code of [0, 1, 2, 8, 52]) term.parser.registerOscHandler(code, () => true)
@@ -112,9 +111,18 @@ export default function Playback({ prefs, light }: Props) {
       fontFamily: '"' + prefs.font + '", Menlo, Consolas, monospace',
       fontSize: prefs.fontSize,
       scrollback: Math.min(prefs.scrollback, 2000),
-      theme: terminalTheme(prefs.theme, light),
+      lineHeight: prefs.lineHeight ?? 1.22,
+      theme: terminalTheme(prefs.theme, light, prefs.terminalColors),
     }),
-    [prefs.font, prefs.fontSize, prefs.scrollback, prefs.theme, light],
+    [
+      prefs.font,
+      prefs.fontSize,
+      prefs.lineHeight,
+      prefs.scrollback,
+      prefs.theme,
+      prefs.terminalColors,
+      light,
+    ],
   )
   const position = useRef(0)
   const { busy, error, run, setError } = useTask()
@@ -231,7 +239,7 @@ export default function Playback({ prefs, light }: Props) {
                 <X />
               </IconBtn>
             </div>
-            <div className="cast-screen">
+            <div className="cast-screen" style={{ backgroundColor: appearance.theme.background }}>
               <div className="cast-stage">
                 <div ref={container} className="cast-content" />
               </div>

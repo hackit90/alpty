@@ -1,6 +1,7 @@
 //! Paths shown to the user are POSIX paths on the remote host. The browser
 //! cannot specify a local transfer path; native file choosers supply those.
 
+pub mod access;
 pub mod editor;
 pub mod monitor;
 pub mod transfers;
@@ -21,6 +22,9 @@ pub struct SftpEntry {
     name: String,
     path: String,
     is_dir: bool,
+    is_link: bool,
+    uid: Option<u32>,
+    gid: Option<u32>,
     size: Option<u64>,
     permissions: Option<u32>,
     modified: Option<u64>,
@@ -99,6 +103,9 @@ pub async fn sftp_list(
             path: item.path(),
             name,
             is_dir: metadata.is_dir(),
+            is_link: metadata.is_symlink(),
+            uid: metadata.uid,
+            gid: metadata.gid,
             size: metadata.size,
             permissions: metadata.permissions,
             modified: metadata.mtime.map(u64::from),
@@ -126,10 +133,13 @@ pub async fn sftp_delete(
     state: State<'_, AppState>,
     ssh_id: String,
     path: String,
+    expected: access::Expected,
 ) -> Result<(), String> {
     let sftp = open(&state, &ssh_id).await?;
+    let current = sftp.symlink_metadata(&path).await.map_err(error)?;
+    expected.verify(&current).map_err(error)?;
     // Unlink symbolic links themselves, never traverse a directory recursively.
-    if sftp.symlink_metadata(&path).await.map_err(error)?.is_dir() {
+    if current.is_dir() {
         sftp.remove_dir(path).await.map_err(error)
     } else {
         sftp.remove_file(path).await.map_err(error)
@@ -142,10 +152,12 @@ pub async fn sftp_rename_cmd(
     ssh_id: String,
     from: String,
     to: String,
+    expected: access::Expected,
 ) -> Result<(), String> {
-    open(&state, &ssh_id)
-        .await?
-        .rename(from, to)
-        .await
-        .map_err(error)
+    let sftp = open(&state, &ssh_id).await?;
+    ensure_absent(&sftp, &to).await.map_err(error)?;
+    expected
+        .verify(&sftp.symlink_metadata(&from).await.map_err(error)?)
+        .map_err(error)?;
+    sftp.rename(from, to).await.map_err(error)
 }

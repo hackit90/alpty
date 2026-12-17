@@ -81,13 +81,14 @@ dependencies = [
 
 [[package]]
 name = "alpty"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
  "argon2",
  "async-trait",
  "base64 0.22.1",
+ "ctutils",
  "dirs",
  "env_logger",
  "getrandom 0.4.4",
@@ -100,6 +101,7 @@ dependencies = [
  "log",
  "parking_lot 0.13.0",
  "portable-pty",
+ "quick-xml 0.42.0",
  "rand 0.10.5",
  "rand_core 0.10.1",
  "rcgen",

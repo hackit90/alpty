@@ -12,14 +12,14 @@ use uuid::Uuid;
 
 use super::{changed, create_local_dir, is_link, local_dir, publish};
 
-#[derive(PartialEq, Eq)]
-struct Identity {
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Identity {
     volume: u64,
     file: u64,
     birth: std::time::SystemTime,
 }
 
-async fn identity(file: &fs::File) -> Result<Identity> {
+pub(crate) async fn identity(file: &fs::File) -> Result<Identity> {
     let meta = file.metadata().await?;
     ensure!(!is_link(&meta), changed());
     #[cfg(unix)]
@@ -69,7 +69,7 @@ fn windows_id(file: &fs::File) -> std::io::Result<(u64, u64)> {
     ))
 }
 
-async fn identify(path: &Path) -> Result<Identity> {
+pub(crate) async fn identify(path: &Path) -> Result<Identity> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(target_os = "macos")]

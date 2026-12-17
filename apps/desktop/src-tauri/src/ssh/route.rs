@@ -90,6 +90,15 @@ impl crate::SessionProfile {
     // should not make the whole existing session list unreadable.
     pub(crate) fn validate_route(&self) -> Result<(), String> {
         use crate::{ui_text, SessionKind};
+        if self.keepalive_secs.is_some_and(|n| n > 300)
+            || self.retry_secs.is_some_and(|n| !(1..=60).contains(&n))
+        {
+            return Err(ui_text(
+                "Invalid SSH timing settings.",
+                "Ungültige SSH-Zeitintervalle.",
+            )
+            .into());
+        }
         let Some(route) = &self.gateway else {
             return Ok(());
         };

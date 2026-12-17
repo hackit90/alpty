@@ -63,6 +63,8 @@ pub struct SshSession {
     gateways: Vec<Transport>,
     input: Option<Input>,
     tunnels: tunnel::Tunnels,
+    profile_id: Option<String>,
+    route: Vec<tunnel::Peer>,
 }
 
 impl SshSession {
@@ -94,6 +96,8 @@ pub struct SshConnectResult {
 
 #[derive(Default)]
 struct Credentials {
+    keepalive_secs: Option<u16>,
+    profile_id: Option<String>,
     jump: Option<JumpRoute<Jump>>,
     password: Option<Zeroizing<String>>,
     private_key: Option<Zeroizing<String>>,
@@ -391,13 +395,15 @@ async fn connect(
     approved: Option<String>,
     mut output: Option<Output>,
 ) -> Result<SshConnectResult> {
-    let (handshake, gateways) = handshake::open(
+    let profile_id = credentials.profile_id.take();
+    let (handshake, gateways, route) = handshake::open(
         state,
         host,
         port,
         username,
         approved,
         credentials.jump.take(),
+        credentials.keepalive_secs,
     )
     .await?;
     let mut target = match handshake {
@@ -442,6 +448,8 @@ async fn connect(
             gateways,
             input,
             tunnels: target.tunnels,
+            profile_id,
+            route,
         }),
     );
     target.result.id = id.clone();
@@ -508,6 +516,7 @@ pub async fn ssh_connect_cmd(
     ticket: uuid::Uuid,
     state: State<'_, AppState>,
     webview: Webview,
+    profile_id: Option<String>,
     host: String,
     port: u16,
     username: String,
@@ -519,6 +528,7 @@ pub async fn ssh_connect_cmd(
     passphrase: Option<String>,
     trust_fingerprint: Option<String>,
     jump: Option<JumpRoute<Jump>>,
+    keepalive_secs: Option<u16>,
     cols: Option<u16>,
     rows: Option<u16>,
     on_event: Option<JavaScriptChannelId>,
@@ -551,6 +561,8 @@ pub async fn ssh_connect_cmd(
         }
     };
     let credentials = Credentials {
+        keepalive_secs,
+        profile_id,
         jump,
         interactive,
         password: password.map(Zeroizing::new),

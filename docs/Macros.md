@@ -1,6 +1,6 @@
 # Terminal macros
 
-A macro contains text, optional Enter actions and delays. It can send commands to one connected terminal that you choose. The [sample JSON download](https://github.com/hackit90/alpty/releases/download/v0.6.0/Alpine-Ty-0.6.0-macros.json) and [sample MobaXterm file](examples/Workspace.mxtmacros) contain the same two examples. One runs `pwd`. The other types a greeting without pressing Enter.
+A macro contains text, optional Enter actions and delays. It can send commands to one connected terminal that you choose. The [sample JSON download](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-macros.json) and [sample MobaXterm file](examples/Workspace.mxtmacros) contain the same two examples. One runs `pwd`. The other types a greeting without pressing Enter.
 
 ![Macro library with sample entries](images/macros.png)
 
@@ -12,6 +12,14 @@ A macro contains text, optional Enter actions and delays. It can send commands t
 4. **Stop recording** opens the draft. Name it and edit, reorder or remove steps. Clear **Enter** on steps that should type only. Review the text before choosing **Save macro**. An interrupted write can have reached the device even if it was never acknowledged. Check the terminal before retrying.
 
 **Macros** also offers **New macro** for preparing a sequence without sending it anywhere. Saved definitions are unencrypted, outside the vault, in `macros.json` in the application data directory. An explicit export produces a portable JSON file without session identifiers. Use a new filename. The destination must support hard links.
+
+## Parameters and output checks
+
+Type `%project%` in a snippet or macro step. Choose the destination and fill each distinct parameter once. Review the expanded text. For Windows environment variables, choose **Keep literal %names%**. Alpine Ty accepts up to 16 parameter names and 128 characters per value. Values allow ASCII letters, digits and `_ . / @ : + -` with no leading dash or spaces. Values go to the selected terminal and may appear in output or shell history. Keep secrets out of them.
+
+**Insert snippet** copies one printable single-line snippet into the macro with Enter off. The step remains independent of the source snippet. To wait for output after sending input, use the timer icon and enter a literal such as `complete`. In Alpine Ty JSON the optional step field is `"waitFor": "complete"`. A macro may include 20 checks of up to 128 UTF-8 bytes each. Each checks fresh output for up to 30 seconds in both manual and timed mode. A timeout stops playback.
+
+The match is exact and case-sensitive. Echoed commands may match. Control sequences can interrupt a visible word. A match does not establish that a command succeeded. Earlier app versions may reject files containing output checks.
 
 ## Bring in macros
 

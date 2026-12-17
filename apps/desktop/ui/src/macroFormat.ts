@@ -1,6 +1,6 @@
 import { uiError, t } from './i18n.ts'
 
-export type Step = { text: string; enter: boolean; delayMs: number }
+export type Step = { text: string; enter: boolean; delayMs: number; waitFor?: string }
 export type Definition = { name: string; steps: Step[] }
 export type Macro = Definition & { id: string }
 export type Candidate = { name: string; value?: Definition; problem?: string }
@@ -21,6 +21,7 @@ export function validation(item: Definition) {
   if (!item.steps.length || item.steps.length > maxSteps)
     return t('Use 1–256 steps.', 'Verwende 1–256 Schritte.')
   let size = 0,
+    matches = 0,
     wait = 0,
     emits = false
   for (const s of item.steps) {
@@ -36,6 +37,20 @@ export function validation(item: Definition) {
         'A step must send text, press Enter or wait.',
         'Ein Schritt muss Text senden, die Eingabetaste drücken oder warten.',
       )
+    if (s.waitFor !== undefined) {
+      if (
+        (!s.text && !s.enter) ||
+        !s.waitFor.trim() ||
+        hidden.test(s.waitFor) ||
+        encoder.encode(s.waitFor).length > 128 ||
+        ++matches > 20
+      )
+        return t(
+          'Use up to 20 output checks of 1–128 bytes after steps that send input.',
+          'Bis zu 20 Ausgabeprüfungen mit 1–128 Bytes nach Schritten mit Eingabe.',
+        )
+      size += encoder.encode(s.waitFor).length
+    }
     const bytes = encoder.encode(s.text).length
     if (bytes > 4096) return t('A step exceeds 4 KiB.', 'Ein Schritt ist größer als 4 KiB.')
     size += bytes
@@ -71,13 +86,19 @@ function portable(entry: unknown): Definition {
     bad()
   const steps = entry.steps.map((s: unknown) => {
     if (
-      !exact(s, 'delayMs enter text') ||
+      (!exact(s, 'delayMs enter text') && !exact(s, 'delayMs enter text waitFor')) ||
+      (s.waitFor !== undefined && typeof s.waitFor !== 'string') ||
       typeof s.text !== 'string' ||
       typeof s.enter !== 'boolean' ||
       typeof s.delayMs !== 'number'
     )
       bad()
-    return { text: s.text, enter: s.enter, delayMs: s.delayMs }
+    return {
+      text: s.text,
+      enter: s.enter,
+      delayMs: s.delayMs,
+      ...(typeof s.waitFor === 'string' ? { waitFor: s.waitFor } : {}),
+    }
   })
   return { name: entry.name, steps }
 }
@@ -166,9 +187,9 @@ function depthLimit(text: string) {
       continue
     }
     if (quoted) continue
-    // A maximal valid export contains fewer than 400,000 separators.
+    // A maximal valid export contains fewer than 550,000 separators.
     // Reject oversized collections before JSON.parse allocates their nodes.
-    if ((ch === ',' || ch === ':') && ++separators > 400000) bad()
+    if ((ch === ',' || ch === ':') && ++separators > 550000) bad()
     if ((ch === '[' || ch === '{') && ++depth > 6) bad()
     if ((ch === ']' || ch === '}') && --depth < 0) bad()
   }

@@ -19,19 +19,22 @@ import './Transfers.css'
 
 type Selection =
   | { kind: 'upload' | 'uploadfolder' }
+  | { kind: 'pane'; grant: string; download: boolean; names: string[]; folders: string[] }
   | { kind: 'download'; names: string[]; folders?: string[] }
   | { kind: 'drop'; files: File[] }
-type Ticket = { id: string; name: string; folder?: boolean; parent?: string }
+type Ticket = { verify?: boolean; id: string; name: string; folder?: boolean; parent?: string }
 type Tree = { items: number; count: number | null; path: string }
-type Progress = { bytes: number; total: number | null; request: number; tree?: Tree }
+type Progress = { verifying?: boolean; bytes: number; total: number | null; request: number; tree?: Tree }
 type Job = Ticket & {
   directory: string
   download: boolean
+  localLabel?: string
   file?: File
   running?: boolean
   cancelled?: boolean
 }
 type Row = Ticket & {
+  verifying?: boolean
   download: boolean
   tree?: Tree
   status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'done' | 'failed'
@@ -57,6 +60,7 @@ function status(row: Row) {
     case 'queued':
       return t('Queued', 'Wartet')
     case 'running':
+      if (row.verifying) return t('Checking SHA-256…', 'Prüfe SHA-256 …')
       if (row.folder && row.tree?.count == null) return t('Scanning…', 'Wird geprüft …')
       if (row.folder && row.tree && !row.total && row.tree.count)
         return Math.floor((100 * row.tree.items) / row.tree.count) + '%'
@@ -68,11 +72,22 @@ function status(row: Row) {
     case 'failed':
       return t('Failed', 'Fehler')
     case 'done':
-      return size(row.bytes)
+      return size(row.bytes) + (row.verify ? ' · SHA-256' : '')
   }
 }
 
-export function useTransfers(sshId: string, path: string, refresh: () => void, target?: string) {
+export function useTransfers(
+  sshId: string,
+  path: string,
+  refresh: () => void,
+  target: string,
+  refreshLocal: (label: string) => void,
+) {
+  const [verify, setVerify] = useState(false)
+  const verificationHint = t(
+    'Verify each file before publishing. Uploads are read back over SFTP, doubling file traffic.',
+    'Jede Datei vor der Freigabe prüfen. Uploads werden über SFTP zurückgelesen. Das verdoppelt den Datenverkehr.',
+  )
   const [rows, setRows] = useState<Row[]>([])
   const [picking, setPicking] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
@@ -86,8 +101,8 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
   // One queue per connected pane. Never retain a File after its transfer ends.
   const pending = useRef(new Map<string, Job>()).current
   const mounted = useRef(true)
-  const current = useRef({ path, refresh })
-  current.current = { path, refresh }
+  const current = useRef({ path, refresh, refreshLocal })
+  current.current = { path, refresh, refreshLocal }
   const running = rows.find((row) => row.status === 'running')?.id
   const runningRow = useRef<HTMLDivElement>(null)
 
@@ -133,11 +148,11 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
     let readError: unknown
     let lastUpdate = -Infinity
     const onProgress = new Channel<Progress>()
-    onProgress.onmessage = async ({ bytes, total, request, tree }) => {
+    onProgress.onmessage = async ({ bytes, total, request, tree, verifying }) => {
       if (job.cancelled || !pending.has(id)) return
       const now = performance.now()
       if (!request || now - lastUpdate >= 80) {
-        update(id, { bytes, total, tree })
+        update(id, { bytes, total, tree, verifying })
         lastUpdate = now
       }
       if (!request || !file) return
@@ -157,6 +172,7 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
     try {
       const bytes = await invoke<number>('sftp_transfer', { id, onProgress })
       update(id, { status: 'done', bytes, total: bytes })
+      if (mounted.current && job.download && job.localLabel) current.current.refreshLocal(job.localLabel)
       if (mounted.current && !job.download && job.directory === current.current.path)
         current.current.refresh()
     } catch (err) {
@@ -175,7 +191,8 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
     for (const job of jobs) pending.set(job.id, job)
     setRows((items) => [
       ...items,
-      ...jobs.map(({ id, download, name, folder }): Row => ({
+      ...jobs.map(({ id, download, name, folder, verify }): Row => ({
+        verify,
         id,
         download,
         name,
@@ -199,13 +216,14 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
         })
   }
 
-  async function prepare(selection: Selection, directory = path) {
+  async function prepare(selection: Selection, directory = path, localLabel?: string) {
     if (!directory || picking || awaiting.current.length) return
     setPicking(true)
     setError(undefined)
     const files = selection.kind === 'drop' ? selection.files : undefined
     try {
       const tickets = await invoke<Ticket[]>('sftp_prepare', {
+        ...(verify ? { verify: true } : {}),
         sshId,
         path: directory,
         selection: files
@@ -217,9 +235,15 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
         return
       }
       if (!tickets.length) return
-      const download = selection.kind === 'download'
-      const jobs = tickets.map((ticket, index) => ({ ...ticket, directory, download, file: files?.[index] }))
-      if (jobs.some((job) => job.folder)) {
+      const download = selection.kind === 'download' || (selection.kind === 'pane' && selection.download)
+      const jobs = tickets.map((ticket, index) => ({
+        ...ticket,
+        directory,
+        download,
+        localLabel,
+        file: files?.[index],
+      }))
+      if (localLabel || jobs.some((job) => job.folder)) {
         awaiting.current = jobs
         setReview(jobs)
       } else enqueue(jobs)
@@ -261,19 +285,25 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
     },
   }
 
+  const reviewingFolder = review?.some((job) => job.folder)
   const panel = (
     <>
       {review && (
         <Modal
           title={
-            review[0].download
-              ? t('Confirm folder download', 'Ordnerdownload bestätigen')
-              : t('Confirm folder upload', 'Ordnerupload bestätigen')
+            reviewingFolder
+              ? review[0].download
+                ? t('Confirm folder download', 'Ordnerdownload bestätigen')
+                : t('Confirm folder upload', 'Ordnerupload bestätigen')
+              : review[0].download
+                ? t('Confirm download', 'Download bestätigen')
+                : t('Confirm upload', 'Upload bestätigen')
           }
           icon={review[0].download ? FolderDown : FolderUp}
           close={() => finishReview(false)}
         >
           <div className="stack transfer-confirm">
+            {verify && <small className="transfer-note">SHA-256 · {verificationHint}</small>}
             <div>
               <strong>
                 {review[0].download
@@ -284,12 +314,14 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
                 <bdi>{target}</bdi> <bdi>{review[0].directory}</bdi>
               </div>
             </div>
-            {review[0].download && (
+            {(review[0].download || review[0].localLabel) && (
               <div>
                 <strong>{t('Local folder', 'Lokaler Ordner')}</strong>
                 <div>
                   <bdi>
-                    {review.find((job) => job.parent)?.parent || t('Selected folder', 'Ausgewählter Ordner')}
+                    {review[0].localLabel ||
+                      review.find((job) => job.parent)?.parent ||
+                      t('Selected folder', 'Ausgewählter Ordner')}
                   </bdi>
                 </div>
               </div>
@@ -302,26 +334,34 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
                 </li>
               ))}
             </ul>
-            <p>
-              {t(
-                'All subfolders and hidden files are included. A link or special file stops that folder. Existing items are never replaced or merged.',
-                'Alle Unterordner und versteckten Dateien sind enthalten. Ein Link oder eine Sonderdatei stoppt den betroffenen Ordner. Bestehende Einträge bleiben unverändert.',
-              )}
-            </p>
-            {!review[0].download && (
-              <small className="transfer-note">
-                {t(
-                  'If the upload stops, the server keeps the partial folder. Check it before retrying.',
-                  'Bei Abbruch bleibt der unvollständige Ordner auf dem Server. Prüfe ihn vor einem neuen Versuch.',
+            {reviewingFolder ? (
+              <>
+                <p>
+                  {t(
+                    'All subfolders and hidden files are included. A link or special file stops that folder. Existing items are never replaced or merged.',
+                    'Alle Unterordner und versteckten Dateien sind enthalten. Ein Link oder eine Sonderdatei stoppt den betroffenen Ordner. Bestehende Einträge bleiben unverändert.',
+                  )}
+                </p>
+                {!review[0].download && (
+                  <small className="transfer-note">
+                    {t(
+                      'If the upload stops, the server keeps the partial folder. Check it before retrying.',
+                      'Bei Abbruch bleibt der unvollständige Ordner auf dem Server. Prüfe ihn vor einem neuen Versuch.',
+                    )}
+                  </small>
                 )}
-              </small>
+                <small className="transfer-note">
+                  {t(
+                    'Up to 10,000 items, 64 levels and 1 TiB per folder.',
+                    'Pro Ordner bis zu 10 000 Einträge, 64 Ebenen und 1 TiB.',
+                  )}
+                </small>
+              </>
+            ) : (
+              <p>
+                {t('Existing files will not be replaced.', 'Vorhandene Dateien werden nicht überschrieben.')}
+              </p>
             )}
-            <small className="transfer-note">
-              {t(
-                'Up to 10,000 items, 64 levels and 1 TiB per folder.',
-                'Pro Ordner bis zu 10 000 Einträge, 64 Ebenen und 1 TiB.',
-              )}
-            </small>
             <div className="bottom">
               <button className="btn" onClick={() => finishReview(false)}>
                 {t('Cancel', 'Abbrechen')}
@@ -348,6 +388,7 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
           close={() => setDrop(undefined)}
         >
           <div className="stack transfer-confirm">
+            {verify && <small className="transfer-note">SHA-256 · {verificationHint}</small>}
             <div>
               <strong>{t('Upload to', 'Hochladen nach')}</strong>
               <div>
@@ -456,7 +497,7 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
                     <progress
                       aria-label={row.name}
                       max={row.total || 1}
-                      value={row.total ? row.bytes : undefined}
+                      value={!row.verifying && row.total ? row.bytes : undefined}
                     />
                   )}
                   {row.tree && (
@@ -482,7 +523,26 @@ export function useTransfers(sshId: string, path: string, refresh: () => void, t
     </>
   )
   return {
+    verify,
+    setVerify,
+    verificationHint,
     picking,
+    pane: (
+      local: { grant: string; label: string },
+      items: { name: string; is_dir: boolean }[],
+      download: boolean,
+    ) =>
+      prepare(
+        {
+          kind: 'pane',
+          grant: local.grant,
+          download,
+          names: items.map((item) => item.name),
+          folders: items.filter((item) => item.is_dir).map((item) => item.name),
+        },
+        path,
+        local.label,
+      ),
     upload: () => prepare({ kind: 'upload' }),
     uploadFolder: () => prepare({ kind: 'uploadfolder' }),
     download: (items: SftpEntry[]) => {

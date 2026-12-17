@@ -10,6 +10,7 @@ import { SearchAddon } from '@xterm/addon-search'
 import '@xterm/xterm/css/xterm.css'
 import {
   Activity,
+  Zap,
   ArrowDown,
   ArrowUp,
   Check,
@@ -31,6 +32,7 @@ import { terminalTheme } from './themes'
 import Files from './Files'
 import { jumpHosts, jumpAddress, reusableJump, jumpRequest } from './jump'
 import RemoteStatus from './RemoteStatus'
+import { waitForOutput } from './outputWait'
 import XServer, { type XServerHandle, type XEvent } from './XServer'
 
 export type PaneHandle = {
@@ -40,7 +42,7 @@ export type PaneHandle = {
   toggleFiles: () => void
   find: () => void
   focus: () => void
-  write: (data: string, signal?: AbortSignal) => Promise<void>
+  write: (data: string, signal?: AbortSignal, waitFor?: string) => Promise<void>
 }
 type Props = {
   tab: api.Connection
@@ -69,13 +71,17 @@ type Recording = { start: number; lines: string[]; bytes: number }
 
 const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const { tab, active, visible, prefs, light, close, retry, activate, snippets, notify } = props
-  const theme = useMemo(() => terminalTheme(prefs.theme, light), [prefs.theme, light])
+  const theme = useMemo(
+    () => terminalTheme(prefs.theme, light, prefs.terminalColors),
+    [prefs.theme, light, prefs.terminalColors],
+  )
   const { session } = tab.profile,
     type = session.type,
     filesOnly = type === 'sftp'
   const x11 = useRef<XServerHandle>(null)
   const [attempt, restart] = useState(0)
   const retries = useRef(0)
+  const lastSsh = useRef<string>()
   const [countdown, tick] = useState<number>()
   const [checkingHop, checkHop] = useState<number>()
   const gateways = jumpHosts(tab.profile.gateway)
@@ -118,10 +124,11 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const trust = useRef<(yes: boolean) => void>()
   const recording = useRef<Recording>()
   const [recordingState, setRecordingState] = useState<'off' | 'record' | 'saving' | 'pending'>('off')
+  const [breakId, confirmBreak] = useState<string>()
   const [recordPrompt, promptRecord] = useState(false)
   const current = useRef(props)
   current.current = props
-  const write = useRef<(text: string, signal?: AbortSignal) => Promise<void>>(async () => {
+  const write = useRef<PaneHandle['write']>(async () => {
     throw Error(t('Session closed', 'Sitzung geschlossen'))
   })
   const [review, setReview] = useState<{ text: string; id: string }>()
@@ -179,7 +186,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       })
     },
     focus: focusPane,
-    write: (text, signal) => write.current(text, signal),
+    write: (text, signal, waitFor) => write.current(text, signal, waitFor),
   }))
 
   const startRecording = () => {
@@ -249,7 +256,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       : new Terminal({
           fontFamily: font(prefs),
           fontSize: prefs.fontSize,
-          lineHeight: 1.22,
+          lineHeight: prefs.lineHeight ?? 1.22,
           scrollback: prefs.scrollback,
           cursorStyle: prefs.cursor,
           cursorBlink: true,
@@ -284,7 +291,8 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       setDirectory(undefined)
       clearTimeout(stable)
       clearTimeout(ioTimeout)
-      if (transport && reusable && (id || attempt) && retries.current < 3) tick(2 ** ++retries.current)
+      if (transport && reusable && (id || attempt) && retries.current < 3)
+        tick((tab.profile.retry_secs ?? 2) * 2 ** retries.current++)
       ask(undefined)
       pending.current = undefined
       fail(() => (typeof message === 'function' ? message : () => message))
@@ -302,6 +310,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           unseen.current = true
           current.current.activity(true)
         }
+        outputWait?.push(event.data.data)
         capture('o', event.data.data)
         xterm?.write(event.data.data)
       } else
@@ -314,7 +323,8 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         )
     }
     let queue = Promise.resolve()
-    write.current = (data, signal) => {
+    let outputWait: ReturnType<typeof waitForOutput> | undefined
+    write.current = (data, signal, waitFor) => {
       if (!id || disposed || ended || ioTimeout)
         return Promise.reject(Error(t('The session is inactive.', 'Sitzung ist nicht aktiv.')))
       const task = queue.then(() => {
@@ -335,7 +345,9 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
                 ),
               )
           signal.addEventListener('abort', cancel, { once: true })
-          return api
+          const match = waitFor ? waitForOutput(waitFor, signal) : undefined
+          outputWait = match
+          const sent = api
             .invoke<void>('macro_write', {
               id,
               data,
@@ -343,6 +355,13 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
               ticket,
             })
             .finally(() => signal.removeEventListener('abort', cancel))
+          if (!match) return sent
+          return Promise.all([sent, match.done])
+            .then(() => {})
+            .finally(() => {
+              match.cancel()
+              outputWait = undefined
+            })
         }
         return api.invoke<void>(ssh ? 'ssh_write' : type === 'serial' ? 'serial_write' : 'pty_write', {
           id,
@@ -447,6 +466,8 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           try {
             return await api.invoke<api.SshConnectResult>('ssh_connect_cmd', {
               ticket,
+              profileId: tab.profile.id,
+              keepaliveSecs: tab.profile.keepalive_secs ?? 15,
               host: session.host,
               port: session.port,
               username: session.username,
@@ -523,6 +544,14 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           retries.current = 0
         }, 60000)
       current.current.update(id)
+      if (ssh) {
+        const previousId = lastSsh.current
+        lastSsh.current = id
+        if (attempt && previousId && previousId !== id)
+          void api.invoke('tunnel_restore', { sshId: id, previousId }).catch((e) => {
+            if (!disposed && !ended) notify(t('Check SSH tunnels. ', 'SSH-Tunnel prüfen. ') + String(e))
+          })
+      }
       if (xterm) {
         adjust()
         if (current.current.active) focusPane()
@@ -568,11 +597,12 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     xterm.options = {
       fontFamily: font(prefs),
       fontSize: prefs.fontSize,
+      lineHeight: prefs.lineHeight ?? 1.22,
       scrollback: prefs.scrollback,
       cursorStyle: prefs.cursor,
     }
     if (visible) fit.current?.fit()
-  }, [prefs.font, prefs.fontSize, prefs.scrollback, prefs.cursor, visible])
+  }, [prefs.font, prefs.fontSize, prefs.lineHeight, prefs.scrollback, prefs.cursor, visible])
   useEffect(() => {
     if (active) focusPane()
   }, [active, finding, tab.state, hostKey, challenge, files])
@@ -625,6 +655,11 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
                 </IconBtn>
               </>
             )}
+            {type === 'serial' && tab.backendId && (
+              <IconBtn title={t('Send break', 'Break senden')} onClick={() => confirmBreak(tab.backendId)}>
+                <Zap />
+              </IconBtn>
+            )}
             <IconBtn title={t('Insert snippet', 'Snippets einfügen')} onClick={snippets}>
               <ClipboardList />
             </IconBtn>
@@ -661,9 +696,40 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           <X />
         </IconBtn>
       </div>
+      {breakId && (
+        <Modal title={t('Send break?', 'Break senden?')} close={() => confirmBreak(undefined)}>
+          <div className="stack">
+            <p>
+              {address(tab.profile)} ·{' '}
+              {t(
+                'A 250 ms break can interrupt the device.',
+                'Ein Break-Signal von 250 ms kann das Gerät unterbrechen.',
+              )}
+            </p>
+            <div className="bottom">
+              <button className="btn" onClick={() => confirmBreak(undefined)}>
+                {t('Cancel', 'Abbrechen')}
+              </button>
+              <button
+                className="btn redbtn"
+                disabled={tab.backendId !== breakId}
+                onClick={() => {
+                  confirmBreak(undefined)
+                  void api.invoke('serial_break', { id: breakId }).then(
+                    () => notify(t('Break sent.', 'Break gesendet.')),
+                    (e) => notify(String(e)),
+                  )
+                }}
+              >
+                {t('Send break', 'Break senden')}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       <div className="panebody">
         {!filesOnly && (
-          <div className="termwrap">
+          <div className="termwrap" style={{ backgroundColor: theme.background }}>
             <div
               className="termview"
               ref={view}

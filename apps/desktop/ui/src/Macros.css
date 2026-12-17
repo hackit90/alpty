@@ -102,7 +102,7 @@
 .macro-step,
 .macro-preview li {
   display: grid;
-  grid-template-columns: 24px 84px minmax(90px, 1fr) 40px 86px;
+  grid-template-columns: 24px 84px minmax(90px, 1fr) 40px 110px;
   gap: 5px;
   align-items: center;
   padding: 6px 1px;
@@ -224,4 +224,26 @@
 }
 .macro-preview li code {
   unicode-bidi: isolate;
+}
+.macro-check {
+  display: block;
+  margin-top: 6px;
+  color: var(--brand);
+}
+.macro-match {
+  display: flex;
+  grid-column: 2 / -1;
+  gap: 10px;
+  align-items: center;
+  color: var(--muted);
+  padding: 3px 0;
+}
+.macro-match input {
+  flex: 1;
+  min-width: 0;
+  font: 12px var(--mono);
+}
+.macro-tools .snippet-choice {
+  width: auto;
+  max-width: 40%;
 }

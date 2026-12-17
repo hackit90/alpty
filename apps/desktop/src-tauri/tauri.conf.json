@@ -1,6 +1,6 @@
 {
   "productName": "Alpine Ty",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "identifier": "io.github.hackit90.alpty",
   "build": {
     "frontendDist": "../dist",
