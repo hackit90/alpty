@@ -1582,7 +1582,17 @@ dialog.wide {
     padding-top: 8px;
   }
 }
+/* Leave room for the spelled-out Ctrl shortcut on compact Windows layouts. */
 @media (max-width: 1150px) {
+  .app:not(.mac) .newsession {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .app:not(.mac) .newsession kbd {
+    font-size: 10.5px;
+    letter-spacing: 0;
+    padding-inline: 4px;
+  }
   .app:not(.collapsed) {
     --width: 209px;
   }

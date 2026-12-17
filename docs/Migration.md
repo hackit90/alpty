@@ -10,9 +10,11 @@
 
 The parser recognizes some export layouts. Absence of a warning does not guarantee equivalent settings. Check your original profile if you rely on routing, startup scripts, key paths or forwarding. Passwords and saved commands are excluded. Repeated imports skip exact duplicates. Keep backup files private.
 
+![Import preview with example profiles showing two omitted routes and one unsupported session](images/import.png)
+
 ## Workflow comparison
 
-This comparison uses the [MobaXterm feature list](https://mobaxterm.mobatek.net/features.html) and [user guide](https://mobaxterm.mobatek.net/documentation.html) alongside the behavior of Alpty 0.2.1. It is a feature review, not a live interoperability test.
+This comparison uses the [MobaXterm feature list](https://mobaxterm.mobatek.net/features.html) and [user guide](https://mobaxterm.mobatek.net/documentation.html) alongside the behavior of Alpty 0.2.2. It is a feature review, not a live interoperability test.
 
 | Workflow | Alpty 0.2.1 | What to check |
 | --- | --- | --- |

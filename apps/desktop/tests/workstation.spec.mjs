@@ -40,7 +40,7 @@ test.beforeEach(async ({ page, seedGerman }) => {
               home: '/Users/alice',
             }
           case 'app_version':
-            return '0.2.1'
+            return '0.2.2'
           case 'snippet_list':
           case 'serial_list_ports':
           case 'tunnel_list':
@@ -484,4 +484,24 @@ test('switching languages updates split titles, local history and inline validat
   await expect(page.locator('html')).toHaveAttribute('lang', 'de')
   await expect(page.locator('.tabname').last()).toHaveText('Lokales Terminal 2')
   await expect(page.getByLabel('Terminaleingabe', { exact: true })).toHaveCount(2)
+})
+
+test('spelled-out Windows shortcuts fit the sidebar in both languages', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Win32' }))
+  await page.reload()
+  await page.evaluate(() => document.fonts.ready)
+  for (const locale of ['de', 'en']) {
+    await page.locator('header select[data-language]').selectOption(locale)
+    const shortcut = page.locator('.newsession kbd')
+    await expect(shortcut).toHaveText('Ctrl+N')
+    for (const width of [900, 1011, 1151, 1320]) {
+      await page.setViewportSize({ width, height: 610 })
+      const inset = await shortcut.evaluate(
+        (el) => el.parentElement.getBoundingClientRect().right - el.getBoundingClientRect().right,
+      )
+      expect(inset, locale + ' at ' + width).toBeGreaterThanOrEqual(5)
+    }
+    await page.keyboard.press('Control+l')
+    await expect(page.locator('#quick')).toBeFocused()
+  }
 })
