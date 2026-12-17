@@ -31,7 +31,7 @@
   height: 100vh;
   display: grid;
   grid-template-columns: var(--width) minmax(0, 1fr);
-  grid-template-rows: 50px minmax(0, 1fr) 27px;
+  grid-template-rows: 54px minmax(0, 1fr) 27px;
 }
 .app.light {
   color-scheme: light;
@@ -375,32 +375,24 @@ header {
   padding-left: 91px;
 }
 .logo {
-  font-size: 16px;
-  letter-spacing: -0.6px;
-  font-weight: 685;
-  gap: 9px;
+  font-size: 17px;
+  letter-spacing: -0.65px;
+  font-weight: 680;
+  gap: 8px;
+  flex: none;
+}
+.logo b {
+  color: var(--brand);
+  font-weight: 710;
 }
 .logoicon {
-  display: grid;
-  place-items: center;
-  width: 27px;
-  height: 27px;
-  border-radius: 8px;
-  background: var(--brand);
-  color: var(--on-brand);
-  position: relative;
+  width: 38px;
+  height: 38px;
+  flex: none;
 }
-.logoicon svg {
-  stroke-width: 2.6;
-}
-.logoicon i {
-  position: absolute;
-  top: 6px;
-  right: 5px;
-  width: 4px;
-  height: 4px;
-  background: currentColor;
-  border-radius: 50%;
+header .iconbtn,
+.righttools {
+  flex: none;
 }
 header > .iconbtn svg,
 .righttools > .iconbtn svg {
@@ -408,10 +400,11 @@ header > .iconbtn svg,
   height: 18px;
 }
 .global {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  flex: 0 1 430px;
+  margin-left: auto;
+  margin-right: auto;
   width: min(34%, 430px);
+  max-width: min(38%, 430px);
   height: 33px;
   padding: 0 8px 0 12px;
   gap: 9px;
@@ -420,6 +413,13 @@ header > .iconbtn svg,
   font-size: 12px;
   font-weight: 430;
   color: var(--muted);
+}
+.global span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.global kbd {
+  flex: none;
 }
 .global:hover {
   border-color: var(--quiet);
@@ -436,8 +436,7 @@ header > .iconbtn svg,
 .righttools {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-left: auto;
+  gap: 8px;
 }
 .vaultlink {
   height: 32px;
@@ -607,7 +606,7 @@ textarea {
   caret-color: var(--brand);
 }
 .homepage {
-  padding-top: clamp(26px, 5vh, 55px);
+  padding-top: clamp(23px, 4.35vh, 48px);
   max-width: 1240px;
 }
 .quick-head {
@@ -620,8 +619,11 @@ textarea {
 .local-start {
   color: var(--body);
   gap: 8px;
-  padding: 6px 0;
-  font-size: 13px;
+  padding: 6px 9px 6px 11px;
+  font-size: 12.5px;
+  background: var(--input);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
 }
 .local-start:hover {
   color: var(--brand);
@@ -705,20 +707,26 @@ textarea {
 .protocols {
   display: flex;
   align-items: center;
-  margin: 10px 0 0 -8px;
+  margin: 13px 0 0;
   gap: 6px;
   flex-wrap: wrap;
 }
+.protocol-label {
+  color: var(--muted);
+  font-size: 12px;
+  margin-right: 6px;
+}
 .protocols button {
   gap: 7px;
+  border: 1px solid var(--line);
   height: 31px;
   padding: 0 9px;
   color: var(--muted);
   font-weight: 510;
   font-size: 12.5px;
 }
-.protocols .picon {
-  color: inherit !important;
+.protocols button:focus-visible {
+  border-color: var(--brand);
 }
 .protocols button:hover,
 .picker button:hover,
@@ -730,7 +738,22 @@ textarea {
   color: var(--brand);
 }
 .sectiontitle {
-  margin: clamp(29px, 5.6vh, 64px) 0 16px;
+  margin: clamp(23px, 4.8vh, 52px) 0 16px;
+  gap: 10px;
+}
+.discover-keys {
+  margin-top: 22px;
+  padding-block: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.discover-keys:hover {
+  color: var(--brand);
+}
+.session-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
 .homepage .list {
   border: 0;
@@ -752,7 +775,7 @@ textarea {
   border-bottom: 1px solid var(--line);
 }
 .session-head {
-  border-block: 1px solid var(--edge);
+  border-block: 1px solid var(--line);
   padding: 0 120px 0 12px;
   height: 35px;
   background: var(--side);
@@ -765,6 +788,16 @@ textarea {
   font-weight: 540;
   gap: 5px;
 }
+.session-head .sort-idle {
+  opacity: 0.4;
+}
+.session-head button:disabled .sort-idle {
+  display: none;
+}
+.session-head button:hover .sort-idle,
+.session-head button:focus-visible .sort-idle {
+  opacity: 1;
+}
 .session-head button:hover:enabled,
 .session-head button[aria-pressed='true'] {
   color: var(--brand);
@@ -772,16 +805,20 @@ textarea {
 .homepage .sessionmain {
   position: relative;
   border-radius: 0;
-  height: 62px;
+  height: 60px;
   line-height: 1.35;
 }
 .homepage .sessionmain .picon {
   position: absolute;
   left: 0;
+  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
 }
 .homepage .identity {
   width: auto;
-  margin-left: 31px;
+  margin-left: 43px;
 }
 .homepage .identity small {
   margin-top: 3px;
@@ -863,7 +900,7 @@ textarea {
 }
 .sessionmain small {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .protocol-tag {
   padding: 3px 8px;
@@ -1199,7 +1236,62 @@ dialog.wide {
   font-size: 11.5px;
   font-weight: 435;
 }
-.shortcuts > div,
+.key-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.key-guide .searchfield {
+  width: 100%;
+}
+.key-scroll {
+  max-height: min(51vh, 430px);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding-right: 6px;
+}
+.key-scroll:focus-visible {
+  outline: 1px solid var(--brand);
+  outline-offset: 3px;
+}
+.key-scroll h3 {
+  font-size: 11px;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--brand);
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  padding: 8px 0;
+}
+.key-scroll section + section {
+  margin-top: 12px;
+}
+.key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--body);
+}
+.key-guide small {
+  line-height: 1.45;
+}
+.key-row kbd,
+.choices kbd {
+  background: var(--input);
+  letter-spacing: 0.3px;
+  font: 12px var(--mono);
+  padding: 2px 7px;
+  white-space: nowrap;
+  color: var(--text);
+}
+.choices kbd {
+  margin-left: auto;
+}
 .choices button {
   display: flex;
   align-items: center;
@@ -1225,6 +1317,9 @@ dialog.wide {
   color: var(--brand);
 }
 .popup {
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
   position: fixed;
   z-index: 10;
   padding: 5px;
@@ -1238,6 +1333,7 @@ dialog.wide {
   box-shadow: 0 10px 32px #0004;
 }
 .popup button {
+  flex-shrink: 0;
   justify-content: flex-start;
   height: 33px;
   font-size: 12.5px;
@@ -1245,6 +1341,7 @@ dialog.wide {
   padding: 0 10px;
   color: var(--body);
 }
+.popup button:focus-visible,
 .popup button:hover {
   background: var(--hover);
 }
@@ -1332,8 +1429,13 @@ dialog.wide {
   border-right: 1px solid var(--edge);
   color: var(--muted);
 }
+.tab button:focus-visible,
+.popup button:focus-visible,
+.sessionrow button:focus-visible {
+  outline-offset: -2px;
+}
 .tab .iconbtn {
-  min-width: 22px;
+  min-width: 26px;
   height: 24px;
   padding: 3px;
 }
@@ -1620,7 +1722,7 @@ dialog.wide {
     font-size: 13px;
   }
   .global {
-    width: 29%;
+    max-width: 33%;
   }
   .righttools {
     gap: 5px;
@@ -1631,8 +1733,13 @@ dialog.wide {
   .protocols {
     gap: 3px;
   }
+  .protocol-label {
+    font-size: 11.5px;
+    margin-right: 1px;
+  }
   .protocols button {
-    padding-inline: 8px;
+    gap: 5px;
+    padding-inline: 7px;
   }
   .mac header {
     gap: 10px;

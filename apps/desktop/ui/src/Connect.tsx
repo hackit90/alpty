@@ -852,7 +852,10 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
         }
         if (!Array.isArray(data) || !data.length)
           throw Error(
-            t('No Alpty sessions found in this file.', 'Keine Alpty-Sitzungen in der Datei gefunden.'),
+            t(
+              'No Alpine Ty sessions found in this file.',
+              'Keine Alpine Ty-Sitzungen in der Datei gefunden.',
+            ),
           )
         setBackup({ content, count: data.length })
         return
@@ -879,8 +882,8 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
         {!items.length && (
           <p>
             {t(
-              'Import MobaXterm (.mxtsessions, .ini), PuTTY (.reg), OpenSSH (config) or an Alpty backup (.json). Passwords are excluded.',
-              'MobaXterm (.mxtsessions, .ini), PuTTY (.reg), OpenSSH (config) oder eine Alpty-Sicherung (.json). Passwörter werden nicht übernommen.',
+              'Import MobaXterm (.mxtsessions, .ini), PuTTY (.reg), OpenSSH (config) or an Alpine Ty backup (.json). Passwords are excluded.',
+              'MobaXterm (.mxtsessions, .ini), PuTTY (.reg), OpenSSH (config) oder eine Alpine Ty-Sicherung (.json). Passwörter werden nicht übernommen.',
             )}
           </p>
         )}

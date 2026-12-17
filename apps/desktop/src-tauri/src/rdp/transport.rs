@@ -51,7 +51,7 @@ fn anonymous_config(width: u16, height: u16) -> connector::Config {
         enable_tls: false, // Disallow fallback to TLS without NLA.
         enable_standard_rdp_security: false,
         autologon: true,
-        client_name: "Alpty".into(),
+        client_name: "Alpine Ty".into(),
         client_build: 0,
         client_dir: String::new(),
         #[cfg(windows)]

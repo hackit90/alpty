@@ -1,6 +1,6 @@
 {
-  "productName": "Alpty",
-  "version": "0.3.0",
+  "productName": "Alpine Ty",
+  "version": "0.4.0",
   "identifier": "io.github.hackit90.alpty",
   "build": {
     "frontendDist": "../dist",
@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "Alpty",
+        "title": "Alpine Ty",
         "width": 1320,
         "height": 840,
         "minWidth": 900,
@@ -37,6 +37,11 @@
       "icons/icon.ico"
     ],
     "publisher": "Alpty contributors",
+    "windows": {
+      "wix": {
+        "upgradeCode": "3795e175-bca3-56b6-b244-79fc822bf241"
+      }
+    },
     "license": "MIT",
     "resources": {
       "../../../LICENSE": "LICENSE.txt",

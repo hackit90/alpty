@@ -42,8 +42,8 @@ export default function Vault({ unlocked, unlock, lock, notify }: VaultProps) {
           <Empty icon={LockKeyhole} title={t('Available in the desktop app', 'In der Desktop-App verfügbar')}>
             <p>
               {t(
-                'Open Alpty on your computer to manage local credentials.',
-                'Öffne Alpty auf deinem Rechner, um lokale Zugangsdaten zu verwalten.',
+                'Open Alpine Ty on your computer to manage local credentials.',
+                'Öffne Alpine Ty auf deinem Rechner, um lokale Zugangsdaten zu verwalten.',
               )}
             </p>
           </Empty>
@@ -423,7 +423,7 @@ function EntryDialog({
             </label>
             <div className="hint">
               {t(
-                'Next, choose an OpenSSH, PEM or PuTTY (.ppk) file. Alpty verifies the key with your passphrase and does not store the passphrase.',
+                'Next, choose an OpenSSH, PEM or PuTTY (.ppk) file. Alpine Ty verifies the key with your passphrase and does not store the passphrase.',
                 'Wähle im nächsten Schritt eine OpenSSH-, PEM- oder PuTTY-Datei (.ppk) aus. Die Passphrase dient zur Prüfung und wird nicht gespeichert.',
               )}
             </div>

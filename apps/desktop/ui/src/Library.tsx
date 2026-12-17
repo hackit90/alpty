@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { t } from './i18n'
 import {
   ArrowRight,
+  ArrowUpDown,
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
@@ -17,17 +18,25 @@ import {
   CornerDownLeft,
   Pencil,
   Plus,
+  Keyboard,
   Search,
   Server,
   SquareTerminal,
   Star,
   Trash2,
 } from 'lucide-react'
-import { Empty, IconBtn, Notice, PageHead, ProtocolIcon, mod, useStored } from './common'
+import { Empty, IconBtn, Notice, PageHead, ProtocolIcon, useStored } from './common'
 import type { SessionProfile, Protocol, LocalInfo } from './api'
+import { keyLabel } from './shortcuts'
 import { address, folderTree, local, matches, names, quickProfile } from './profiles'
 export type LibraryPage = 'home' | 'profiles' | 'favorites' | 'recent'
 export type Visit = { profile: SessionProfile; time: number }
+type SessionMenu = {
+  p: SessionProfile
+  trigger: HTMLElement
+  anchor: DOMRect
+  last?: boolean
+}
 type Props = {
   page: LibraryPage
   info: LocalInfo
@@ -44,6 +53,7 @@ type Props = {
   upload: () => void
   download: () => void
   clear: () => void
+  shortcuts: () => void
 }
 function QuickConnect({ open, create }: Props) {
   const [type, setType] = useState<Protocol>('ssh'),
@@ -64,7 +74,8 @@ function QuickConnect({ open, create }: Props) {
       <div className="quick-head">
         <h1 id="quick-title">{t('Quick connect', 'Schnellverbindung')}</h1>
         <button className="local-start" onClick={() => open(local)}>
-          <SquareTerminal size={16} /> {t('Local terminal', 'Lokales Terminal')} <kbd>{mod}T</kbd>
+          <SquareTerminal size={16} /> {t('Local terminal', 'Lokales Terminal')}{' '}
+          <kbd>{keyLabel('local')}</kbd>
         </button>
       </div>
       <form
@@ -118,14 +129,15 @@ function QuickConnect({ open, create }: Props) {
             setInvalid(false)
           }}
         />
-        {!host && <kbd>{mod}L</kbd>}
+        {!host && <kbd>{keyLabel('quick')}</kbd>}
         <button className="btn primary" type="submit" aria-label={t('Connect', 'Verbinden')}>
           {t('Connect', 'Verbinden')} <CornerDownLeft size={16} />
         </button>
       </form>
       {error && <Notice>{error}</Notice>}
       <div className="protocols" role="group" aria-label={t('Create session', 'Sitzung anlegen')}>
-        {(['ssh', 'sftp', 'rdp', 'vnc', 'serial'] as const).map((protocol) => (
+        <span className="protocol-label">{t('New session', 'Neue Sitzung')}</span>
+        {(['ssh', 'sftp', 'rdp', 'vnc', 'x11', 'serial'] as const).map((protocol) => (
           <button
             key={protocol}
             onClick={() => create(protocol)}
@@ -170,7 +182,8 @@ export default function Library(props: Props) {
     download,
     clear,
   } = props
-  const [menu, showMenu] = useState<{ p: SessionProfile; x: number; y: number }>(),
+  const popup = useRef<HTMLDivElement>(null)
+  const [menu, showMenu] = useState<SessionMenu>(),
     [query, setQuery] = useState('')
   const [grid, useGrid] = useStored('grid', false)
   const home = page === 'home'
@@ -182,21 +195,61 @@ export default function Library(props: Props) {
         ? all.filter((p) => stars.includes(p.id))
         : all
   const filtered = list.filter((p) => matches(p, query))
-  useEffect(() => {
-    if (!menu) return
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') showMenu(undefined)
+  useLayoutEffect(() => {
+    const panel = popup.current
+    if (!menu || !panel) return
+    const { anchor, trigger } = menu
+    const origin = trigger.getBoundingClientRect()
+    const inset = 8
+    const { width, height } = panel.getBoundingClientRect()
+    const top = anchor.bottom + height + inset <= innerHeight ? anchor.bottom : anchor.top - height
+    panel.style.left = Math.max(inset, Math.min(anchor.left, innerWidth - width - inset)) + 'px'
+    panel.style.top = Math.max(inset, Math.min(top, innerHeight - height - inset)) + 'px'
+    const items = panel.querySelectorAll('button')
+    items[menu.last ? items.length - 1 : 0].focus()
+
+    const outside = (e: Event) => {
+      if (e.target instanceof Node && (panel.contains(e.target) || trigger.contains(e.target))) return
+      // Focusing the trigger may have queued a scroll event before opening.
+      if (e.type === 'scroll') {
+        const bounds = trigger.getBoundingClientRect()
+        if (bounds.top === origin.top && bounds.left === origin.left) return
+      }
+      showMenu(undefined)
     }
-    const off = () => showMenu(undefined)
-    window.addEventListener('click', off)
-    window.addEventListener('scroll', off, true)
-    window.addEventListener('keydown', esc)
+    window.addEventListener('pointerdown', outside, true)
+    window.addEventListener('focusin', outside)
+    window.addEventListener('scroll', outside, true)
+    window.addEventListener('resize', outside)
     return () => {
-      window.removeEventListener('click', off)
-      window.removeEventListener('scroll', off, true)
-      window.removeEventListener('keydown', esc)
+      window.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('focusin', outside)
+      window.removeEventListener('scroll', outside, true)
+      window.removeEventListener('resize', outside)
     }
   }, [menu])
+  function dismissMenu() {
+    showMenu(undefined)
+    menu?.trigger.focus({ preventScroll: true })
+  }
+  function menuKeys(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.key === 'Tab' || e.key === 'Escape') {
+      // Tab should continue from the trigger in the page's normal tab order.
+      if (e.key === 'Escape') e.preventDefault()
+      dismissMenu()
+      return
+    }
+    const items = Array.from(e.currentTarget.querySelectorAll('button'))
+    const index = items.findIndex((item) => item === document.activeElement)
+    let next
+    if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = items.length - 1
+    else if (e.key === 'ArrowDown') next = (index + 1) % items.length
+    else if (e.key === 'ArrowUp') next = (index + items.length - 1) % items.length
+    else return
+    e.preventDefault()
+    items[next].focus()
+  }
   type Column = 'name' | 'protocol' | 'folder'
   const [sort, sortBy] = useState<{ column: Column; descending: boolean }>()
   const order = sort?.column
@@ -210,14 +263,21 @@ export default function Library(props: Props) {
     const favorite = stars.includes(p.id)
     const isSaved = all.some((a) => a.id === p.id)
     const time = recent.find((a) => a.profile.id === p.id)?.time
-    const popup = (e: React.MouseEvent) => {
+    const expanded = menu?.p.id === p.id
+    const contextMenu = (e: React.MouseEvent<HTMLDivElement> | React.KeyboardEvent<HTMLDivElement>) => {
+      if ('key' in e && e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
       e.preventDefault()
-      e.stopPropagation()
-      showMenu({ p, x: Math.min(innerWidth - 202, e.clientX), y: Math.min(innerHeight - 222, e.clientY) })
+      const row = e.currentTarget
+      const trigger = (e.target as Element).closest('button') ?? row.querySelector('button')!
+      const anchor =
+        'clientX' in e && (e.clientX || e.clientY)
+          ? new DOMRect(e.clientX, e.clientY)
+          : row.getBoundingClientRect()
+      showMenu({ p, trigger, anchor })
     }
     const type = p.session.type
     return (
-      <div key={p.id} className="sessionrow" onContextMenu={popup}>
+      <div key={p.id} className="sessionrow" onContextMenu={contextMenu} onKeyDown={contextMenu}>
         <button className="sessionmain" title={address(p)} onClick={() => open(p)}>
           <ProtocolIcon type={type} box={!home} size={18} />
           <div className="identity">
@@ -240,7 +300,7 @@ export default function Library(props: Props) {
               : p.folder || (home ? '–' : p.tags.join(', ') || '–')}
           </span>
         </button>
-        <div className="rowactions">
+        <div className="rowactions" role="group" aria-label={t('Actions for ', 'Aktionen für ') + p.name}>
           {isSaved && (
             <IconBtn
               className={favorite ? 'favorite' : ''}
@@ -254,7 +314,22 @@ export default function Library(props: Props) {
               <Star fill={favorite ? 'currentColor' : 'none'} />
             </IconBtn>
           )}
-          <IconBtn title={t('Session menu', 'Sitzungsmenü')} onClick={popup}>
+          <IconBtn
+            title={t('Session menu', 'Sitzungsmenü')}
+            aria-haspopup="menu"
+            aria-expanded={expanded}
+            aria-controls={expanded ? 'session-menu' : undefined}
+            onClick={({ currentTarget: trigger }) => {
+              if (expanded) dismissMenu()
+              else showMenu({ p, trigger, anchor: trigger.getBoundingClientRect() })
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+              e.preventDefault()
+              const trigger = e.currentTarget
+              showMenu({ p, trigger, anchor: trigger.getBoundingClientRect(), last: e.key === 'ArrowUp' })
+            }}
+          >
             <Ellipsis />
           </IconBtn>
           <IconBtn
@@ -298,6 +373,11 @@ export default function Library(props: Props) {
           <QuickConnect {...props} />
           <div className="sectiontitle">
             <h2>{titles[page]}</h2>
+            {!!profiles.length && (
+              <span className="session-count">
+                {profiles.length} {t('saved', 'gespeichert')}
+              </span>
+            )}
             <div className="grow" />
             {profiles.length > 0 && (
               <button type="button" className="textbutton" onClick={() => show('profiles')}>
@@ -386,6 +466,7 @@ export default function Library(props: Props) {
                   onClick={() => cycle(id)}
                 >
                   {label}
+                  {id !== order && <ArrowUpDown size={12} className="sort-idle" />}
                   {id === order && (
                     <ChevronDown
                       size={13}
@@ -430,32 +511,51 @@ export default function Library(props: Props) {
           <div>
             <strong>{t('Import sessions', 'Sitzungen importieren')}</strong>
             <small>
-              {t('From MobaXterm, PuTTY, OpenSSH or Alpty', 'Aus MobaXterm, PuTTY, OpenSSH oder Alpty')}
+              {t(
+                'From MobaXterm, PuTTY, OpenSSH or Alpine Ty',
+                'Aus MobaXterm, PuTTY, OpenSSH oder Alpine Ty',
+              )}
             </small>
           </div>
           <ChevronRight size={18} />
         </button>
       )}
+      {home && !profiles.length && (
+        <button className="discover-keys" onClick={props.shortcuts}>
+          <Keyboard size={16} />
+          {t('Keyboard shortcuts', 'Tastenkürzel')} <kbd>{keyLabel('help')}</kbd>
+        </button>
+      )}
       {menu && (
-        <div className="popup" style={{ left: menu.x, top: menu.y }}>
-          <button onClick={() => open(menu.p)}>
+        <div
+          ref={popup}
+          id="session-menu"
+          className="popup"
+          role="menu"
+          aria-label={t('Session menu', 'Sitzungsmenü')}
+          onKeyDown={menuKeys}
+          onClick={(e) => {
+            if ((e.target as Element).closest('button')) dismissMenu()
+          }}
+        >
+          <button role="menuitem" tabIndex={-1} onClick={() => open(menu.p)}>
             <FolderOpen />
             {t('Open', 'Öffnen')}
           </button>
           {profiles.some((p) => p.id === menu.p.id) && (
-            <button onClick={() => edit(menu.p)}>
+            <button role="menuitem" tabIndex={-1} onClick={() => edit(menu.p)}>
               <Pencil />
               {t('Edit', 'Bearbeiten')}
             </button>
           )}
-          <button onClick={() => duplicate(menu.p)}>
+          <button role="menuitem" tabIndex={-1} onClick={() => duplicate(menu.p)}>
             <Copy />
             {all.some((p) => p.id === menu.p.id)
               ? t('Duplicate', 'Duplizieren')
               : t('Save as profile', 'Als Profil speichern')}
           </button>
           {all.some((p) => p.id === menu.p.id) && (
-            <button onClick={() => toggle(menu.p)}>
+            <button role="menuitem" tabIndex={-1} onClick={() => toggle(menu.p)}>
               <Star />
               {stars.includes(menu.p.id)
                 ? t('Remove from favorites', 'Stern entfernen')
@@ -463,7 +563,7 @@ export default function Library(props: Props) {
             </button>
           )}
           {profiles.some((p) => p.id === menu.p.id) && (
-            <button className="danger" onClick={() => remove(menu.p)}>
+            <button role="menuitem" tabIndex={-1} className="danger" onClick={() => remove(menu.p)}>
               <Trash2 />
               {t('Delete', 'Löschen')}
             </button>

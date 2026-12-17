@@ -1,9 +1,23 @@
-<svg viewBox="0 0 128 128" width="1024" height="1024" xmlns="http://www.w3.org/2000/svg">
-<defs>
-<linearGradient id="sky" x1=".3" y1="0" x2=".7" y2="1"><stop stop-color="#263441"/><stop offset="1" stop-color="#10121e"/></linearGradient>
-<linearGradient id="ice" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#bdfff1"/><stop offset="1" stop-color="#36e2bf"/></linearGradient>
-</defs>
-<rect x="7" y="7" width="114" height="114" rx="28" fill="url(#sky)" stroke="#3e4a59" stroke-width="2"/>
-<path d="M34 37L63 63L34 89M66 89H95" fill="none" stroke="url(#ice)" stroke-linecap="round" stroke-linejoin="round" stroke-width="12"/>
-<circle cx="93" cy="37" r="7" fill="#71f9d1"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>Alpine Ty</title>
+  <defs>
+    <clipPath id="tile">
+      <path d="M42 6H86Q122 6 122 42V86Q122 122 86 122H42Q6 122 6 86V42Q6 6 42 6Z"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <path fill="#102035" d="M6 6H122V122H6Z"/>
+    <circle cx="90" cy="40" r="16" fill="#c2ff59"/>
+    <path fill="#24557b" d="M6 66 26 45 34 51 47 39 77 68 102 46 122 65V94H6Z"/>
+    <path fill="#6ad5e9" d="M6 69 26 45 22 56 28 53 36 61 24 73Z"/>
+    <path fill="#83f4e0" d="M13 79 55 25 62 20 77 46 86 49 109 77Z"/>
+    <path fill="#2186a2" d="M62 20 63 45 55 54 69 51 53 78 110 78 86 49 77 46Z"/>
+    <path fill="#f3fffb" d="M18 74 55 25 62 20 55 42 61 39 49 57 45 50Z"/>
+    <path fill="#bbfff3" d="M62 20 77 46 86 49 96 63 80 52 79 56 68 41 64 45Z"/>
+    <path fill="#10617f" d="M67 73 78 59 103 74 122 62 122 82 65 90Z"/>
+    <path fill="#091425" d="M6 70 29 61 60 78 87 68 100 71 122 56V122H6Z"/>
+    <path fill="#c2ff59" d="M28 66 58 85V91L28 110V97L43 88 28 79Z"/>
+    <path fill="#c2ff59" d="M63 94H99L93 104H57Z"/>
+  </g>
+  <path fill="none" stroke="#8cd2df" stroke-opacity=".22" stroke-width="1.4" d="M42 6.7H86Q121.3 6.7 121.3 42V86Q121.3 121.3 86 121.3H42Q6.7 121.3 6.7 86V42Q6.7 6.7 42 6.7Z"/>
 </svg>

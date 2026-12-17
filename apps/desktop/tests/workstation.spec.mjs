@@ -40,7 +40,7 @@ test.beforeEach(async ({ page, seedGerman }) => {
               home: '/Users/alice',
             }
           case 'app_version':
-            return '0.3.0'
+            return '0.4.0'
           case 'snippet_list':
           case 'serial_list_ports':
           case 'tunnel_list':
@@ -145,7 +145,7 @@ test.describe('language', () => {
 
 test('keyboard, panes, resizing and independent terminal lifetimes', async ({ page }) => {
   await page.keyboard.press('Meta+k')
-  await expect(page.getByRole('searchbox')).toBeFocused()
+  await expect(page.locator('dialog').getByRole('combobox')).toBeFocused()
   await page.keyboard.type('ssh')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -199,7 +199,7 @@ test('store, find, favorite and delete profile without secrets', async ({ page }
   await page.locator('.navlink[aria-label="Favoriten"]').click()
   await expect(page.locator('.sessionrow')).toHaveCount(1)
   await page.getByTitle('Sitzungsmenü').click()
-  await page.getByRole('button', { name: 'Löschen' }).click()
+  await page.getByRole('menuitem', { name: 'Löschen' }).click()
   await page.locator('.redbtn').click()
   await expect(page.locator('.sessionrow')).toHaveCount(0)
 })
@@ -504,4 +504,158 @@ test('spelled-out Windows shortcuts fit the sidebar in both languages', async ({
     await page.keyboard.press('Control+l')
     await expect(page.locator('#quick')).toBeFocused()
   }
+})
+
+test.describe('Alpine Ty keyboard workflows', () => {
+  test.use({ seedGerman: false })
+  test('brand, shortcut finder, palette navigation and new SSH session', async ({ page }) => {
+    await expect(page).toHaveTitle('Alpine Ty')
+    await expect(page.locator('.logo')).toHaveText('Alpine Ty')
+    expect(await page.locator('.logo img').evaluate((el) => el.complete && el.naturalWidth > 0)).toBeTruthy()
+    await page.keyboard.press('Meta+Shift+h')
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toHaveAccessibleName('Keyboard shortcuts')
+    const filter = dialog.getByRole('searchbox')
+    await expect(filter).toBeFocused()
+    await filter.fill('Cmd+Shift+J')
+    await expect(dialog.locator('.key-row')).toHaveText('New SSH session⌘⇧J')
+    await filter.fill('Ctrl+Tab')
+    await expect(dialog.locator('.key-row')).toHaveText('Next tab⌃Tab')
+    await filter.fill('sftp')
+    await expect(dialog.locator('.key-row')).toHaveCount(1)
+    await expect(dialog.locator('kbd')).toHaveText('⌘⇧E')
+    await page.keyboard.press('Meta+t')
+    expect(await page.locator('.tabname').count()).toBe(0)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Meta+k')
+    const combo = dialog.getByRole('combobox')
+    await expect(combo).toBeFocused()
+    await combo.press('ArrowDown')
+    await expect(combo).toHaveAttribute('aria-activedescendant', 'choice-1')
+    await expect(dialog.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true')
+    await combo.fill('new ssh')
+    await combo.press('Enter')
+    await expect(dialog.getByLabel('Host or IP address')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Meta+Shift+j')
+    await expect(dialog.getByLabel('Host or IP address')).toBeFocused()
+  })
+  test('tab navigation, rename, repeated search and terminal controls', async ({ page }) => {
+    await page.keyboard.press('Meta+t')
+    await expect(page.getByLabel('Terminal input')).toBeFocused()
+    await page.keyboard.press('Meta+Shift+r')
+    const rename = page.getByRole('dialog', { name: 'Rename tab' })
+    await rename.locator('input').fill('Console A')
+    await rename.locator('input').press('Enter')
+    await expect(page.locator('.tabname')).toHaveText('Console A')
+    await page.keyboard.press('Meta+t')
+    await expect(page.locator('.tabname')).toHaveCount(2)
+    await page.keyboard.press('Control+Tab')
+    await expect(page.locator('.tabname[aria-current=page]')).toHaveText('Console A')
+    await page.keyboard.press('Control+Shift+Tab')
+    await expect(page.locator('.tabname[aria-current=page]')).toHaveText('Local terminal 2')
+    await page.keyboard.press('Meta+1')
+    await expect(page.locator('.tabname[aria-current=page]')).toHaveText('Console A')
+    await page.keyboard.press('Meta+f')
+    const find = page.locator('.find input')
+    await find.fill('find me')
+    await find.press('Meta+f')
+    await expect.poll(() => find.evaluate((el) => el.selectionEnd - el.selectionStart)).toBe(7)
+    await page.locator('.tabname').last().click()
+    await page.locator('.tabname').first().click()
+    await expect(find).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.pane:visible .xterm-helper-textarea')).toBeFocused()
+    await page.keyboard.press('Meta+Shift+s')
+    await expect(page.getByRole('dialog', { name: 'Split view' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Meta+Shift+m')
+    await expect(page.getByRole('dialog', { name: 'Send to multiple terminals' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Meta+Shift+o')
+    await expect(page.getByRole('dialog', { name: 'Paste into terminal' })).toBeVisible()
+    expect(await page.evaluate(() => window.calls.filter((c) => c[0] === 'pty_write'))).toHaveLength(0)
+  })
+  test('Windows keeps shell control sequences, guards composition, and uses Shift for shortcuts', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Win32' }))
+    await page.reload()
+    await page.keyboard.press('Control+t')
+    const shell = page.locator('.xterm-helper-textarea')
+    await expect(shell).toBeFocused()
+    for (const k of ['l', 'b', 'k', 't', 'd', 'w']) await shell.press('Control+' + k)
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          window.calls
+            .filter(([c]) => c === 'pty_write')
+            .map((c) => c[1].data)
+            .join(''),
+        ),
+      )
+      .toBe('\x0c\x02\x0b\x14\x04\x17')
+    await shell.evaluate((el) => {
+      for (const opts of [{ isComposing: true }, { repeat: true }, { altKey: true }]) {
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'T',
+            code: 'KeyT',
+            ctrlKey: true,
+            shiftKey: true,
+            bubbles: true,
+            cancelable: true,
+            ...opts,
+          }),
+        )
+      }
+    })
+    await expect(page.locator('.tabname')).toHaveCount(1)
+    await page.keyboard.press('Control+Shift+h')
+    await expect(page.getByRole('dialog').getByText('Ctrl+Shift+T', { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Control+Shift+d')
+    await expect(page.locator('.pane:visible')).toHaveCount(2)
+    await page.keyboard.press('Control+Shift+1')
+    await expect(page.locator('.tabname').first()).toHaveAttribute('aria-current', 'page')
+    await page.keyboard.press('Control+Shift+l')
+    await expect(page.locator('#quick')).toBeFocused()
+  })
+  test('keyboard actions leave SSH challenges in control and toggle files after sign-in', async ({
+    page,
+  }) => {
+    await page.getByLabel('Connection target').fill('alex@test.example')
+    await page.getByLabel('Connection target').press('Enter')
+    await page.getByLabel('Authentication').selectOption('interactive')
+    await page.locator('dialog button[type=submit]').click()
+    await page.getByText('Trust and connect').click()
+    const answer = page.getByLabel('Testcode')
+    await expect(answer).toBeFocused()
+    await answer.press('Meta+t')
+    await expect(page.locator('.tabname')).toHaveCount(1)
+    await page.getByRole('button', { name: 'Open local terminal', exact: true }).click()
+    await page.locator('.tabname').first().click()
+    await expect(answer).toBeFocused()
+    await answer.fill('test-token')
+    await answer.press('Enter')
+    await expect(page.locator('.files')).toBeVisible()
+    await page.keyboard.press('Meta+Shift+e')
+    await expect(page.locator('.files')).toHaveCount(0)
+    await page.keyboard.press('Meta+Shift+e')
+    await expect(page.locator('.files')).toBeVisible()
+  })
+  test('title bar remains disjoint with long German labels at intermediate widths', async ({ page }) => {
+    await page.locator('header select[data-language]').selectOption('de')
+    await page.locator('.theme-switch:not(.language-switch) select').selectOption('dark')
+    for (const width of [900, 1011, 1141, 1151, 1320]) {
+      await page.setViewportSize({ width, height: 610 })
+      expect(
+        await page.locator('header').evaluate((el) => {
+          const items = [...el.children].map((c) => c.getBoundingClientRect())
+          return items.every((b, i) => b.right <= innerWidth + 1 && (i === 0 || items[i - 1].right <= b.left))
+        }),
+        String(width),
+      ).toBe(true)
+    }
+  })
 })

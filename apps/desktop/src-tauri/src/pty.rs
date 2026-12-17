@@ -169,7 +169,7 @@ pub(crate) fn spawn_command(
 ) -> Result<String, String> {
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
-    command.env("TERM_PROGRAM", "Alpty");
+    command.env("TERM_PROGRAM", "Alpine Ty");
     if command.get_env("LANG").is_none() {
         command.env("LANG", "en_US.UTF-8");
     }

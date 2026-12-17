@@ -12,13 +12,13 @@ cask "alpty" do
   sha256 "$digest"
 
   url "https://github.com/hackit90/alpty/releases/download/v#{version}/Alpty-#{version}-macos-universal.dmg"
-  name "Alpty"
+  name "Alpine Ty"
   desc "Terminal and remote desktop client with SSH, SFTP, RDP, VNC and X11"
   homepage "https://github.com/hackit90/alpty"
 
   depends_on macos: :ventura
 
-  app "Alpty.app"
+  app "Alpine Ty.app"
 end
 RUBY
 ruby -c Casks/alpty.rb

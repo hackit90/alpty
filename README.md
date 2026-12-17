@@ -1,16 +1,20 @@
-# Alpty · Alpine TY
+# <img src="apps/desktop/src-tauri/icons/128x128.png" width="48" alt=""> Alpine Ty
 
-Alpty is an open-source alternative to PuTTY and MobaXterm for macOS and Windows. Open a shell, browse files over SFTP, arrange up to eight terminals side by side or connect to a remote desktop in a tab. Alpty stores profiles and vault entries locally. No Alpty account or cloud service is required.
+Alpine Ty is an open-source alternative to PuTTY and MobaXterm for macOS and Windows. Open a shell, browse files over SFTP, arrange up to eight terminals side by side or connect to a remote desktop in a tab. Alpine Ty stores profiles and vault entries locally. No account or cloud service is required.
 
 **[Download the latest release](https://github.com/hackit90/alpty/releases/latest)** · [Deutsche Anleitung](docs/Anleitung.md) · [Build and test](#build-from-source) · [MIT license](LICENSE)
 
-![Alpty with sample SSH and SFTP profiles and the quick connect field](docs/images/alpty.png)
+![Alpine Ty with sample SSH and SFTP profiles and the quick connect field](docs/images/alpty.png)
 
-Alpty opens in English. Select **Deutsch** in the top bar or under **Settings → Language**. Your choice is saved on this device. The screenshot uses example hosts.
+Alpine Ty opens in English. Select **Deutsch** in the top bar or under **Settings → Language**. Your choice is saved on this device. The screenshot uses example hosts.
 
 [Moving from MobaXterm](docs/Migration.md) · [Preview the color schemes](docs/images/themes.png)
 
 ## Install
+
+Version 0.4.0 renames Alpty to **Alpine Ty**. The repository, Homebrew token, executable and release file prefix stay the same. The app uses the existing settings, vault and session profiles.
+
+If you installed with Homebrew, run `brew update` and `brew upgrade --cask hackit90/alpty/alpty`. For manual Mac upgrades, quit the old app and replace `Alpty.app` with `Alpine Ty.app`. On Windows, uninstall Alpty once before running the new installer. Leave **Delete the application data** unchecked.
 
 ### macOS
 
@@ -22,7 +26,7 @@ if brew command trust >/dev/null 2>&1; then brew trust --cask hackit90/alpty/alp
 brew install --cask hackit90/alpty/alpty
 ```
 
-Alternatively, open the universal DMG from [Releases](https://github.com/hackit90/alpty/releases) and drag **Alpty** to **Applications**. The app is ad-hoc signed and has not been notarized by Apple. Gatekeeper may block it. You can also build from source below.
+Alternatively, open the universal DMG from [Releases](https://github.com/hackit90/alpty/releases) and drag **Alpine Ty** to **Applications**. The app is ad-hoc signed and has not been notarized by Apple. Gatekeeper may block it. You can also build from source below.
 
 ### Windows
 
@@ -30,29 +34,48 @@ Download the **windows-x64-setup.exe** file from [Releases](https://github.com/h
 
 ## Connecting
 
-Press **⌘L** on macOS or **Ctrl+L** outside the terminal on Windows to focus **Quick connect**. Choose SSH, enter `alice@host.example.org:2222` and press Enter. Select password, private key, SSH agent, keyboard-interactive authentication or a vault entry. Confirm a new host fingerprint against a trusted source. Alpty blocks changed keys.
+Press **⌘L** on macOS or **Ctrl+L** outside the terminal on Windows to focus **Quick connect**. Choose SSH, enter `alice@host.example.org:2222` and press Enter. Select password, private key, SSH agent, keyboard-interactive authentication or a vault entry. Confirm a new host fingerprint against a trusted source. Alpine Ty blocks changed keys.
 
 The home view shows up to eight entries. Click **Name**, **Protocol** or **Folder** to sort them. **Show all** opens the full list.
 
-| Action | macOS |
-| --- | --- |
-| New session | ⌘N |
-| Local shell | ⌘T |
-| Split terminal | ⌘D |
-| Find a profile or command | ⌘K |
-| Search terminal output | ⌘F |
-| Toggle sidebar | ⌘B |
+## Keyboard shortcuts
+
+Open the keyboard icon or press **⌘⇧H** on macOS or **Ctrl+Shift+H** on Windows. Search by command or chord, such as `Cmd+Shift+J`. In the command palette, use ↑ and ↓ to select an action and Enter to run it.
+
+| Action | macOS | Windows |
+| --- | --- | --- |
+| Sessions and commands | ⌘K | Ctrl+K |
+| Quick connect | ⌘L | Ctrl+L |
+| New session | ⌘N | Ctrl+N |
+| New SSH session | ⌘⇧J | Ctrl+Shift+J |
+| Local terminal | ⌘T | Ctrl+T |
+| Next or previous tab | ⌃Tab / ⌃⇧Tab | Ctrl+Tab / Ctrl+Shift+Tab |
+| Switch to a numbered tab | ⌘1–9 | Ctrl+1–9 |
+| Rename tab | ⌘⇧R | Ctrl+Shift+R |
+| Split with a local terminal | ⌘D | Ctrl+D |
+| Arrange split view | ⌘⇧S | Ctrl+Shift+S |
+| Find in terminal | ⌘F | Ctrl+F |
+| Toggle SFTP browser | ⌘⇧E | Ctrl+Shift+E |
+| Insert snippet | ⌘⇧O | Ctrl+Shift+O |
+| Select terminals for broadcast | ⌘⇧M | Ctrl+Shift+M |
+| Lock an open vault | ⌘⇧X | Ctrl+Shift+X |
+| Toggle sidebar | ⌘B | Ctrl+B |
+| Reset terminal font size | ⌘0 | Ctrl+0 |
+
+When typing in a Windows shell, add **Shift** to unshifted Ctrl combinations except Ctrl+Tab. This preserves shell controls such as Ctrl+D. In remote desktops, the remote computer receives the keystrokes. Session menus support Shift+F10, arrow keys, Home, End and Escape. Shortcut matching uses the MIT-licensed [tinykeys](https://github.com/jamiebuilds/tinykeys) library.
+
+![Searchable shortcut reference](docs/images/shortcuts.png)
 
 ## Color schemes
 
-Use the palette menu in the top bar to change colors while a terminal or recording is open. The change takes effect immediately and Alpty remembers it. **Settings → Color scheme** shows previews of **Neon** (the default), **Graphite**, **Polar**, **Violet**, **Amber**, **Light** and **Paper**. **System** follows your OS appearance, using **Light** in light mode and **Graphite** in dark mode.
+Use the palette menu in the top bar to change colors while a terminal or recording is open. The change takes effect immediately and Alpine Ty remembers it. **Settings → Color scheme** shows previews of **Neon** (the default), **Graphite**, **Polar**, **Violet**, **Amber**, **Light** and **Paper**. **System** follows your OS appearance, using **Light** in light mode and **Graphite** in dark mode.
 
-## Features in 0.3.0
+## Features in 0.4.0
 
 - **Sessions** support folders, tags, favorites and an optional history. Import MobaXterm bookmarks, PuTTY registry exports and explicit OpenSSH host entries. Review the preview warnings. MobaXterm gateways require manual setup before connecting. JSON backups omit vault references, secrets and automatic reconnect settings.
 - **SSH, SFTP and X11** support one SSH jump host. Choose a password, SSH agent or vault entry for the jump host and verify each host key separately. Browse, rename, upload and download over SFTP.
 - **SSH tunnels** support local forwarding, remote forwarding between loopback addresses and a local SOCKS5 proxy with password authentication (TCP only). Tunnels close with the connection. Recreate them after reconnecting.
-- **X11** runs a sandboxed WebAssembly X server in each X11 tab. Enable X11 forwarding and install `xauth` on the SSH server. Alpty opens no local X11 port and needs no XQuartz. Use only trusted apps because windows in a tab share a display.
+- **X11** runs a sandboxed WebAssembly X server in each X11 tab. Enable X11 forwarding and install `xauth` on the SSH server. Alpine Ty opens no local X11 port and needs no XQuartz. Use only trusted apps because windows in a tab share a display.
 - **Vault** stores passwords and keys using Argon2id and AES-256-GCM. Generate Ed25519 keys or import OpenSSH, PEM and PuTTY PPK files. Profiles, snippets and recordings are outside the encrypted vault.
 - **Terminals** support explicit multi-session input, reusable snippets, output recording and local playback in asciicast v2 format. Recordings may contain sensitive output.
 - **Other protocols** include serial and plaintext Telnet. Mosh requires installed tools on both computers. Some diagnostics also require system utilities.
@@ -68,7 +91,7 @@ RDP and VNC open in tabs by default. Choose **Open in an external client** to us
 
 Enable **Reconnect automatically** to retry a dropped connection after delays of 2, 4 and 8 seconds. Authentication and host identity errors stop retries.
 
-- SSH, SFTP and X11 require an SSH agent or unlocked vault at every hop, without an extra passphrase. Alpty opens a new session without replaying commands.
+- SSH, SFTP and X11 require an SSH agent or unlocked vault at every hop, without an extra passphrase. Alpine Ty opens a new session without replaying commands.
 - With this option enabled, embedded RDP keeps the password in process memory until the session ends. Retries require the exact same server certificate. Reconnect manually after a certificate renewal.
 
 Test your workflow on a noncritical system first. See the [migration guide](docs/Migration.md) for more limitations and setup examples.

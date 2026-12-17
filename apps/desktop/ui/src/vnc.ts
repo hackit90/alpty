@@ -69,7 +69,7 @@ export class VncChannel {
   }
 }
 
-// noVNC handles window blur. Switching Alpty panes only blurs its canvas.
+// noVNC handles window blur. Switching Alpine Ty panes only blurs its canvas.
 // Send matching releases before focus or control moves to another session.
 export function releaseOnBlur(canvas: HTMLCanvasElement, signal: AbortSignal) {
   const pressed = new Map<string, string>()
