@@ -1,5 +1,7 @@
 //! Native pickers issue single-use transfer IDs. A renderer can start or
 //! cancel a ticket, but cannot choose a local path or retarget a picked file.
+mod tree;
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -40,20 +42,32 @@ pub struct DroppedFile {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Selection {
     Upload,
-    Drop { files: Vec<DroppedFile> },
-    Download { names: Vec<String> },
+    UploadFolder,
+    Drop {
+        files: Vec<DroppedFile>,
+    },
+    Download {
+        names: Vec<String>,
+        #[serde(default)]
+        folders: std::collections::HashSet<String>,
+    },
 }
 
 #[derive(Serialize)]
 pub struct Ticket {
     id: Uuid,
     name: String,
+    folder: bool,
+    // Only a display name crosses IPC, never the selected local path.
+    parent: Option<String>,
 }
 
 enum Local {
     File(PathBuf),
     Dropped(u64),
     Folder(PathBuf),
+    UploadFolder(PathBuf),
+    DownloadFolder(PathBuf),
 }
 
 struct Job {
@@ -96,7 +110,25 @@ pub async fn sftp_prepare(
                 .map(|file| (file.file_name(), Local::File(file.path().to_owned())))
                 .collect()
         }
-        Selection::Download { names } => {
+        Selection::UploadFolder => {
+            let Some(folder) = rfd::AsyncFileDialog::new()
+                .set_title(ui_text("Upload folder", "Ordner hochladen"))
+                .pick_folder()
+                .await
+            else {
+                return Ok(Vec::new());
+            };
+            let name = folder
+                .path()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or(INVALID)?;
+            vec![(
+                name.to_owned(),
+                Local::UploadFolder(folder.path().to_owned()),
+            )]
+        }
+        Selection::Download { names, folders } => {
             let Some(folder) = rfd::AsyncFileDialog::new()
                 .set_title(ui_text("Download to folder", "In Ordner herunterladen"))
                 .pick_folder()
@@ -106,7 +138,15 @@ pub async fn sftp_prepare(
             };
             names
                 .into_iter()
-                .map(|name| (name, Local::Folder(folder.path().to_owned())))
+                .map(|name| {
+                    let destination = folder.path().to_owned();
+                    let local = if folders.contains(&name) {
+                        Local::DownloadFolder(destination)
+                    } else {
+                        Local::Folder(destination)
+                    };
+                    (name, local)
+                })
                 .collect()
         }
         Selection::Drop { files } => files
@@ -121,6 +161,13 @@ pub async fn sftp_prepare(
         .into_iter()
         .map(|(name, local)| {
             let id = Uuid::new_v4();
+            let folder = matches!(local, Local::UploadFolder(_) | Local::DownloadFolder(_));
+            let parent = match &local {
+                Local::DownloadFolder(path) => {
+                    path.file_name().and_then(|s| s.to_str()).map(str::to_owned)
+                }
+                _ => None,
+            };
             queue.insert(
                 id,
                 Transfer::Queued(Job {
@@ -130,7 +177,12 @@ pub async fn sftp_prepare(
                     local,
                 }),
             );
-            Ticket { id, name }
+            Ticket {
+                id,
+                name,
+                folder,
+                parent,
+            }
         })
         .collect())
 }
@@ -172,6 +224,8 @@ pub struct Progress {
     bytes: u64,
     total: Option<u64>,
     request: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tree: Option<tree::Details>,
 }
 
 #[tauri::command]
@@ -205,6 +259,11 @@ pub async fn sftp_transfer(
         job
     };
     let result = async {
+        if matches!(job.local, Local::UploadFolder(_) | Local::DownloadFolder(_)) {
+            return tree::run(&job, &state, &on_progress, &mut cancelled)
+                .await
+                .map_err(error);
+        }
         let sftp = tokio::select! {
             result = open(&state, &job.ssh_id) => result?,
             _ = &mut cancelled => return Err(INCOMPLETE.into()),
@@ -285,14 +344,16 @@ impl Job {
                     path.file_name().and_then(|s| s.to_str()) == Some(name),
                     INVALID
                 );
-                ensure!(fs::metadata(path).await?.is_file(), FILES_ONLY);
-                source = fs::File::open(path).await?;
+                // Resolve only the parent. Native pickers can return an OS
+                // alias such as /var on macOS. Leave the file itself for lstat.
+                let parent = fs::canonicalize(path.parent().context(INVALID)?).await?;
+                source = tree::open_local(&parent.join(name)).await?;
                 let meta = source.metadata().await?;
                 ensure!(meta.is_file(), FILES_ONLY);
                 (Input::Reader(&mut source), meta.len())
             }
             Local::Dropped(size) => (Input::Drop(chunks), *size),
-            Local::Folder(_) => unreachable!(),
+            _ => unreachable!(),
         };
         let (temp, mut output) = stage(sftp, dir).await?;
         let write = async {
@@ -337,7 +398,7 @@ async fn download(
     // Some SFTP implementations omit Unix type bits.
     let regular = |mode: Option<u32>| matches!(mode.unwrap_or(0) & 0o170000, 0 | 0o100000);
     ensure!(
-        regular(sftp.metadata(remote).await?.permissions),
+        regular(sftp.symlink_metadata(remote).await?.permissions),
         FILES_ONLY
     );
     let mut source = sftp.open(remote).await?;
@@ -385,10 +446,28 @@ enum Input<'a> {
 }
 
 async fn copy(
-    mut input: Input<'_>,
+    input: Input<'_>,
     output: &mut (impl AsyncWrite + Unpin),
     total: Option<u64>,
     progress: &Channel<Progress>,
+) -> Result<u64> {
+    stream(input, output, total, |bytes, request| {
+        progress.send(Progress {
+            bytes,
+            total,
+            request,
+            tree: None,
+        })?;
+        Ok(())
+    })
+    .await
+}
+
+async fn stream(
+    mut input: Input<'_>,
+    output: &mut (impl AsyncWrite + Unpin),
+    total: Option<u64>,
+    mut report: impl FnMut(u64, usize) -> Result<()>,
 ) -> Result<u64> {
     let mut bytes = 0;
     let mut last = Instant::now();
@@ -397,11 +476,7 @@ async fn copy(
         let count = match &mut input {
             Input::Reader(source) => {
                 if bytes == 0 || last.elapsed() >= Duration::from_millis(80) {
-                    progress.send(Progress {
-                        bytes,
-                        total,
-                        request: 0,
-                    })?;
+                    report(bytes, 0)?;
                     last = Instant::now();
                 }
                 source.read(&mut buffer).await?
@@ -411,11 +486,7 @@ async fn copy(
                 if request == 0 {
                     break;
                 }
-                progress.send(Progress {
-                    bytes,
-                    total,
-                    request,
-                })?;
+                report(bytes, request)?;
                 buffer = timeout(Duration::from_secs(30), chunks.recv())
                     .await
                     .context(INCOMPLETE)?
@@ -432,11 +503,7 @@ async fn copy(
         output.write_all(&buffer[..count]).await?;
     }
     ensure!(!total.is_some_and(|size| bytes != size), INCOMPLETE);
-    progress.send(Progress {
-        bytes,
-        total,
-        request: 0,
-    })?;
+    report(bytes, 0)?;
     Ok(bytes)
 }
 

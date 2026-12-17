@@ -1,7 +1,11 @@
+import Macros, { labelFor, type Operation } from './Macros'
+import MacroDock from './MacroDock'
 import { logoSrc } from './Marks'
 import { useSyncExternalStore, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
+  ListVideo,
+  Video,
   ArrowLeftRight,
   Clapperboard,
   Braces,
@@ -48,7 +52,16 @@ import { LanguagePicker, ThemeSwitch } from './ThemePicker'
 import { choices, resolveTheme, themes } from './themes'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
-type Page = LibraryPage | 'tunnels' | 'network' | 'snippets' | 'vault' | 'settings' | 'terminals' | 'playback'
+type Page =
+  | LibraryPage
+  | 'macros'
+  | 'tunnels'
+  | 'network'
+  | 'snippets'
+  | 'vault'
+  | 'settings'
+  | 'terminals'
+  | 'playback'
 const defaultInfo: api.LocalInfo = { os: '', shell: '', username: '', home: '', arch: '', hostname: '' }
 type Overlay = 'palette' | 'shortcuts' | 'import' | 'broadcast' | 'split' | 'snippets' | 'more'
 const sessionId = () => crypto.randomUUID()
@@ -61,12 +74,14 @@ export default function App() {
     ['favorites', tr('Favorites', 'Favoriten'), Star],
     ['recent', tr('History', 'Verlauf'), Clock3],
     ['snippets', 'Snippets', Braces],
+    ['macros', tr('Macros', 'Makros'), ListVideo],
     ['tunnels', tr('SSH tunnels', 'SSH-Tunnel'), ArrowLeftRight],
     ['network', tr('Network', 'Netzwerk'), Activity],
     ['vault', tr('Vault', 'Tresor'), LockKeyhole],
     ['playback', tr('Recordings', 'Aufnahmen'), Clapperboard],
   ]
 
+  const [operation, operate] = useState<Operation>()
   const [page, show] = useState<Page>('home'),
     [overlay, modal] = useState<Overlay>()
   const [draft, configure] = useState<Draft>(),
@@ -275,6 +290,11 @@ export default function App() {
     if (!native) return
     const w = getCurrentWindow()
     const release = w.onCloseRequested((event) => {
+      if (document.querySelector('[data-macro-draft]')) {
+        event.preventDefault()
+        notify(tr('Finish or discard your macro first.', 'Speichere oder verwirf zuerst dein Makro.'))
+        return
+      }
       if (document.querySelector('dialog.remote-editor[data-dirty]')) {
         event.preventDefault()
         return
@@ -358,6 +378,23 @@ export default function App() {
   }
   const inTab = page === 'terminals' && !!current
   const activeTerminal = inTab && terminals.some((tab) => tab.id === active)
+  function startMacro(op: Operation) {
+    if (
+      operation ||
+      !terminals.some((tab) => tab.id === op.target.tab && tab.backendId === op.target.backend)
+    ) {
+      notify(tr('Select a connected terminal.', 'Wähle ein verbundenes Terminal.'))
+      return
+    }
+    group([])
+    activate(op.target.tab)
+    show('terminals')
+    operate(op)
+  }
+  function recordMacro() {
+    if (current?.backendId)
+      startMacro({ target: { tab: current.id, backend: current.backendId, label: labelFor(current) } })
+  }
   const activeFiles = activeTerminal && ['ssh', 'x11'].includes(current.profile.session.type)
   const cycleTab = (step: number) => {
     const index = tabs.findIndex((tab) => tab.id === active)
@@ -401,6 +438,8 @@ export default function App() {
     arrange: inTab ? splitOptions : undefined,
     find: activeTerminal ? () => handles.current.get(active)?.find() : undefined,
     files: activeFiles ? () => handles.current.get(active)?.toggleFiles() : undefined,
+    macros: () => show('macros'),
+    recordMacro: activeTerminal && !operation ? recordMacro : undefined,
     snippets: activeTerminal ? () => modal('snippets') : undefined,
     broadcast: terminals.length ? () => modal('broadcast') : undefined,
     larger: () => zoom(1),
@@ -422,6 +461,8 @@ export default function App() {
     files: Server,
     find: Search,
     snippets: Braces,
+    recordMacro: Video,
+    macros: ListVideo,
     lock: LockKeyhole,
     close: X,
   }
@@ -595,6 +636,14 @@ export default function App() {
               </IconBtn>
             </div>
             <div className="actions">
+              {activeTerminal && !operation && (
+                <IconBtn
+                  title={shortcuts.recordMacro.label() + ' · ' + keyLabel('recordMacro', true)}
+                  onClick={recordMacro}
+                >
+                  <Video />
+                </IconBtn>
+              )}
               {inTab && (
                 <IconBtn
                   title={shortcuts.duplicate.label() + ' · ' + keyLabel('duplicate', activeTerminal)}
@@ -653,6 +702,9 @@ export default function App() {
                 })
               }
             />
+          )}
+          {page === 'macros' && (
+            <Macros tabs={terminals} active={active} notify={notify} start={startMacro} />
           )}
           {page === 'snippets' && snip}
           {page === 'playback' && <Playback prefs={prefs} light={light} />}
@@ -727,6 +779,41 @@ export default function App() {
             )}
           </div>
         </div>
+        {operation && (
+          <MacroDock
+            op={operation}
+            valid={
+              !!(
+                activeTerminal &&
+                current?.backendId === operation.target.backend &&
+                active === operation.target.tab &&
+                !overlay &&
+                !confirm &&
+                !draft &&
+                !renaming
+              )
+            }
+            focus={() => handles.current.get(operation.target.tab)?.focus()}
+            write={async (data, signal) => {
+              const { tab, backend } = operation.target
+              const handle = handles.current.get(tab)
+              if (
+                signal.aborted ||
+                !handle ||
+                !openTabs.current.some(
+                  (item) => item.id === tab && item.backendId === backend && item.state === 'connected',
+                )
+              )
+                throw Error(tr('Session changed.', 'Sitzung hat sich geändert.'))
+              await handle.write(data, signal)
+            }}
+            close={(message) => {
+              operate(undefined)
+              if (message) notify(message)
+              requestAnimationFrame(() => handles.current.get(operation.target.tab)?.focus())
+            }}
+          />
+        )}
       </main>
       <footer>
         <i className={'dot ' + (native ? 'connected' : 'opening')} />

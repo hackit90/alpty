@@ -58,7 +58,7 @@ export type Gateway = {
 }
 
 export interface SessionProfile {
-  gateway?: Gateway
+  gateway?: Gateway | Gateway[]
   reconnect?: boolean
   id: string
   name: string
@@ -88,6 +88,7 @@ export interface ImportedSession {
 export interface SshConnectResult {
   id: string
   trust_target?: 'gateway' | 'destination'
+  trust_hop?: number
   host_key_status: string
   fingerprint: string
 }
@@ -356,10 +357,11 @@ export type LocalInfo = {
   home: string
 }
 export type Credentials = {
+  rdpLayout?: number
   tunnelId?: string
   allowDirect?: boolean
   external?: boolean
-  jumpPassword?: string
+  jumpPasswords?: string[]
   interactive?: boolean
   password?: string
   useAgent?: boolean

@@ -1015,6 +1015,11 @@ ironrdp-bulk 0.2.0 (aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows
   https://github.com/Devolutions/IronRDP
   https://static.crates.io/crates/ironrdp-bulk/ironrdp-bulk-0.2.0.crate
 
+ironrdp-cliprdr 0.9.1 (aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows-msvc, x86_64-pc-windows-gnu)
+  MIT OR Apache-2.0    [3] [22]
+  https://github.com/Devolutions/IronRDP
+  https://static.crates.io/crates/ironrdp-cliprdr/ironrdp-cliprdr-0.9.1.crate
+
 ironrdp-connector 0.13.0 (aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows-msvc, x86_64-pc-windows-gnu)
   MIT OR Apache-2.0    [3] [22]
   https://github.com/Devolutions/IronRDP

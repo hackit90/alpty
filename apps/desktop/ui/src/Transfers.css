@@ -123,3 +123,44 @@
 .transfer-row progress::-webkit-progress-value {
   background: var(--brand);
 }
+
+.files.solo .file-spacer.folder {
+  flex-basis: 22px;
+}
+.transfer-count {
+  grid-column: 2/-1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 4px 0;
+  color: var(--muted);
+}
+.transfer-count bdi {
+  font-family: var(--mono);
+  color: var(--body);
+}
+@container (max-width:300px) {
+  .files .filebar.transfer-toolbar {
+    gap: 2px;
+  }
+  .files .filebar.transfer-toolbar > .iconbtn {
+    min-width: 24px;
+    padding: 0 3px;
+  }
+}
+@container (max-width:236px) {
+  .transfer-toolbar b,
+  .transfer-toolbar .grow {
+    display: none;
+  }
+  .transfer-toolbar {
+    flex-wrap: wrap;
+  }
+}
+
+.transfer-confirm .transfer-note,
+.transfers .transfer-note {
+  grid-column: 2/-1;
+  white-space: normal;
+  color: var(--muted);
+}

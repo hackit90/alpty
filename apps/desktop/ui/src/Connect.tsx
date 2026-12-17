@@ -15,6 +15,8 @@ import * as api from './api'
 import type { Credentials, SessionProfile, SessionKind, Protocol } from './api'
 import { Busy, Modal, Notice, ProtocolIcon, protocols, useTask } from './common'
 import { local, names, profile } from './profiles'
+import JumpEditor, { draftRoute, profileRoute } from './JumpEditor'
+import { reusableJump } from './jump'
 import './import-preview.css'
 
 export type Draft = { initial: SessionProfile; mode: 'create' | 'edit' | 'connect'; replace?: string }
@@ -46,11 +48,12 @@ export function Connect(props: Props) {
     [vaultId, setVaultId] = useState('vault_id' in s ? s.vault_id || '' : '')
   const [ports, setPorts] = useState<api.SerialPortInfo[]>([]),
     [entries, setEntries] = useState<api.VaultEntry[]>([])
-  const [gateway, setGateway] = useState<api.Gateway | undefined>(initial.gateway)
-  const [jumpPassword, setJumpPassword] = useState('')
+  const [route, setRoute] = useState(() => draftRoute(initial.gateway))
+  const routeUsesVault = route.some((hop) => hop.gateway.auth_kind === 'vault')
   const [auto, setAuto] = useState(!!initial.reconnect)
   const [confirmedVnc, confirmVnc] = useState('')
   const [tunnels, setTunnels] = useState<api.TunnelConfig[]>([])
+  const [rdpLayout, setRdpLayout] = useState(0)
   const [external, setExternal] = useState(false)
   const [master, setMaster] = useState('')
   const saved = props.saved.some((p) => p.id === initial.id)
@@ -64,13 +67,13 @@ export function Connect(props: Props) {
         .catch((e) => setError(String(e)))
   }, [s.type, setError])
   useEffect(() => {
-    if (unlocked && (auth === 'vault' || gateway?.auth_kind === 'vault'))
+    if (unlocked && (auth === 'vault' || routeUsesVault))
       api
         .vaultEntryList()
         .then(setEntries)
         .catch((e) => setError(String(e)))
     else setEntries([])
-  }, [unlocked, auth, gateway?.auth_kind, setError])
+  }, [unlocked, auth, routeUsesVault, setError])
   const secure = s.type === 'ssh' || s.type === 'sftp' || s.type === 'x11'
   const [tunnelId, selectTunnel] = useState('')
   const forward =
@@ -85,7 +88,7 @@ export function Connect(props: Props) {
         .catch(() => {})
   }, [s.type, external])
   const canRetry =
-    (auth === 'agent' || (auth === 'vault' && !pass)) && (!gateway || gateway.auth_kind !== 'password')
+    (auth === 'agent' || (auth === 'vault' && !pass)) && route.every(({ gateway }) => reusableJump(gateway))
   const desktop = s.type === 'rdp' || s.type === 'vnc'
   const serialLabels: Record<string, string> = {
     none: t('None', 'Keine'),
@@ -98,8 +101,7 @@ export function Connect(props: Props) {
   const selectProtocol = (type: Protocol) => {
     set(profile(type, 'host' in s ? s.host : '', 'username' in s ? s.username : '').session)
     setError('')
-    setGateway(undefined)
-    setJumpPassword('')
+    setRoute([])
     setExternal(false)
     confirmVnc('')
     selectTunnel('')
@@ -142,18 +144,11 @@ export function Connect(props: Props) {
         else if (auth === 'interactive') credentials.interactive = true
         else credentials.password = pass
       }
-      if (secure && gateway) {
-        if (!gateway.host.trim() || !gateway.username.trim())
-          throw Error(t('Enter the jump host and username.', 'Gib Jump Host und Benutzername an.'))
-        if (gateway.auth_kind === 'password') {
-          if (connect && !jumpPassword) throw Error(t('Enter the jump password.', 'Jump-Passwort eingeben.'))
-          credentials.jumpPassword = jumpPassword
-        }
-        if (gateway.auth_kind === 'vault' && (!unlocked || !entries.some((e) => e.id === gateway.vault_id)))
-          throw Error(
-            t('Select a vault entry for the jump host.', 'Wähle den Tresoreintrag für den Jump Host.'),
-          )
-      }
+      const gateway =
+        session.type === 'ssh' || session.type === 'sftp' || session.type === 'x11'
+          ? profileRoute(route, connect, unlocked ? entries : [], session)
+          : undefined
+      if (connect && gateway) credentials.jumpPasswords = route.map((hop) => hop.password)
       if (connect && directVnc && directVnc !== confirmedVnc)
         throw Error(
           t('Confirm the direct VNC connection first.', 'Bestätige zuerst die direkte VNC-Verbindung.'),
@@ -166,18 +161,14 @@ export function Connect(props: Props) {
           credentials.allowDirect = !!directVnc && confirmedVnc === directVnc
         }
         credentials.external = external
-        if (s.type === 'rdp' && !external) credentials.password = pass
+        if (s.type === 'rdp' && !external) {
+          credentials.password = pass
+          credentials.rdpLayout = rdpLayout
+        }
       }
       const p = {
         ...initial,
-        gateway:
-          secure && gateway
-            ? {
-                ...gateway,
-                host: gateway.host.trim().replace(/^\[|\]$/g, ''),
-                username: gateway.username.trim(),
-              }
-            : undefined,
+        gateway,
         reconnect: (auto && ((secure && canRetry) || (s.type === 'rdp' && !external))) || undefined,
         session,
         name:
@@ -373,7 +364,7 @@ export function Connect(props: Props) {
               </span>
             )}
             {secure &&
-              (auth === 'vault' || (!unlocked && gateway?.auth_kind === 'vault')) &&
+              (auth === 'vault' || (!unlocked && routeUsesVault)) &&
               (!unlocked ? (
                 <div className="fields end">
                   <label>
@@ -447,108 +438,14 @@ export function Connect(props: Props) {
               )}
             {secure && (
               <>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={!!gateway}
-                    onChange={(e) => {
-                      setJumpPassword('')
-                      setGateway(
-                        e.target.checked
-                          ? {
-                              host: '',
-                              port: 22,
-                              username: ('username' in s && s.username) || info.username,
-                              auth_kind: 'agent',
-                            }
-                          : undefined,
-                      )
-                    }}
-                  />
-                  {t('Use an SSH jump host', 'SSH Jump Host verwenden')}
-                </label>
-                {gateway && (
-                  <div className="stack gateway">
-                    <div className="fields">
-                      <label style={{ flex: 3 }}>
-                        Jump Host
-                        <input
-                          required
-                          value={gateway.host}
-                          placeholder="bastion.example.org"
-                          onChange={(e) => setGateway({ ...gateway, host: e.target.value })}
-                        />
-                      </label>
-                      <label>
-                        Port
-                        <input
-                          type="number"
-                          min={1}
-                          max={65535}
-                          required
-                          value={gateway.port || ''}
-                          onChange={(e) => setGateway({ ...gateway, port: +e.target.value })}
-                        />
-                      </label>
-                    </div>
-                    <div className="fields">
-                      <label>
-                        {t('Jump username', 'Jump-Benutzername')}
-                        <input
-                          required
-                          value={gateway.username}
-                          autoComplete="off"
-                          onChange={(e) => setGateway({ ...gateway, username: e.target.value })}
-                        />
-                      </label>
-                      <label>
-                        {t('Jump authentication', 'Jump-Anmeldung')}
-                        <select
-                          value={gateway.auth_kind}
-                          onChange={(e) => {
-                            setJumpPassword('')
-                            setGateway({
-                              ...gateway,
-                              auth_kind: e.target.value as api.Gateway['auth_kind'],
-                              vault_id: undefined,
-                            })
-                          }}
-                        >
-                          <option value="agent">{t('SSH agent', 'SSH-Agent')}</option>
-                          <option value="vault">{t('Vault', 'Tresor')}</option>
-                          <option value="password">{t('Password', 'Passwort')}</option>
-                        </select>
-                      </label>
-                    </div>
-                    {gateway.auth_kind === 'password' && mode !== 'edit' && (
-                      <label>
-                        {t('Jump password', 'Jump-Passwort')}
-                        <input
-                          type="password"
-                          value={jumpPassword}
-                          autoComplete="off"
-                          onChange={(e) => setJumpPassword(e.target.value)}
-                        />
-                      </label>
-                    )}
-                    {gateway.auth_kind === 'vault' && unlocked && (
-                      <label>
-                        {t('Jump credentials', 'Jump-Zugangsdaten')}
-                        <select
-                          value={gateway.vault_id || ''}
-                          onChange={(e) => setGateway({ ...gateway, vault_id: e.target.value })}
-                        >
-                          <option value="">{t('Select an entry', 'Eintrag auswählen')}</option>
-                          {entries.map((item) => (
-                            <option value={item.id} key={item.id}>
-                              {item.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                  </div>
-                )}
+                <JumpEditor
+                  route={route}
+                  change={setRoute}
+                  username={('username' in s && s.username) || info.username}
+                  edit={mode === 'edit'}
+                  entries={entries}
+                  unlocked={unlocked}
+                />
                 <label className="check">
                   <input
                     type="checkbox"
@@ -596,6 +493,20 @@ export function Connect(props: Props) {
                           placeholder={t('For this connection only', 'Nur für diese Verbindung')}
                           onChange={(e) => setPass(e.target.value)}
                         />
+                      </label>
+                      <label>
+                        {t('Remote keyboard layout', 'Remote-Tastaturlayout')}
+                        <select
+                          value={rdpLayout}
+                          onChange={(e) => setRdpLayout(Number(e.currentTarget.value))}
+                        >
+                          <option value={0}>{t('Server default', 'Servervorgabe')}</option>
+                          <option value={0x0807}>{t('German (Switzerland)', 'Deutsch (Schweiz)')}</option>
+                          <option value={0x100c}>{t('French (Switzerland)', 'Französisch (Schweiz)')}</option>
+                          <option value={0x0407}>{t('German (Germany)', 'Deutsch (Deutschland)')}</option>
+                          <option value={0x0409}>{t('English (US)', 'Englisch (USA)')}</option>
+                          <option value={0x0809}>{t('English (UK)', 'Englisch (UK)')}</option>
+                        </select>
                       </label>
                       <label className="check">
                         <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />

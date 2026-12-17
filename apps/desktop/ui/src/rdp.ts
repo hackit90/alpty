@@ -1,6 +1,8 @@
+import type { ToolEvent } from './RdpTools'
 import { invoke } from './api'
 
 export type RdpEvent =
+  | ToolEvent
   | { type: 'certificate'; fingerprint: string; reason: string }
   | { type: 'reconnecting'; attempt: number; seconds: number }
   | { type: 'ready'; width: number; height: number }
@@ -44,6 +46,18 @@ keys(0xe04b, 'ArrowLeft')
 keys(0xe04d, 'ArrowRight')
 keys(0xe04f, 'End ArrowDown PageDown Insert Delete')
 keys(0xe05b, 'MetaLeft MetaRight ContextMenu')
+
+const shortcuts = {
+  'Ctrl+Alt+Delete': [29, 56, 0xe053],
+  'Ctrl+Shift+Esc': [29, 42, 1],
+  'Alt+Tab': [56, 15],
+  'Alt+F4': [56, 62],
+  'Win+E': [0xe05b, 18],
+  'Win+D': [0xe05b, 32],
+  'Win+Tab': [0xe05b, 15],
+  'Win+R': [0xe05b, 19],
+}
+export type RdpShortcut = keyof typeof shortcuts
 
 export function draw(canvas: HTMLCanvasElement, buffer: ArrayBuffer) {
   const head = new DataView(buffer)
@@ -161,14 +175,12 @@ export function bindInput(canvas: HTMLCanvasElement, id: string, fail: (e: unkno
       abort.abort()
       pending = []
     },
-    ctrlAltDel() {
+    shortcut(name: RdpShortcut) {
+      const chord = shortcuts[name]
       send(
-        key(29, true),
-        key(56, true),
-        key(0xe053, true),
-        key(0xe053, false),
-        key(56, false),
-        key(29, false),
+        { type: 'release' },
+        ...chord.map((k) => key(k, true)),
+        ...[...chord].reverse().map((k) => key(k, false)),
       )
     },
   }

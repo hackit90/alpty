@@ -37,8 +37,11 @@ use crate::{
 };
 use trust::{Client, HostKeyStatus};
 
+pub mod attempt;
 mod handshake;
+mod route;
 use handshake::{Handshake, Jump, TrustTarget};
+pub use route::JumpRoute;
 pub(crate) mod interactive;
 pub mod sftp;
 mod socks;
@@ -57,7 +60,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct SshSession {
     handle: Transport,
-    gateway: Option<Transport>,
+    gateways: Vec<Transport>,
     input: Option<Input>,
     tunnels: tunnel::Tunnels,
 }
@@ -85,11 +88,13 @@ pub struct SshConnectResult {
     host_key_status: HostKeyStatus,
     fingerprint: String,
     trust_target: TrustTarget,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trust_hop: Option<usize>,
 }
 
 #[derive(Default)]
 struct Credentials {
-    jump: Option<Jump>,
+    jump: Option<JumpRoute<Jump>>,
     password: Option<Zeroizing<String>>,
     private_key: Option<Zeroizing<String>>,
     key_path: Option<String>,
@@ -386,7 +391,7 @@ async fn connect(
     approved: Option<String>,
     mut output: Option<Output>,
 ) -> Result<SshConnectResult> {
-    let (handshake, gateway) = handshake::open(
+    let (handshake, gateways) = handshake::open(
         state,
         host,
         port,
@@ -434,7 +439,7 @@ async fn connect(
         id.clone(),
         Arc::new(SshSession {
             handle,
-            gateway,
+            gateways,
             input,
             tunnels: target.tunnels,
         }),
@@ -470,7 +475,8 @@ async fn disconnect(sessions: &Sessions, id: &str) -> bool {
     let session = sessions.lock().remove(id);
     if let Some(session) = session {
         session.tunnels.lock().clear();
-        for handle in std::iter::once(&session.handle).chain(session.gateway.as_ref()) {
+        // Close the destination first, then work out towards the first gateway.
+        for handle in std::iter::once(&session.handle).chain(session.gateways.iter().rev()) {
             let _ = timeout(
                 Duration::from_secs(3),
                 handle.disconnect(Disconnect::ByApplication, "", "en"),
@@ -498,6 +504,8 @@ pub async fn pick_key_file() -> Option<String> {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn ssh_connect_cmd(
+    attempts: State<'_, attempt::Attempts>,
+    ticket: uuid::Uuid,
     state: State<'_, AppState>,
     webview: Webview,
     host: String,
@@ -510,7 +518,7 @@ pub async fn ssh_connect_cmd(
     key_path: Option<String>,
     passphrase: Option<String>,
     trust_fingerprint: Option<String>,
-    jump: Option<Jump>,
+    jump: Option<JumpRoute<Jump>>,
     cols: Option<u16>,
     rows: Option<u16>,
     on_event: Option<JavaScriptChannelId>,
@@ -552,17 +560,34 @@ pub async fn ssh_connect_cmd(
         key_path,
         passphrase: passphrase.map(Zeroizing::new),
     };
-    connect(
-        &state,
-        &host,
-        port,
-        &username,
-        credentials,
-        trust_fingerprint,
-        output,
-    )
-    .await
-    .map_err(handshake::format_error)
+    attempts
+        .run(ticket, async {
+            connect(
+                &state,
+                &host,
+                port,
+                &username,
+                credentials,
+                trust_fingerprint,
+                output,
+            )
+            .await
+            .map_err(handshake::format_error)
+        })
+        .await
+}
+
+pub(crate) async fn write_macro(state: &AppState, id: &str, data: String) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+    let session = session(state, id)?;
+    let input = session.input()?.lock().await;
+    // Await the SSH channel window while holding the same input lock as
+    // keyboard writes. Dropping this writer never sends EOF.
+    input
+        .make_writer()
+        .write_all(data.as_bytes())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -594,6 +619,7 @@ pub async fn ssh_resize(
 
 #[tauri::command]
 pub async fn ssh_disconnect(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.macro_writes.close(&id);
     disconnect(&state.ssh_sessions, &id).await;
     Ok(())
 }
@@ -601,4 +627,54 @@ pub async fn ssh_disconnect(state: State<'_, AppState>, id: String) -> Result<()
 #[tauri::command]
 pub fn ssh_list(state: State<'_, AppState>) -> Vec<String> {
     state.ssh_sessions.lock().keys().cloned().collect()
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn macro_input_uses_existing_authenticated_ssh_channel() -> Result<()> {
+    let (port, _) = tests::server().await;
+    let state = tests::temp_state();
+    let probe = connect(
+        &state,
+        "localhost",
+        port,
+        "alice",
+        tests::password(),
+        None,
+        None,
+    )
+    .await?;
+    let (events, rx) = crate::pty::test_channel();
+    let terminal = Terminal {
+        x11: None,
+        cols: 100,
+        rows: 30,
+        utf8: Utf8Stream::default(),
+        events,
+    };
+    let opened = connect(
+        &state,
+        "localhost",
+        port,
+        "alice",
+        tests::password(),
+        Some(probe.fingerprint),
+        Some(Output::Shell(terminal)),
+    )
+    .await?;
+    crate::macro_io::write(
+        &state,
+        &opened.id,
+        crate::macro_io::Kind::Ssh,
+        "check".into(),
+        uuid::Uuid::new_v4(),
+    )
+    .await
+    .map_err(anyhow::Error::msg)?;
+    let event =
+        tokio::task::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(3))).await??;
+    assert!(matches!(event,PtyEvent::Data{data} if data=="check"));
+    assert!(disconnect(&state.ssh_sessions, &opened.id).await);
+    std::fs::remove_dir_all(state.app_dir)?;
+    Ok(())
 }

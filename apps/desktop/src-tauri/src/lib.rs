@@ -25,6 +25,8 @@ use crate::{
 };
 
 pub mod import;
+mod macro_io;
+mod macros;
 pub mod nettools;
 pub mod pty;
 mod rdp;
@@ -115,7 +117,7 @@ pub struct Gateway {
 #[serde(deny_unknown_fields)]
 pub struct SessionProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gateway: Option<Gateway>,
+    pub gateway: Option<ssh::JumpRoute<Gateway>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconnect: Option<bool>,
     pub id: String,
@@ -147,6 +149,8 @@ pub struct AppState {
     pub vault: Arc<Mutex<Option<Vault>>>,
     profiles: ListStore<SessionProfile>,
     snippets: ListStore<Snippet>,
+    macros: ListStore<macros::Macro>,
+    macro_writes: macro_io::Tickets,
     pub known_hosts: Arc<Mutex<KnownHostsStore>>,
     pub app_dir: PathBuf,
 }
@@ -164,6 +168,8 @@ impl AppState {
             vault: Arc::new(Mutex::new(None)),
             profiles: ListStore::new(app_dir.join("sessions.json")),
             snippets: ListStore::new(app_dir.join("snippets.json")),
+            macros: ListStore::new(app_dir.join("macros.json")),
+            macro_writes: macro_io::Tickets::default(),
             known_hosts: Arc::new(Mutex::new(known_hosts)),
             app_dir,
         }
@@ -186,6 +192,7 @@ async fn session_save(state: State<'_, AppState>, profile: SessionProfile) -> Re
     if profile.name.trim().is_empty() || profile.id.is_empty() {
         return Err("Name und ID der Sitzung fehlen.".into());
     }
+    profile.validate_route()?;
     state.profiles.update(|profiles| {
         if let Some(existing) = profiles.iter_mut().find(|p| p.id == profile.id) {
             *existing = profile;
@@ -230,6 +237,9 @@ async fn session_import_json(state: State<'_, AppState>, content: String) -> Res
         .map_err(|e| format!("Ungültige Sitzungsdatei: {e}"))?;
     if items.iter().any(|p| p.name.trim().is_empty()) {
         return Err("Mindestens eine Sitzung hat keinen Namen.".into());
+    }
+    for item in &items {
+        item.validate_route()?;
     }
     state
         .profiles
@@ -287,6 +297,7 @@ fn pty_resize(state: State<'_, AppState>, id: String, cols: u16, rows: u16) -> R
 
 #[tauri::command]
 async fn pty_kill(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.macro_writes.close(&id);
     let sessions = state.pty_sessions.clone();
     tokio::task::spawn_blocking(move || pty_kill_impl(&id, &sessions))
         .await
@@ -564,6 +575,7 @@ pub fn run() {
     env_logger::init();
 
     tauri::Builder::default()
+        .manage(ssh::attempt::Attempts::default())
         .manage(rdp::Sessions::default())
         .manage(vnc::Sessions::default())
         .manage(ssh::sftp::transfers::Transfers::default())
@@ -601,6 +613,8 @@ pub fn run() {
             session_import_add,
             // SSH + SFTP
             ssh::pick_key_file,
+            ssh::attempt::ssh_reserve,
+            ssh::attempt::ssh_cancel_login,
             ssh::ssh_connect_cmd,
             ssh::interactive::ssh_auth_reply,
             ssh::ssh_disconnect,
@@ -624,6 +638,11 @@ pub fn run() {
             remote::remote_pty_spawn,
             remote::remote_desktop_open,
             recording::recording_save,
+            macro_io::macro_write,
+            macro_io::macro_cancel,
+            macros::macro_list,
+            macros::macro_commit,
+            macros::macro_export,
             pty_spawn,
             pty_write,
             pty_resize,

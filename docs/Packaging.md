@@ -4,11 +4,17 @@ Run `npm ci` in `apps/desktop` first. The npm, Rust and Tauri versions must matc
 
 ## Upgrading from Alpty
 
-Version 0.4.0 changes the display name to **Alpine Ty**. The executable remains `alpty` and the app still reads its data from `io.github.hackit90.alpty`. Keep the `Alpty-` prefix on release downloads.
+Version 0.4.0 changed the display name to **Alpine Ty**. The executable remains `alpty` and the app still reads its data from `io.github.hackit90.alpty`. Keep the `Alpty-` prefix on installer and source downloads. The additional logo archive uses `Alpine-Ty-`.
 
 - **Homebrew** users can run `brew upgrade --cask hackit90/alpty/alpty`. The existing cask installs `Alpine Ty.app`.
 - **Manual macOS installs** leave two bundles in Applications. Quit Alpty, install `Alpine Ty.app`, then remove the old `Alpty.app` bundle.
 - **Windows** users should quit Alpty and uninstall it once before installing Alpine Ty. Leave **Delete the application data** unchecked to keep sessions, settings and the vault. NSIS looks up installations by product name, so the new installer cannot detect the old entry. The pinned WiX upgrade code applies only to MSI builds.
+
+## Release checks for 0.6.0
+
+The packaged macOS and Windows icons use **Ascent** from `apps/desktop/ui/public/marks/ascent.svg`. The platform assets live in `apps/desktop/src-tauri/icons`. A new profile starts with Ascent in the header. The earlier header design remains available as **Original**. Changing the header has no effect on the packaged icons.
+
+Run the [test suite](../README.md#build-from-source) before packaging. Check the bundled Rust notices after changes to Cargo features or dependencies. Regenerate them from the repository root with `python3 scripts/rust-notices.py` if needed. Keep local data such as macro libraries, session profiles and the vault out of release assets.
 
 ## Universal macOS disk image
 
@@ -36,4 +42,8 @@ The resulting installer is under `src-tauri/target/x86_64-pc-windows-msvc/releas
 
 ## Header logo archive
 
-Run `bash scripts/package-logos.sh` on macOS to export the optional marks from `apps/desktop/ui/public/marks`. The archive under `release/` contains each original SVG, a 1024 px PNG, ICNS and ICO files, and the preview sheet. Attach it with its SHA-256 file to the release.
+Run `bash scripts/package-logos.sh` on macOS to export the five marks from `apps/desktop/ui/public/marks`. The archive `release/Alpine-Ty-0.6.0-logos.zip` contains each original SVG, a 1024 px PNG, ICNS and ICO files, and the preview sheet. Attach it with its SHA-256 file to the release.
+
+## Sample macro download
+
+Copy `docs/examples/Workspace.macros.json` to `release/Alpine-Ty-0.6.0-macros.json` and include a matching SHA-256 file with the release. The Node tests compare the JSON with its MobaXterm equivalent to check that they import the same steps.

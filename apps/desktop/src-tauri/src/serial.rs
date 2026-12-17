@@ -1,8 +1,9 @@
 //! A serial port lives on one worker. Its finite read timeout bounds close
 //! latency even on quiet devices. The map owns only a bounded input queue.
 
+use crate::macro_io::Input;
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -22,7 +23,7 @@ use crate::{
 type Devices = Arc<Mutex<HashMap<String, SerialSession>>>;
 
 pub struct SerialSession {
-    input: mpsc::SyncSender<String>,
+    input: mpsc::SyncSender<Input>,
     worker: JoinHandle<()>,
 }
 
@@ -132,7 +133,7 @@ fn register(
 ) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let key = id.clone();
-    let (input, rx) = mpsc::sync_channel::<String>(512);
+    let (input, rx) = mpsc::sync_channel::<Input>(512);
     let mut guard = devices.lock();
     let registry = Arc::downgrade(devices);
     let worker = std::thread::Builder::new()
@@ -144,7 +145,7 @@ fn register(
                 loop {
                     match rx.try_recv() {
                         Ok(data) => {
-                            if let Err(e) = port.write_all(data.as_bytes()) {
+                            if let Err(e) = data.write(&mut port) {
                                 break 'pump Err(e);
                             }
                         }
@@ -183,10 +184,14 @@ fn register(
 
 #[tauri::command]
 pub fn serial_write(state: State<'_, AppState>, id: String, data: String) -> Result<(), String> {
+    enqueue(&state, &id, data.into())
+}
+
+pub(crate) fn enqueue(state: &AppState, id: &str, data: Input) -> Result<(), String> {
     state
         .serial_sessions
         .lock()
-        .get(&id)
+        .get(id)
         .ok_or("Anschluss geschlossen")?
         .input
         .try_send(data)
@@ -195,6 +200,7 @@ pub fn serial_write(state: State<'_, AppState>, id: String, data: String) -> Res
 
 #[tauri::command]
 pub async fn serial_close(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.macro_writes.close(&id);
     let session = state.serial_sessions.lock().remove(&id);
     if let Some(SerialSession { input, worker }) = session {
         drop(input);
@@ -209,6 +215,8 @@ pub async fn serial_close(state: State<'_, AppState>, id: String) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::io::Write;
 
     #[test]
     fn rejects_unsupported_options() {
@@ -223,12 +231,13 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn serial_round_trip_and_close_using_pseudoterminal() {
+    #[tokio::test]
+    async fn serial_round_trip_and_close_using_pseudoterminal() {
         let (mut peer, mut port) = serialport::TTYPort::pair().unwrap();
         peer.set_timeout(Duration::from_secs(2)).unwrap();
         port.set_timeout(Duration::from_millis(16)).unwrap();
-        let devices = Devices::default();
+        let state = AppState::new(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let devices = state.serial_sessions.clone();
         let (events, rx) = crate::pty::test_channel();
         let id = register(Box::new(port), &devices, events).unwrap();
         devices
@@ -241,6 +250,17 @@ mod tests {
         let mut data = [0; 5];
         peer.read_exact(&mut data).unwrap();
         assert_eq!(&data, b"hello");
+        crate::macro_io::write(
+            &state,
+            &id,
+            crate::macro_io::Kind::Serial,
+            "check".into(),
+            uuid::Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+        peer.read_exact(&mut data).unwrap();
+        assert_eq!(&data, b"check");
         peer.write_all(b"ok").unwrap();
         assert!(
             matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(PtyEvent::Data { data }) if data == "ok")

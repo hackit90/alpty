@@ -29,6 +29,7 @@ import { t } from './i18n'
 import { address, names, remoteDirectory, tabTitle } from './profiles'
 import { terminalTheme } from './themes'
 import Files from './Files'
+import { jumpHosts, jumpAddress, reusableJump, jumpRequest } from './jump'
 import RemoteStatus from './RemoteStatus'
 import XServer, { type XServerHandle, type XEvent } from './XServer'
 
@@ -39,7 +40,7 @@ export type PaneHandle = {
   toggleFiles: () => void
   find: () => void
   focus: () => void
-  write: (data: string) => Promise<void>
+  write: (data: string, signal?: AbortSignal) => Promise<void>
 }
 type Props = {
   tab: api.Connection
@@ -76,15 +77,10 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const [attempt, restart] = useState(0)
   const retries = useRef(0)
   const [countdown, tick] = useState<number>()
-  const [checkingGateway, checkGateway] = useState(false)
-  const gateway = tab.profile.gateway
-  const via =
-    gateway &&
-    gateway.username +
-      '@' +
-      (gateway.host.includes(':') ? '[' + gateway.host + ']' : gateway.host) +
-      ':' +
-      gateway.port
+  const [checkingHop, checkHop] = useState<number>()
+  const gateways = jumpHosts(tab.profile.gateway)
+  const via = gateways.map(jumpAddress).join(' → ')
+  const verifying = checkingHop !== undefined ? jumpAddress(gateways[checkingHop]) : address(tab.profile)
   useEffect(() => {
     if (countdown === undefined) return
     if (countdown === 0) {
@@ -125,7 +121,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const [recordPrompt, promptRecord] = useState(false)
   const current = useRef(props)
   current.current = props
-  const write = useRef<(text: string) => Promise<void>>(async () => {
+  const write = useRef<(text: string, signal?: AbortSignal) => Promise<void>>(async () => {
     throw Error(t('Session closed', 'Sitzung geschlossen'))
   })
   const [review, setReview] = useState<{ text: string; id: string }>()
@@ -183,7 +179,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       })
     },
     focus: focusPane,
-    write: (text) => write.current(text),
+    write: (text, signal) => write.current(text, signal),
   }))
 
   const startRecording = () => {
@@ -268,7 +264,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       tab.profile.reconnect &&
       'auth_kind' in session &&
       (session.auth_kind === 'agent' || (session.auth_kind === 'vault' && session.vault_id)) &&
-      (!gateway || gateway.auth_kind === 'agent' || (gateway.auth_kind === 'vault' && gateway.vault_id))
+      gateways.every(reusableJump)
     let ioTimeout: ReturnType<typeof setTimeout> | undefined
     // A failed resize or write may race the authoritative SSH exit event.
     // Never infer transport loss or a safe retry from a failed write alone.
@@ -318,18 +314,44 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         )
     }
     let queue = Promise.resolve()
-    write.current = (data) => {
+    write.current = (data, signal) => {
       if (!id || disposed || ended || ioTimeout)
         return Promise.reject(Error(t('The session is inactive.', 'Sitzung ist nicht aktiv.')))
       const task = queue.then(() => {
+        if (signal?.aborted) throw new DOMException('Stopped', 'AbortError')
         if (disposed || ended || ioTimeout)
           throw Error(t('The session is inactive.', 'Sitzung ist nicht aktiv.'))
+        if (signal) {
+          const ticket = crypto.randomUUID()
+          const cancel = () =>
+            void api
+              .invoke('macro_cancel', { ticket })
+              .catch(() =>
+                notify(
+                  t(
+                    'Could not confirm cancellation. Check the terminal.',
+                    'Abbruch nicht bestätigt. Prüfe das Terminal.',
+                  ),
+                ),
+              )
+          signal.addEventListener('abort', cancel, { once: true })
+          return api
+            .invoke<void>('macro_write', {
+              id,
+              data,
+              kind: ssh ? 'ssh' : type === 'serial' ? 'serial' : 'pty',
+              ticket,
+            })
+            .finally(() => signal.removeEventListener('abort', cancel))
+        }
         return api.invoke<void>(ssh ? 'ssh_write' : type === 'serial' ? 'serial_write' : 'pty_write', {
           id,
           data,
         })
       })
-      queue = task.catch(ioFailure)
+      queue = task.catch((error) => {
+        if (!signal && !(error instanceof DOMException && error.name === 'AbortError')) ioFailure(error)
+      })
       return task
     }
     function resize({ cols, rows }: { cols: number; rows: number }) {
@@ -384,18 +406,29 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         return true
       })
     }
+    let loginTicket: string | undefined
+    const cancelLogin = (ticket: string) =>
+      api
+        .invoke<void>('ssh_cancel_login', { ticket })
+        .catch(() =>
+          notify(
+            t('Could not confirm cancellation of SSH login.', 'Abbruch der SSH-Anmeldung nicht bestätigt.'),
+          ),
+        )
     const start = async () => {
       const cols = xterm?.cols || 80,
         rows = xterm?.rows || 24
       if (session.type === 'ssh' || session.type === 'sftp' || session.type === 'x11') {
-        const { interactive, jumpPassword, password, passphrase, keyPath, useAgent, vaultId } =
+        const { interactive, jumpPasswords, password, passphrase, keyPath, useAgent, vaultId } =
           tab.credentials || {}
         const auth = attempt
           ? session.auth_kind === 'agent'
             ? { useAgent: true }
             : { vaultId: session.vault_id }
           : { password, passphrase, keyPath, useAgent, vaultId }
-        let trustFingerprint: string | undefined, jumpFingerprint: string | undefined
+        let trustFingerprint: string | undefined
+        const jumpFingerprints: (string | undefined)[] = []
+        let reviewedThrough = -1
         const prompt = (q: Challenge) => {
           if (disposed || ended) {
             reply(q.requestId, null).catch(() => {})
@@ -404,49 +437,58 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           pending.current = q.requestId
           ask(q)
         }
-        const login = () =>
-          api.invoke<api.SshConnectResult>('ssh_connect_cmd', {
-            host: session.host,
-            port: session.port,
-            username: session.username,
-            cols,
-            rows,
-            ...auth,
-            jump: gateway
-              ? {
-                  host: gateway.host,
-                  port: gateway.port,
-                  username: gateway.username,
-                  ...(gateway.auth_kind === 'agent'
-                    ? { useAgent: true }
-                    : gateway.auth_kind === 'vault'
-                      ? { vaultId: gateway.vault_id }
-                      : { password: jumpPassword }),
-                  trustFingerprint: jumpFingerprint,
-                }
-              : null,
-            onX11:
-              type === 'x11'
-                ? new Channel<XEvent>((event) => {
-                    if (!disposed && !ended) x11.current?.receive(event)
-                  })
-                : null,
-            onAuth: interactive ? new Channel<Challenge>(prompt) : null,
-            trustFingerprint,
-            onEvent: filesOnly ? null : new Channel<api.PtyEvent>(onEvent),
-            onDisconnect: filesOnly ? new Channel<api.PtyEvent>(onEvent) : null,
-          })
+        const login = async () => {
+          const ticket = await api.invoke<string>('ssh_reserve')
+          if (disposed || ended) {
+            void cancelLogin(ticket)
+            throw Error(t('Session closed', 'Sitzung geschlossen'))
+          }
+          loginTicket = ticket
+          try {
+            return await api.invoke<api.SshConnectResult>('ssh_connect_cmd', {
+              ticket,
+              host: session.host,
+              port: session.port,
+              username: session.username,
+              cols,
+              rows,
+              ...auth,
+              jump: jumpRequest(gateways, attempt ? undefined : jumpPasswords, jumpFingerprints),
+              onX11:
+                type === 'x11'
+                  ? new Channel<XEvent>((event) => {
+                      if (!disposed && !ended) x11.current?.receive(event)
+                    })
+                  : null,
+              onAuth: interactive ? new Channel<Challenge>(prompt) : null,
+              trustFingerprint,
+              onEvent: filesOnly ? null : new Channel<api.PtyEvent>(onEvent),
+              onDisconnect: filesOnly ? new Channel<api.PtyEvent>(onEvent) : null,
+            })
+          } finally {
+            loginTicket = undefined
+          }
+        }
         let response = await login()
         while (!disposed && !ended && response.host_key_status === 'Unknown') {
-          const jump = response.trust_target === 'gateway'
-          if (attempt || !response.fingerprint || (jump ? !gateway || jumpFingerprint : trustFingerprint))
+          // A trust response can only advance along this immutable route. A
+          // known key may skip a prompt, but never repeat or move backwards.
+          const gateway = response.trust_target === 'gateway'
+          const hop = gateway ? (response.trust_hop ?? (gateways.length === 1 ? 0 : -1)) : gateways.length
+          if (
+            attempt ||
+            !response.fingerprint ||
+            !Number.isInteger(hop) ||
+            hop <= reviewedThrough ||
+            (gateway ? !gateways[hop] : gateways.length > 0 && response.trust_target !== 'destination')
+          )
             throw Error(
               t(
                 'Verify the host key before reconnecting.',
                 'Prüfe den Hostschlüssel vor der erneuten Verbindung.',
               ),
             )
-          checkGateway(jump)
+          checkHop(gateway ? hop : undefined)
           setHostKey(response.fingerprint)
           const accept = await new Promise<boolean>((resolve) => (trust.current = resolve))
           if (disposed || ended) return
@@ -455,7 +497,8 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             end(() => t('Host key not confirmed.', 'Hostschlüssel nicht bestätigt.'))
             return
           }
-          if (jump) jumpFingerprint = response.fingerprint
+          reviewedThrough = hop
+          if (gateway) jumpFingerprints[hop] = response.fingerprint
           else trustFingerprint = response.fingerprint
           response = await login()
         }
@@ -493,11 +536,13 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         if (tab.credentials) {
           delete tab.credentials.password
           delete tab.credentials.passphrase
-          delete tab.credentials.jumpPassword
+          tab.credentials.jumpPasswords?.fill('')
+          delete tab.credentials.jumpPasswords
         }
       })
     return () => {
       disposed = true
+      if (loginTicket) void cancelLogin(loginTicket)
       clearTimeout(stable)
       clearTimeout(ioTimeout)
       if (pending.current) reply(pending.current, null).catch(() => {})
@@ -716,14 +761,18 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             <div className="trust stack">
               <ShieldCheck size={26} />
               <h2>
-                {checkingGateway
-                  ? t('Unknown jump host', 'Unbekannter Jump Host')
+                {checkingHop !== undefined
+                  ? t('Unknown jump host', 'Unbekannter Jump Host') +
+                    ' · ' +
+                    (checkingHop + 1) +
+                    '/' +
+                    gateways.length
                   : t('Unknown SSH host', 'Unbekannter SSH-Host')}
               </h2>
               <p>
                 {t(
-                  `Verify the fingerprint for ${checkingGateway ? via : address(tab.profile)} through a separate, trusted channel before connecting.`,
-                  `Prüfe den Fingerabdruck von ${checkingGateway ? via : address(tab.profile)} über einen unabhängigen Kanal, bevor du ihm vertraust.`,
+                  `Verify the fingerprint for ${verifying} through a separate, trusted channel before connecting.`,
+                  `Prüfe den Fingerabdruck von ${verifying} über einen unabhängigen Kanal, bevor du ihm vertraust.`,
                 )}
               </p>
               <code>{hostKey}</code>

@@ -1,8 +1,9 @@
 //! Embedded RDP. Each connection owns its transport, keyboard state and image.
-//! The webview receives only bounded RGBA updates and sanitized status events.
+//! The webview receives bounded RGBA frames, status events and explicitly requested text.
 mod screen;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod transport;
 
 use crate::{remote::host_name, ui_text};
@@ -34,6 +35,22 @@ pub enum Event {
         width: u16,
         height: u16,
     },
+    Tools {
+        epoch: String,
+        clipboard: bool,
+        text: bool,
+        resize: bool,
+        offered: bool,
+        reading: bool,
+    },
+    Clipboard {
+        epoch: String,
+        status: tools::Status,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request: Option<u32>,
+    },
     Reconnecting {
         attempt: usize,
         seconds: u64,
@@ -47,12 +64,30 @@ pub enum Event {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Input {
-    Move { x: u16, y: u16 },
-    Button { button: u8, down: bool },
-    Wheel { delta: i16, horizontal: bool },
-    Key { scancode: u16, down: bool },
-    Text { text: String },
+    Move {
+        x: u16,
+        y: u16,
+    },
+    Button {
+        button: u8,
+        down: bool,
+    },
+    Wheel {
+        delta: i16,
+        horizontal: bool,
+    },
+    Key {
+        scancode: u16,
+        down: bool,
+    },
+    Text {
+        text: String,
+    },
     Release,
+    Tool {
+        epoch: String,
+        action: tools::Action,
+    },
 }
 
 struct Endpoint {
@@ -61,6 +96,7 @@ struct Endpoint {
     username: String,
     password: Zeroizing<String>,
     auto_reconnect: bool,
+    keyboard_layout: u32,
     width: u16,
     height: u16,
 }
@@ -101,12 +137,16 @@ type Registry = Mutex<HashMap<String, Handle>>;
 #[derive(Default, Clone)]
 pub struct Sessions(Arc<Registry>);
 
+// Revocation cannot wait behind pointer motion, keyboard data or a queued offer.
+type Revoke = (String, oneshot::Sender<()>);
+
 struct Handle {
     token: Arc<()>,
     // Dropping this sender interrupts even DNS, TLS and pending trust dialogs.
     _cancel: oneshot::Sender<()>,
     trust: Option<(String, oneshot::Sender<()>)>,
     input: mpsc::Sender<Vec<Input>>,
+    revoke: mpsc::Sender<Revoke>,
     ack: mpsc::Sender<()>,
 }
 
@@ -117,6 +157,7 @@ struct Client {
     events: Channel<Event>,
     frames: Channel<Response>,
     input: mpsc::Receiver<Vec<Input>>,
+    revoke: mpsc::Receiver<Revoke>,
     ack: mpsc::Receiver<()>,
 }
 
@@ -221,6 +262,7 @@ pub fn rdp_open(
     username: String,
     password: String,
     auto_reconnect: Option<bool>,
+    keyboard_layout: Option<u32>,
     width: u16,
     height: u16,
     on_event: Channel<Event>,
@@ -231,7 +273,11 @@ pub fn rdp_open(
         .map_err(|_| ui_text("Invalid RDP address.", "Ungültige RDP-Adresse."))?
         .to_owned();
     let username = username.trim().to_owned();
-    if id.is_empty()
+    let keyboard_layout = keyboard_layout.unwrap_or(0);
+    if !matches!(
+        keyboard_layout,
+        0 | 0x0807 | 0x100c | 0x0407 | 0x0409 | 0x0809
+    ) || id.is_empty()
         || id.len() > 128
         || username.is_empty()
         || username.len() > 256
@@ -253,11 +299,13 @@ pub fn rdp_open(
         username,
         password,
         auto_reconnect: auto_reconnect.unwrap_or(false),
+        keyboard_layout,
         width: width.clamp(800, 2560) & !3,
         height: height.clamp(600, 1600),
     };
     let (cancel, closed) = oneshot::channel();
     let (input, input_rx) = mpsc::channel(128);
+    let (revoke, revoke_rx) = mpsc::channel(1);
     let (ack, ack_rx) = mpsc::channel(1);
     let token = Arc::new(());
     {
@@ -276,6 +324,7 @@ pub fn rdp_open(
                 _cancel: cancel,
                 trust: None,
                 input,
+                revoke,
                 ack,
             },
         );
@@ -287,6 +336,7 @@ pub fn rdp_open(
         events: on_event,
         frames: on_frame,
         input: input_rx,
+        revoke: revoke_rx,
         ack: ack_rx,
     };
     tauri::async_runtime::spawn(async move {
@@ -343,6 +393,9 @@ fn valid_batch(events: &[Input]) -> bool {
     events.len() <= 64
         && events.iter().all(|event| match event {
             Input::Key { scancode, .. } => matches!(scancode, 1..=0x7f | 0xe001..=0xe07f),
+            Input::Tool { epoch, action } => {
+                events.len() == 1 && epoch.len() == 36 && action.valid()
+            }
             Input::Button { button, .. } => *button <= 4,
             Input::Wheel { delta, .. } => (-255..=255).contains(delta),
             Input::Text { text } => text.len() <= 256 && text.chars().count() <= 64,
@@ -351,17 +404,47 @@ fn valid_batch(events: &[Input]) -> bool {
 }
 
 #[tauri::command]
-pub fn rdp_input(state: State<'_, Sessions>, id: String, events: Vec<Input>) -> Result<(), String> {
+pub async fn rdp_input(
+    state: State<'_, Sessions>,
+    id: String,
+    events: Vec<Input>,
+) -> Result<(), String> {
+    dispatch(&state, &id, events).await
+}
+
+async fn dispatch(state: &Sessions, id: &str, events: Vec<Input>) -> Result<(), String> {
     if !valid_batch(&events) {
         return Err(ui_text("Invalid RDP input.", "Ungültige RDP-Eingabe.").into());
     }
-    let sessions = state.0.lock();
-    let handle = sessions.get(&id).ok_or_else(|| Failure::closed().message)?;
-    handle.input.try_send(events).map_err(|_| {
+    let unavailable = || {
         ui_text(
             "RDP input queue unavailable.",
             "RDP-Eingabe momentan nicht verfügbar.",
         )
-        .into()
-    })
+        .to_owned()
+    };
+    let confirmed = {
+        let sessions = state.0.lock();
+        let handle = sessions.get(id).ok_or_else(|| Failure::closed().message)?;
+        if let [Input::Tool {
+            epoch,
+            action: tools::Action::Clear,
+        }] = events.as_slice()
+        {
+            let (ack, confirmed) = oneshot::channel();
+            handle
+                .revoke
+                .try_send((epoch.clone(), ack))
+                .map_err(|_| unavailable())?;
+            confirmed
+        } else {
+            return handle.input.try_send(events).map_err(|_| unavailable());
+        }
+    };
+    // A successful IPC reply means the desktop task has actually dropped the
+    // grant. A dropped session or stalled transport must not report success.
+    tokio::time::timeout(Duration::from_secs(3), confirmed)
+        .await
+        .map_err(|_| unavailable())?
+        .map_err(|_| unavailable())
 }

@@ -1,4 +1,4 @@
-# Alpine Ty 0.5.0 im Alltag
+# Alpine Ty 0.6.0 im Alltag
 
 ## Sprache wählen
 
@@ -20,6 +20,8 @@ Mit **⌘⇧H** auf dem Mac oder **Strg+Umschalt+H** auf Windows öffnest du die
 | Aktiven Tab duplizieren | ⌘⇧U | Strg+Umschalt+U |
 | Geteilte Ansicht anordnen | ⌘⇧S | Strg+Umschalt+S |
 | SFTP-Browser ein- oder ausblenden | ⌘⇧E | Strg+Umschalt+E |
+| Makros öffnen | ⌘⇧Y | Strg+Umschalt+Y |
+| Makro im aktiven Terminal aufnehmen | ⌘⇧G | Strg+Umschalt+G |
 | Snippet einfügen | ⌘⇧O | Strg+Umschalt+O |
 | Mehrere Terminals für eine Eingabe auswählen | ⌘⇧M | Strg+Umschalt+M |
 | Tresor sperren | ⌘⇧X | Strg+Umschalt+X |
@@ -33,7 +35,7 @@ Im Windows-Terminal ergänzt du bei einfachen Strg-Kürzeln die Umschalttaste. S
 - Die **Übersicht** zeigt bis zu acht Einträge. Klicke zum Sortieren auf **Name**, **Protokoll** oder **Ordner**. Mit **Alle anzeigen** öffnest du die vollständige Liste.
 - Mit **⌘N** legst du Profile an. Ordner wie `Produktion/Zürich` bilden eine Hierarchie. Die Suche **⌘K** findet Namen, Zieladressen, Ordner, Tags und Befehle. Sterne fügen Profile zum Schnellzugriff hinzu.
 - **Importieren** liest MobaXterm-Lesezeichen aus .mxtsessions, .moba und .ini, PuTTY-Sitzungen aus .reg sowie einfache, explizite Host-Einträge aus einer OpenSSH-Konfiguration. Wähle die gewünschten Profile in der Vorschau. Die Vorschau zeigt erkannte MobaXterm-Optionen, die Alpine Ty auslässt. Dazu zählen Gateways, Proxys, TLS-Tunnel, Startbefehle und Schlüsselpfade. Einträge mit Warnung musst du einzeln auswählen. Nicht unterstützte Protokolle sind gesperrt. Kennwörter, automatisierte Anmeldeskripte und externe Include-Dateien werden nicht übernommen.
-- Prüfe die ursprüngliche Route auch bei Einträgen ohne Warnung. Ein aus MobaXterm importiertes Profil spricht den Zielhost direkt an. Richte einen vorgeschriebenen SSH Jump Host vor der ersten Verbindung von Hand ein. Lass Einträge abgewählt, wenn du die benötigte Route nicht nachbilden kannst. [Vergleich und Umstieg](Migration.md)
+- Prüfe die ursprüngliche Route auch bei Einträgen ohne Warnung. Ein aus MobaXterm importiertes Profil spricht den Zielhost direkt an. Richte alle erforderlichen SSH Jump Hosts vor der ersten Verbindung von Hand ein. Lass Einträge abgewählt, wenn du die benötigte Route nicht nachbilden kannst. [Vergleich und Umstieg](Migration.md)
 - Unter **Sitzungen → Exportieren** erstellst du eine JSON-Sicherung ohne Tresorverweise und ohne automatische Wiederverbindung. Der Import fügt neue Profile mit eigenen IDs hinzu. Exakte Duplikate werden übersprungen.
 - Im **Tresor** kannst du Passwörter hinterlegen, Schlüssel aus OpenSSH-, PEM- oder PPK-Dateien übernehmen und Ed25519-Schlüssel erzeugen. Im Profil wählst du danach die Anmeldeart „Tresor“. Einmalig eingegebene Passwörter und der Pfad einer separat gewählten privaten Schlüsseldatei werden nicht im Profil gespeichert. Die interaktive Anmeldung verarbeitet mehrere Serverabfragen. Eine kombinierte Anmeldung mit Schlüssel und anschließender zweiter Methode fehlt.
 - Der Kreis im Terminal startet eine Ausgabeaufnahme. Das Stoppsymbol öffnet den Speicherdialog. Unter **Aufnahmen** kannst du lokale .cast-Dateien abspielen. Sichtbare Ausgaben können sensible Inhalte enthalten. Nicht gespeicherte Aufnahmen gehen beim Beenden verloren.
@@ -50,10 +52,13 @@ Im Windows-Terminal ergänzt du bei einfachen Strg-Kürzeln die Umschalttaste. S
 Klicke im SSH-Tab auf das Ordnersymbol **SFTP-Dateien** oder starte eine eigene SFTP-Sitzung. Unter **Einstellungen → Sitzungen und Sicherheit** legst du fest, ob sich der Browser bei SSH automatisch öffnet. Mit **Dateien filtern** grenzt du die Liste im aktuellen Ordner ein.
 
 1. **Hochladen** öffnet die Dateiauswahl. Du kannst mehrere Dateien auswählen oder sie vom Desktop in den SFTP-Bereich ziehen. Prüfe beim Ablegen den Server, den Zielordner und die Dateinamen und bestätige den Upload.
-2. Klicke zum Herunterladen auf einen Dateinamen. Für mehrere Dateien setzt du die Häkchen, klickst auf **Auswahl herunterladen** und wählst einen lokalen Zielordner.
-3. Unter **Übertragungen** siehst du Fortschritt und Fehler pro Datei. Du kannst einzelne Übertragungen oder die ganze Warteschlange abbrechen. Bei Namenskonflikten bleibt die vorhandene Datei erhalten und Alpine Ty fährt mit der nächsten fort.
+2. Für einen ganzen Ordner wählst du **Ordner hochladen** oder **Ordner herunterladen**. Ziehen und Ablegen funktioniert für Dateien. Für Ordner verwendest du die Ordnerauswahl.
+3. Beim Klick auf einen Dateinamen öffnet sich die Auswahl des lokalen Zielordners. Für eine gemischte Auswahl markierst du Dateien und Ordner und klickst auf **Auswahl herunterladen**. Prüfe die angezeigten Namen und den Zielort. Ein Ordner enthält auch versteckte Dateien und leere Unterordner.
+4. Unter **Übertragungen** kannst du den Fortschritt verfolgen und einzelne Einträge oder die ganze Warteschlange abbrechen. Ein vorhandener Zielordner bleibt unverändert. Alpine Ty führt Ordner nicht zusammen.
 
-Ganze Ordner lassen sich nicht übertragen. Nach einem Abbruch musst du die betroffenen Dateien erneut auswählen. Für Downloads muss das lokale Dateisystem Hardlinks unterstützen.
+Pro Ordner gelten maximal 10 000 Einträge, 64 Ebenen, 4096 UTF-8-Bytes pro relativem Pfad und 1 TiB. Links, Sonderdateien oder ungültige Namen stoppen den betroffenen Ordner. Rechte, Zeitstempel und Zugriffslisten werden nicht übernommen. Für einzelne Dateidownloads muss das lokale Dateisystem Hardlinks unterstützen.
+
+Ein abgebrochener Upload kann auf dem Server bereits Dateien und einen unvollständigen Ordner hinterlassen. Bei einem Download kann zum Schutz fremder Änderungen ein temporärer Ordner `.alpty-….part` zurückbleiben. Prüfe beide Seiten und wähle für einen neuen Versuch ein freies Ziel. Es gibt keine automatische Fortsetzung.
 
 Meldet die Shell ihr Arbeitsverzeichnis über OSC 7, springst du über das Terminalsymbol einmalig dorthin. Mit dem Kettensymbol **Terminalordner folgen** kannst du den Browser bei jedem Verzeichniswechsel automatisch aktualisieren lassen. Diese Funktion ist standardmäßig ausgeschaltet. Sobald du selbst zu einem Ordner navigierst, endet die Synchronisierung. Der Browser bleibt auf dem verbundenen Server.
 
@@ -72,9 +77,23 @@ Zum Ersetzen muss der Server atomisches Umbenennen unterstützen. Alpine Ty prü
 - Über das Funksymbol **An mehrere Terminals senden** wählst du die Ziele für eine Eingabe. Gib den Text ein und aktiviere bei Bedarf **Mit Eingabetaste ausführen**. Wähle **Eingabe prüfen**, kontrolliere die Zieladressen und bestätige die Sendung. Bei einem Fehler können einzelne Terminals den Text bereits erhalten haben. Prüfe das vor einem erneuten Versuch.
 - Aktiviere unter **Einstellungen → Hervorhebungen im Terminal** die Option **Schlüsselwörter hervorheben**. Trage bei **Fehler**, **Warnungen** und **Erfolge** Wörter oder Wortgruppen durch Kommas getrennt ein. Die Suche ignoriert Groß- und Kleinschreibung. Sie markiert Treffer im sichtbaren Bereich des normalen Terminalbildschirms.
 
-## SSH Jump Host und Tunnel
+## Makros aufnehmen und importieren
 
-Aktiviere für SSH, SFTP oder X11 bei Bedarf **SSH Jump Host verwenden**. Alpine Ty unterstützt einen Zwischenserver. Gib dessen Adresse, Port und Benutzernamen ein und wähle für ihn ein eigenes Passwort, den SSH-Agenten oder einen Tresoreintrag. Prüfe die Fingerabdrücke von Zwischenserver und Ziel getrennt.
+[Zwei Beispielmakros herunterladen](https://github.com/hackit90/alpty/releases/download/v0.6.0/Alpine-Ty-0.6.0-macros.json)
+
+1. Öffne das gewünschte Terminal. Wähle **Makros**, kontrolliere die Auswahl unter **Terminal** und klicke auf **Makro aufnehmen**. Mit **⌘⇧G** bzw. **Strg+Umschalt+G** startest du direkt im aktiven Terminal.
+2. Gib im Feld **Makrobefehl** eine Zeile ein. **Senden und aufnehmen** sendet sie sofort mit Enter an das Terminal. Nur Eingaben über dieses Feld werden aufgenommen. Verwende **Pause** für Eingaben direkt im Terminal. Gib im Makrofeld keine Zugangsdaten ein.
+3. Mit **Aufnahme beenden** öffnest du den Entwurf. Prüfe Text, Reihenfolge, Enter und Pausen in Millisekunden. Vergib einen Namen und wähle **Makro speichern**. Über **Neues Makro** kannst du Schritte auch ohne Ausführung anlegen.
+4. Über **Makros importieren** oder durch Ablegen einer Datei im Bereich **Makros** lädst du eine Alpine-Ty-JSON-Datei oder eine MobaXterm-Datei mit der Endung `.mxtmacros` oder `.ini`. Aus `[Macros]` wird eine Teilmenge mit druckbaren Zeichen, Enter und Wartezeiten unterstützt. Klappe die Einträge auf und prüfe alle Schritte. **Auswahl importieren** speichert die Auswahl ohne Ausführung. [Formate und Beispiele](Macros.md)
+5. Prüfe vor **Starten** das Zielterminal. Mit **Jeden Schritt bestätigen** sendest du die Schritte einzeln ohne Wartezeiten. **Zeitgesteuert starten** beachtet die Pausen, wartet aber nicht auf eine Eingabeaufforderung. Mit **Esc** stoppst du weitere Schritte. Ein Wechsel des Tabs oder Fensters und ein Verbindungsabbruch stoppen die Wiedergabe ebenfalls. Bereits gesendete Befehle können weiterlaufen.
+
+Unter **Aufnahmen** spielst du eine aufgezeichnete Terminalausgabe ab. Ein Makro dagegen sendet echte Eingaben. Die Makrobibliothek und exportierte JSON-Dateien liegen außerhalb des verschlüsselten Tresors.
+
+## SSH Jump Hosts und Tunnel
+
+Aktiviere in SSH-, SFTP- oder X11-Profilen **SSH Jump Host verwenden**. Trage als erste Station den Server ein, den du von diesem Computer aus erreichst. Über **Jump Host hinzufügen** richtest du weitere Stationen ein, insgesamt höchstens fünf. Die Pfeile ändern die Reihenfolge. Wähle für jede Station Adresse, Port, Benutzernamen und die Anmeldung per Passwort, SSH-Agent oder Tresor. Prüfe den Fingerabdruck jeder Station und des Zielservers getrennt.
+
+Ältere Profile mit einem Jump Host bleiben verwendbar. Die JSON-Sicherung von Alpine Ty behält die Route. Prüfe nach dem Import die Anmeldung an jeder Station erneut. Die Sicherung enthält keine Passwörter oder Tresorverweise.
 
 Wähle unter **SSH-Tunnel → Neuer Tunnel** eine offene SSH-, SFTP- oder X11-Verbindung und die gewünschte Weiterleitung.
 
@@ -90,8 +109,19 @@ Alle Tunnel enden mit der Verbindung. Richte sie nach einem Verbindungsabbruch e
 
 **RDP** und **VNC** öffnen sich in einem Tab. Über **Im externen Client öffnen** kannst du eine installierte Anwendung verwenden.
 
-- **RDP** benötigt TLS und Authentifizierung auf Netzwerkebene (NLA) mit NTLM. Gib deinen Benutzernamen oder `DOMAIN\user` und dein Passwort ein. Bei einem nicht vertrauenswürdigen Zertifikat vergleichst du den SHA-256-Fingerabdruck mit der Angabe der Administration. Wähle **Einmal vertrauen** nur bei Übereinstimmung. Der integrierte Client unterstützt weder RD Gateway noch reine Kerberos-Anmeldung, Audio, Zwischenablage oder Laufwerksumleitung.
-- **VNC** überträgt den Desktop im klassischen Verfahren unverschlüsselt. Läuft VNC auf dem SSH-Server an Port `5900`, richte etwa eine lokale Weiterleitung von `127.0.0.1:15900` an `localhost:5900` ein. Wähle sie im VNC-Dialog unter **Aktiven SSH-Tunnel verwenden**. Bestätige jede direkte Verbindung, auch über Loopback. Profile speichern nur die Adresse. Wähle den aktiven Tunnel beim nächsten Verbinden erneut aus. Verbinde dich nach einem Abbruch manuell neu.
+### RDP
+
+RDP benötigt TLS und Authentifizierung auf Netzwerkebene (NLA) mit NTLM. Gib deinen Benutzernamen oder `DOMAIN\user` und dein Passwort ein. Bei einem nicht vertrauenswürdigen Zertifikat vergleichst du den SHA-256-Fingerabdruck mit der Angabe der Administration. Wähle **Einmal vertrauen** nur bei Übereinstimmung. Unter **Remote-Tastaturlayout** wählst du pro Verbindung die Servervorgabe, Deutsch oder Französisch für die Schweiz, Deutsch für Deutschland oder Englisch für die USA oder Großbritannien.
+
+- **Tastenkürzel senden** übermittelt Kombinationen wie Strg+Alt+Entf an den Remote-Desktop.
+- Über **Remote-Auflösung** kannst du mit **Aktuelle Fenstergröße** oder einer festen Auflösung und **Desktop-Skalierung** die Größe auf dem Server anfordern. Wähle **Auflösung übernehmen**. Das erfordert den Display-Control-Kanal. **An Fenster anpassen** skaliert nur die lokale Ansicht.
+- **RDP-Zwischenablage** setzt die Freigabe durch den Server voraus. Kopiere den Text auf dem Remote-Desktop, wähle **Text abrufen**, prüfe die Vorschau und klicke auf **Text kopieren**. Für die Gegenrichtung gibst du Unicode-Text bis 64 KiB ein und wählst **Text freigeben**. Der Server kann den Text innerhalb von 60 Sekunden einmal abrufen. Der Abruf kann unmittelbar nach der Freigabe erfolgen. Mit **Widerrufen** ziehst du eine noch ungenutzte Freigabe zurück. Eine automatische Synchronisierung findet nicht statt.
+
+Im Modus **Nur ansehen** sind diese Werkzeuge deaktiviert. Der Server kann Funktionen einschränken. Der integrierte Client unterstützt weder RD Gateway noch reine Kerberos-Anmeldung, Audio, Laufwerksumleitung oder den Austausch von Bildern und Dateien über die Zwischenablage.
+
+### VNC
+
+VNC überträgt den Desktop im klassischen Verfahren unverschlüsselt. Läuft VNC auf dem SSH-Server an Port `5900`, richte etwa eine lokale Weiterleitung von `127.0.0.1:15900` an `localhost:5900` ein. Wähle sie im VNC-Dialog unter **Aktiven SSH-Tunnel verwenden**. Bestätige jede direkte Verbindung, auch über Loopback. Profile speichern nur die Adresse. Wähle den aktiven Tunnel beim nächsten Verbinden erneut aus. Verbinde dich nach einem Abbruch manuell neu.
 
 Über **VNC-Zwischenablage** sendest und kopierst du Text von Hand. Deine lokale Zwischenablage wird nie automatisch synchronisiert. Pro Nachricht sind 16 KiB möglich, beim Senden nur Latin-1. Im Ansichtsmodus ist der Austausch deaktiviert. Bei direkter Verbindung kann auch der Text unverschlüsselt übertragen werden.
 
@@ -99,7 +129,7 @@ Alle Tunnel enden mit der Verbindung. Richte sie nach einem Verbindungsabbruch e
 
 Aktiviere **Automatisch neu verbinden** im Verbindungsdialog. Nach einem Verbindungsabbruch wartet Alpine Ty vor den drei Versuchen jeweils 2, 4 und 8 Sekunden. Bei Anmeldefehlern oder geänderter Serveridentität stoppt Alpine Ty.
 
-- Für SSH, SFTP und X11 brauchst du am Ziel und gegebenenfalls am Jump Host einen SSH-Agenten oder einen entsperrten Tresor ohne zusätzliche Passphrase. Die neue Sitzung wiederholt keine Befehle.
+- Für SSH, SFTP und X11 brauchst du am Ziel und an jedem Jump Host einen SSH-Agenten oder einen entsperrten Tresor ohne zusätzliche Passphrase. Die neue Sitzung wiederholt keine Befehle.
 - Bei integriertem RDP bleibt mit dieser Option das Passwort bis zum Sitzungsende im Arbeitsspeicher von Alpine Ty. Die automatische Verbindung setzt exakt dasselbe Serverzertifikat voraus.
 
 ## Farbschema wechseln
@@ -110,15 +140,15 @@ Unter **Einstellungen → Farbschema** siehst du eine Vorschau aller sieben Vari
 
 ## Logo in der Kopfleiste
 
-Unter **Einstellungen → Logo in der Kopfleiste** kannst du zwischen **Original** und fünf neuen Motiven wählen. [Die fünf Logos für 0.5.0 als ZIP herunterladen](https://github.com/hackit90/alpty/releases/download/v0.5.0/Alpine-Ty-0.5.0-logos.zip).
+**Ascent** ist das App-Symbol und das Standardlogo in der Kopfleiste. Unter **Einstellungen → Logo in der Kopfleiste** kannst du auch **Original** oder ein anderes Motiv wählen. Das App-Symbol bleibt dabei unverändert. [Die fünf Logos für 0.6.0 als ZIP herunterladen](https://github.com/hackit90/alpty/releases/download/v0.6.0/Alpine-Ty-0.6.0-logos.zip).
 
 ![Die fünf Motive Ascent, Glacier, Signal, Dusk und Traverse](images/marks.png)
 
 ## Daten und Datenschutz
 
-Alpine Ty speichert den Tresor, Sitzungen, Snippets und bekannte SSH-Hosts im Datenordner mit der Kennung `io.github.hackit90.alpty`. Auf macOS liegt er unter `~/Library/Application Support/io.github.hackit90.alpty/`, auf Windows unter `%APPDATA%\io.github.hackit90.alpty\`. Favoriten, Einstellungen und der abschaltbare Verlauf befinden sich im lokalen WebView-Speicher.
+Alpine Ty speichert den Tresor, Sitzungen, Snippets, Makros und bekannte SSH-Hosts im Datenordner mit der Kennung `io.github.hackit90.alpty`. Auf macOS liegt er unter `~/Library/Application Support/io.github.hackit90.alpty/`, auf Windows unter `%APPDATA%\io.github.hackit90.alpty\`. Favoriten, Einstellungen und der abschaltbare Verlauf befinden sich im lokalen WebView-Speicher.
 
-Der Tresor verwendet Argon2id und AES-256-GCM. Ohne das Master-Passwort gibt es keine Wiederherstellung. Die anderen Dateien sind nicht verschlüsselt. Lege keine Passwörter in Snippets ab. Die automatische Sperre ist konfigurierbar.
+Der Tresor verwendet Argon2id und AES-256-GCM. Ohne das Master-Passwort gibt es keine Wiederherstellung. Die anderen Dateien sind nicht verschlüsselt. Lege keine Passwörter in Snippets oder Makros ab. Die automatische Sperre ist konfigurierbar.
 
 Die öffentliche Ausgabe von Alpine Ty verwendet einen eigenen Datenordner. Wer die frühere Entwicklungsversion OpenRemote Workstation verwendet hat, kann dort über **Sitzungen → Exportieren** eine JSON-Sicherung erstellen und sie in Alpine Ty importieren. Tresorverweise werden bewusst ausgelassen. Der bisherige Datenordner bleibt erhalten.
 
