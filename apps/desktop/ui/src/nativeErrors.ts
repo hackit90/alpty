@@ -119,8 +119,8 @@ const messages = new Map<string, string>([
   ['Ungültiger Hostname', 'Invalid hostname'],
   ['Ungültiger Benutzername', 'Invalid username'],
   [
-    'Kein X11-Display. Bitte XQuartz installieren, anmelden und Alpty neu starten.',
-    'No X11 display. Install XQuartz, sign in again and restart Alpty.',
+    'Kein X11-Display. Bitte XQuartz installieren, anmelden und Alpine Ty neu starten.',
+    'No X11 display. Install XQuartz, sign in again and restart Alpine Ty.',
   ],
   [
     'Kein X11-Display. Bitte X-Server starten und DISPLAY setzen.',
@@ -214,7 +214,7 @@ export function nativeError(message: unknown): unknown {
   if (typeof message !== 'string' || language() === 'de') return message
   const prefix = message.match(/^(?:(?:Error|SFTP|SSH|Task error): )+/)?.[0] ?? ''
   const text = message.slice(prefix.length)
-  // A failed handshake may carry another Alpty error from host verification.
+  // A failed handshake may carry another Alpine Ty error from host verification.
   const connection = 'SSH-Verbindung fehlgeschlagen: '
   if (text.startsWith(connection))
     return prefix + 'SSH connection failed: ' + translate(text.slice(connection.length))

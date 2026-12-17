@@ -1,6 +1,14 @@
-# Packaging Alpty
+# Packaging Alpine Ty
 
 Run `npm ci` in `apps/desktop` first. The npm, Rust and Tauri versions must match before tagging. Release builds contain a copy of the license and the third-party notices.
+
+## Upgrading from Alpty
+
+Version 0.4.0 changes the display name to **Alpine Ty**. The executable remains `alpty` and the app still reads its data from `io.github.hackit90.alpty`. Keep the `Alpty-` prefix on release downloads.
+
+- **Homebrew** users can run `brew upgrade --cask hackit90/alpty/alpty`. The existing cask installs `Alpine Ty.app`.
+- **Manual macOS installs** leave two bundles in Applications. Quit Alpty, install `Alpine Ty.app`, then remove the old `Alpty.app` bundle.
+- **Windows** users should quit Alpty and uninstall it once before installing Alpine Ty. Leave **Delete the application data** unchecked to keep sessions, settings and the vault. NSIS looks up installations by product name, so the new installer cannot detect the old entry. The pinned WiX upgrade code applies only to MSI builds.
 
 ## Universal macOS disk image
 

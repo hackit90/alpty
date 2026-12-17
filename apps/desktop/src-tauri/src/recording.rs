@@ -87,7 +87,7 @@ pub async fn recording_save(content: String) -> Result<bool, String> {
             "Terminalaufnahme speichern",
         ))
         .add_filter("Asciicast v2", &["cast"])
-        .set_file_name("Alpty.cast")
+        .set_file_name("Alpine Ty.cast")
         .save_file()
         .await
     else {

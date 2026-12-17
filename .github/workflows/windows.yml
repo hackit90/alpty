@@ -38,9 +38,8 @@ jobs:
           package = json.loads(Path("package.json").read_text(encoding="utf-8"))
           cargo = tomllib.loads(Path("src-tauri/Cargo.toml").read_text(encoding="utf-8"))
           version = config["version"]
-          name = config["productName"]
-          if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
-              raise SystemExit("Unsafe product name for release assets")
+          if config["productName"] != "Alpine Ty":
+              raise SystemExit("Unexpected product name")
           if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
               raise SystemExit("Expected a stable X.Y.Z version")
           if package["version"] != version or cargo["package"]["version"] != version:
@@ -48,7 +47,7 @@ jobs:
           if os.environ["GITHUB_REF"] != f"refs/tags/v{version}":
               raise SystemExit("Release tag does not match package versions")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              print(f"filename={name}-{version}-windows-x64-setup.exe", file=output)
+              print(f"filename=Alpty-{version}-windows-x64-setup.exe", file=output)
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -97,8 +96,7 @@ jobs:
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$FILENAME" =~ ^[A-Za-z][A-Za-z0-9_-]*-[0-9]+\.[0-9]+\.[0-9]+-windows-x64-setup\.exe$ ]]
-          [[ "$FILENAME" == *"-${tag#v}-windows-x64-setup.exe" ]]
+          [[ "$FILENAME" == "Alpty-${tag#v}-windows-x64-setup.exe" ]]
           test -s "$FILENAME"
           sha256sum "$FILENAME" > "$FILENAME.sha256"
           if names=$(gh release view "$tag" --json assets --jq '.assets[].name'); then

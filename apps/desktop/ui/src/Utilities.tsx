@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { t } from './i18n'
+import { commands, shortcuts, keyLabel } from './shortcuts'
 import { tabTitle } from './profiles'
 import {
   Braces,
@@ -13,7 +14,7 @@ import {
   Trash2,
   type LucideIcon,
 } from 'lucide-react'
-import { Modal, PageHead, IconBtn, Empty, mod, Notice, useTask } from './common'
+import { Modal, PageHead, IconBtn, Empty, mac, Notice, useTask } from './common'
 import { LanguagePicker, ThemePicker } from './ThemePicker'
 import * as api from './api'
 
@@ -330,31 +331,80 @@ export function Settings({
     </div>
   )
 }
-export function Shortcuts({ close }: { close: () => void }) {
+export function Shortcuts({ close, inShell }: { close: () => void; inShell: boolean }) {
+  const [query, setQuery] = useState('')
+  const [terminal, setTerminal] = useState(inShell)
+  const groups = [
+    ['app', t('Application', 'Anwendung')],
+    ['workspace', t('Tabs and panes', 'Tabs und Bereiche')],
+    ['terminal', t('Terminal', 'Terminal')],
+  ] as const
+  const normalize = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/⌘|command/g, 'cmd')
+      .replace(/⌃|control|strg/g, 'ctrl')
+      .replace(/⇧|umschalt/g, 'shift')
+      .replace(/−/g, '-')
+      .replace(/\+(?=.)|\s/g, '')
+  const q = normalize(query)
+  const list = commands.filter((id) =>
+    normalize(shortcuts[id].label() + ' ' + keyLabel(id, terminal)).includes(q),
+  )
   return (
-    <Modal title={t('Keyboard shortcuts', 'Tastenkürzel')} icon={Keyboard} close={close}>
-      <div className="shortcuts">
-        {Object.entries({
-          K: t('Command palette', 'Befehlspalette'),
-          L: t('Quick connect', 'Schnellverbindung'),
-          N: t('New session', 'Neue Sitzung'),
-          T: t('Local terminal', 'Lokales Terminal'),
-          B: t('Toggle sidebar', 'Seitenleiste umschalten'),
-          F: t('Find in terminal', 'Im Terminal suchen'),
-          D: t('Split terminal', 'Terminal teilen'),
-          W: t('Close active tab', 'Aktiven Tab schließen'),
-          ',': t('Settings', 'Einstellungen'),
-          '1–9': t('Switch to tab', 'Zum Tab wechseln'),
-          '+ / −': t('Increase or decrease font size', 'Schrift vergrößern oder verkleinern'),
-        }).map(([k, v]) => (
-          <div key={k}>
-            <span>{v}</span>
-            <kbd>
-              {mod}
-              {k}
-            </kbd>
-          </div>
-        ))}
+    <Modal title={t('Keyboard shortcuts', 'Tastenkürzel')} icon={Keyboard} close={close} wide>
+      <div className="key-guide">
+        <div className="searchfield">
+          <Search />
+          <input
+            type="search"
+            aria-label={t('Filter shortcuts', 'Tastenkürzel filtern')}
+            placeholder={t('Search by action or shortcut', 'Nach Aktion oder Tastenkürzel suchen')}
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                e.preventDefault()
+                close()
+              }
+            }}
+          />
+        </div>
+        {!mac && (
+          <label className="check">
+            <input type="checkbox" checked={terminal} onChange={(e) => setTerminal(e.target.checked)} />
+            {t('Show shortcuts while typing in a terminal', 'Tastenkürzel für die Terminaleingabe anzeigen')}
+          </label>
+        )}
+        <div className="key-scroll" tabIndex={0} key={query}>
+          {groups.map(([group, label]) => {
+            const items = list.filter((id) => shortcuts[id].group === group)
+            return items.length ? (
+              <section key={group}>
+                <h3>{label}</h3>
+                {items.map((id) => (
+                  <div key={id} className="key-row">
+                    <span>{shortcuts[id].label()}</span>
+                    <kbd>{keyLabel(id, terminal)}</kbd>
+                  </div>
+                ))}
+              </section>
+            ) : null
+          })}
+          {!list.length && <p role="status">{t('No matches', 'Keine Treffer')}</p>}
+        </div>
+        <small>
+          {mac
+            ? t(
+                'Use ⌘ for Command, ⇧ for Shift and ⌃ for Control. Remote desktops receive their own keystrokes.',
+                '⌘ steht für Command, ⇧ für Umschalt und ⌃ für Control. Remote-Desktops erhalten ihre eigenen Tasteneingaben.',
+              )
+            : t(
+                'In a shell, use Ctrl+Shift for app commands. Ctrl+Tab still switches tabs. Remote desktops receive their own keystrokes.',
+                'Verwende in der Shell Strg+Umschalt für App-Befehle. Strg+Tab wechselt weiterhin die Tabs. Remote-Desktops erhalten eigene Tasteneingaben.',
+              )}
+        </small>
       </div>
     </Modal>
   )
@@ -378,7 +428,11 @@ export function Palette({ choices, close }: { choices: Choice[]; close: () => vo
       <div className="stack">
         <input
           type="text"
-          role="searchbox"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-controls="palette-results"
+          aria-expanded={!!results.length}
+          aria-activedescendant={results.length ? 'choice-' + Math.min(index, results.length - 1) : undefined}
           aria-label={t('Search sessions and commands', 'Sitzungen und Befehle suchen')}
           autoFocus
           placeholder={t('Search…', 'Suchen …')}
@@ -388,25 +442,43 @@ export function Palette({ choices, close }: { choices: Choice[]; close: () => vo
             select(0)
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
             if (e.key === 'Escape') {
               e.preventDefault()
               close()
               return
             }
             if (!results.length) return
-            if (e.key === 'Enter') choose(results[index] || results[0])
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              choose(results[index] || results[0])
+            }
             if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
               e.preventDefault()
               select((index + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length)
             }
           }}
         />
-        <div className="choices">
+        <div className="choices" role="listbox" id="palette-results" aria-label={t('Results', 'Ergebnisse')}>
           {results.map(({ name, hint, icon: I }, i) => (
-            <button key={i} className={i === index ? 'chosen' : ''} onClick={() => choose(results[i])}>
+            <button
+              type="button"
+              role="option"
+              id={'choice-' + i}
+              aria-selected={i === index}
+              tabIndex={-1}
+              key={i}
+              className={i === index ? 'chosen' : ''}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(results[i])}
+            >
               <I size={17} />
               <span className="truncate">{name}</span>
-              <small className="truncate">{hint}</small>
+              {hint && /^(⌘|⌃|Ctrl\+)/.test(hint) ? (
+                <kbd>{hint}</kbd>
+              ) : (
+                <small className="truncate">{hint}</small>
+              )}
             </button>
           ))}
           {!results.length && <p>{t('No matches', 'Keine Treffer')}</p>}

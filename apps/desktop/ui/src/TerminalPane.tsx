@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import * as api from './api'
-import { Busy, IconBtn, Modal, Notice } from './common'
+import { Busy, IconBtn, Modal, Notice, mac } from './common'
 import { t } from './i18n'
 import { address, names, remoteDirectory } from './profiles'
 import { terminalTheme } from './themes'
@@ -31,6 +31,7 @@ import XServer, { type XServerHandle, type XEvent } from './XServer'
 export type PaneHandle = {
   hasRecording: () => boolean
   paste: (s: string) => void
+  toggleFiles: () => void
   find: () => void
   focus: () => void
   write: (data: string) => Promise<void>
@@ -119,14 +120,35 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const write = useRef<(text: string) => Promise<void>>(async () => {
     throw Error(t('Session closed', 'Sitzung geschlossen'))
   })
+  const root = useRef<HTMLElement>(null)
+  const searchField = useRef<HTMLInputElement>(null)
+  function focusPane() {
+    if (!current.current.active || document.querySelector('dialog[open]')) return
+    const panel = root.current?.querySelector<HTMLElement>('.connecting')
+    if (panel) {
+      panel.querySelector<HTMLElement>('input,button')?.focus()
+      return
+    }
+    if (searchField.current) searchField.current.focus()
+    else if (filesOnly) root.current?.querySelector<HTMLElement>('.filebar input')?.focus()
+    else term.current?.focus()
+  }
   useImperativeHandle(ref, () => ({
     hasRecording: () => !!recording.current,
     paste: (text) => {
       term.current?.paste(text)
       term.current?.focus()
     },
-    find: () => !filesOnly && setFinding(true),
-    focus: () => term.current?.focus(),
+    toggleFiles: () => setFiles((open) => !open),
+    find: () => {
+      if (filesOnly || pending.current || hostKey) return
+      setFinding(true)
+      requestAnimationFrame(() => {
+        focusPane()
+        searchField.current?.select()
+      })
+    },
+    focus: focusPane,
     write: (text) => write.current(text),
   }))
 
@@ -303,7 +325,12 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       })
       xterm.onResize(resize)
       xterm.attachCustomKeyEventHandler((e) => {
-        if (e.type === 'keydown' && (e.metaKey || (e.ctrlKey && e.shiftKey))) {
+        if (
+          e.type === 'keydown' &&
+          !e.altKey &&
+          !e.isComposing &&
+          (mac ? e.metaKey : e.ctrlKey && e.shiftKey)
+        ) {
           const k = e.key.toLowerCase()
           if (k === 'c' && xterm.hasSelection()) {
             navigator.clipboard
@@ -311,7 +338,6 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
               .catch(() => notify(t('Could not copy the selection.', 'Kopieren fehlgeschlagen.')))
             return false
           }
-          if (['f', 'k', 't', 'w', 'n', 'd', 'b'].includes(k)) return false
         }
         return true
       })
@@ -458,8 +484,8 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     if (visible) fit.current?.fit()
   }, [prefs.font, prefs.fontSize, prefs.scrollback, prefs.cursor, visible])
   useEffect(() => {
-    if (active && !finding) term.current?.focus()
-  }, [active, finding, tab.state])
+    if (active) focusPane()
+  }, [active, finding, tab.state, hostKey, challenge])
   const find = (text: string, back = false) => {
     setQuery(text)
     if (!text) {
@@ -471,6 +497,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   }
   return (
     <section
+      ref={root}
       className={'pane ' + (active ? 'focused' : '')}
       onMouseDown={activate}
       onFocus={activate}
@@ -540,12 +567,14 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             {finding && (
               <div className="find">
                 <input
+                  ref={searchField}
                   aria-label={t('Find in terminal', 'Terminal durchsuchen')}
                   autoFocus
                   value={query}
                   placeholder={t('Find', 'Suchen')}
                   onChange={(e) => find(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
                     if (e.key === 'Enter') find(query, e.shiftKey)
                     if (e.key === 'Escape') setFinding(false)
                   }}

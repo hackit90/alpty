@@ -1,13 +1,13 @@
 cask "alpty" do
-  version "0.3.0"
-  sha256 "33a6b38e62c8569c7efc6ebd85af6f90679515f38932ffb6b71ae0d52e9793e5"
+  version "0.4.0"
+  sha256 "1277e54428d6f8dd6194663b4f99cf558a8d1df18198052c1711afea2619b6f0"
 
   url "https://github.com/hackit90/alpty/releases/download/v#{version}/Alpty-#{version}-macos-universal.dmg"
-  name "Alpty"
+  name "Alpine Ty"
   desc "Terminal and remote desktop client with SSH, SFTP, RDP, VNC and X11"
   homepage "https://github.com/hackit90/alpty"
 
   depends_on macos: :ventura
 
-  app "Alpty.app"
+  app "Alpine Ty.app"
 end

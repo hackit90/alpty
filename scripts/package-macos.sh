@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 root=$PWD
 cd apps/desktop
 version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+product=$(node -p 'require("./src-tauri/tauri.conf.json").productName')
 [ "$version" = "$(node -p 'require("./package.json").version')" ]
 [ "$(wc -c < src-tauri/THIRD-PARTY-RUST.txt)" -gt 10000 ] || { echo "Missing Rust license notices." >&2; exit 1; }
 # Strip machine-specific source paths from panic messages.
@@ -22,7 +23,7 @@ case "${1:-}" in
     ;;
   *) exit 2 ;;
 esac
-app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Alpty.app
+app="src-tauri/target/universal-apple-darwin/release/bundle/macos/$product.app"
 binary="$app/Contents/MacOS/alpty"
 arches=" $(lipo -archs "$binary") "
 [[ "$arches" == *" arm64 "* && "$arches" == *" x86_64 "* ]]
@@ -38,12 +39,12 @@ codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-ditto --noextattr --noqtn "$app" "$stage/Alpty.app"
+ditto --noextattr --noqtn "$app" "$stage/$product.app"
 ln -s /Applications "$stage/Applications"
 mkdir -p "$root/release"
 cd "$root/release"
 name="Alpty-$version-macos-universal.dmg"
-hdiutil create -volname "Alpty $version" -srcfolder "$stage" -format UDZO -fs HFS+ "$name"
+hdiutil create -volname "$product $version" -srcfolder "$stage" -format UDZO -fs HFS+ "$name"
 hdiutil verify "$name"
 shasum -a 256 "$name" > "$name.sha256"
 cat "$name.sha256"

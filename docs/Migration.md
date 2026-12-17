@@ -1,9 +1,9 @@
-# Moving from MobaXterm to Alpty
+# Moving from MobaXterm to Alpine Ty
 
 ## Import a copy of your bookmarks
 
 1. Keep your existing configuration and export a copy of the sessions you want to move.
-2. In Alpty, choose **Import** and open the local `.mxtsessions`, `.moba` or `.ini` file. Review the names, folders and protocols in the preview.
+2. In Alpine Ty, choose **Import** and open the local `.mxtsessions`, `.moba` or `.ini` file. Review the names, folders and protocols in the preview.
 3. **Select all without warnings** applies only to supported entries with no detected omissions. Read the warnings for other sessions. You must check those entries individually. Unsupported protocols are skipped.
 4. Check the original route. Imported bookmarks connect directly by default. Leave entries unchecked if you cannot reproduce a required proxy, gateway or TLS tunnel.
 5. If SSH, SFTP or X11 requires one SSH gateway, edit the imported profile before connecting. Select **Use an SSH jump host**, enter its address, port and username, then choose a separate password, SSH agent or vault entry. Check the destination and its authentication method. Verify both host fingerprints independently on first use.
@@ -14,9 +14,9 @@ The parser recognizes some export layouts. Absence of a warning does not guarant
 
 ## Workflow comparison
 
-This overview compares selected workflows in the [MobaXterm feature list](https://mobaxterm.mobatek.net/features.html) and [user guide](https://mobaxterm.mobatek.net/documentation.html) with Alpty 0.3.0. Compatibility depends on your server and configuration.
+This overview compares selected workflows in the [MobaXterm feature list](https://mobaxterm.mobatek.net/features.html) and [user guide](https://mobaxterm.mobatek.net/documentation.html) with Alpine Ty 0.4.0. Compatibility depends on your server and configuration.
 
-| Workflow | Alpty 0.3.0 | What to check |
+| Workflow | Alpine Ty 0.4.0 | What to check |
 | --- | --- | --- |
 | SSH and terminal tabs | SSH, local shell, search, up to eight split panes | The local shell uses tools already installed on your computer. |
 | File transfer alongside SSH | Integrated SFTP browser, upload, download, rename, create and delete | Use the terminal-directory button if your shell reports a path via OSC 7. There is no desktop drag-and-drop transfer. |

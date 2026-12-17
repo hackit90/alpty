@@ -1,4 +1,4 @@
-//! Alpty — Tauri 2 backend.
+//! Alpine Ty — Tauri 2 backend.
 //! Owns application state and registers commands for the main window.
 
 use std::collections::HashMap;
@@ -245,8 +245,8 @@ async fn session_export(state: State<'_, AppState>) -> Result<bool, String> {
         .set_title(crate::ui_text("Export sessions", "Sitzungen exportieren"))
         .add_filter("JSON", &["json"])
         .set_file_name(crate::ui_text(
-            "Alpty-Sessions.json",
-            "Alpty-Sitzungen.json",
+            "Alpine Ty-Sessions.json",
+            "Alpine Ty-Sitzungen.json",
         ))
         .save_file()
         .await
@@ -659,5 +659,5 @@ pub fn run() {
             set_ui_language,
         ])
         .run(tauri::generate_context!())
-        .expect("Error running Alpty");
+        .expect("Error running Alpine Ty");
 }

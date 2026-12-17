@@ -29,7 +29,8 @@ import {
 } from 'lucide-react'
 import * as api from './api'
 import type { SessionProfile, Connection, Protocol } from './api'
-import { IconBtn, Modal, mac, mod, native, protocols, useStored, ProtocolIcon } from './common'
+import { IconBtn, Modal, mac, native, protocols, useStored, ProtocolIcon } from './common'
+import { commands, keyLabel, listen, shortcuts, type Command } from './shortcuts'
 import { address, profile, local, tabTitle } from './profiles'
 import Library, { type LibraryPage, type Visit } from './Library'
 import { Connect, ImportDialog, type Draft } from './Connect'
@@ -340,36 +341,74 @@ export default function App() {
       })
     else insert()
   }
-  useEffect(() => {
-    function keys(e: KeyboardEvent) {
-      if ((!e.metaKey && (!e.ctrlKey || mac)) || e.altKey) return
-      if (document.querySelector('dialog[open]')) return
-      if (e.target instanceof Element && e.target.closest('.remote-screen')) return
-      // In a terminal Ctrl+D, Ctrl+W, Ctrl+K and Ctrl+B belong to the shell.
-      if (!mac && e.ctrlKey && !e.shiftKey && e.target instanceof Element && e.target.closest('.xterm'))
-        return
-      const key = e.key.toLowerCase()
-      if (key === 'n') create()
-      else if (key === 't') localShell()
-      else if (key === 'k') modal('palette')
-      else if (key === 'l') {
-        show('home')
-        requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#quick')?.select())
-      } else if (key === 'b') collapse(!collapsed)
-      else if (key === ',') show('settings')
-      else if (key === 'w' && active && page === 'terminals') requestClose(active)
-      else if (key === 'd' && page === 'terminals') splitLocal()
-      else if (key === 'f' && page === 'terminals') handles.current.get(active)?.find()
-      else if (['+', '=', '-'].includes(key))
-        setPrefs({ ...prefs, fontSize: Math.max(10, Math.min(26, prefs.fontSize + (key === '-' ? -1 : 1))) })
-      else if (/^[1-9]$/.test(key) && tabs[+key - 1]) select(tabs[+key - 1].id)
-      else return
-      e.preventDefault()
-      e.stopPropagation()
-    }
-    window.addEventListener('keydown', keys, true)
-    return () => window.removeEventListener('keydown', keys, true)
-  })
+  const inTab = page === 'terminals' && !!current
+  const activeTerminal = inTab && terminals.some((tab) => tab.id === active)
+  const activeFiles = activeTerminal && ['ssh', 'x11'].includes(current.profile.session.type)
+  const cycleTab = (step: number) => {
+    const index = tabs.findIndex((tab) => tab.id === active)
+    select(tabs[(index + step + tabs.length) % tabs.length].id)
+  }
+  const zoom = (by: number) =>
+    setPrefs({ ...prefs, fontSize: by ? Math.min(26, Math.max(10, prefs.fontSize + by)) : defaults.fontSize })
+  const actions: Parameters<typeof listen>[0] = {
+    create: () => create(),
+    ssh: () => create('ssh'),
+    local: localShell,
+    quick: () => {
+      show('home')
+      requestAnimationFrame(() => {
+        const field = document.querySelector<HTMLInputElement>('#quick')
+        field?.focus()
+        field?.select()
+      })
+    },
+    palette: () => modal('palette'),
+    help: () => modal('shortcuts'),
+    sidebar: () => collapse(!collapsed),
+    settings: () => show('settings'),
+    lock: unlocked
+      ? () =>
+          lock()
+            .then(() => notify(tr('Vault locked', 'Tresor gesperrt')))
+            .catch(report)
+      : undefined,
+    tab: tabs.length
+      ? (n) => {
+          if (n && tabs[n - 1]) select(tabs[n - 1].id)
+        }
+      : undefined,
+    next: tabs.length > 1 ? () => cycleTab(1) : undefined,
+    previous: tabs.length > 1 ? () => cycleTab(-1) : undefined,
+    close: inTab ? () => requestClose(active) : undefined,
+    rename: inTab ? () => rename(current) : undefined,
+    split: inTab ? splitLocal : undefined,
+    arrange: inTab ? splitOptions : undefined,
+    find: activeTerminal ? () => handles.current.get(active)?.find() : undefined,
+    files: activeFiles ? () => handles.current.get(active)?.toggleFiles() : undefined,
+    snippets: activeTerminal ? () => modal('snippets') : undefined,
+    broadcast: terminals.length ? () => modal('broadcast') : undefined,
+    larger: () => zoom(1),
+    smaller: () => zoom(-1),
+    reset: () => zoom(0),
+  }
+  const commandIcons: Partial<Record<Command, LucideIcon>> = {
+    local: SquareTerminal,
+    ssh: Terminal,
+    create: Plus,
+    quick: Search,
+    sidebar: PanelLeft,
+    help: Keyboard,
+    settings: Settings2,
+    broadcast: BroadcastIcon,
+    split: Columns2,
+    arrange: Rows2,
+    files: Server,
+    find: Search,
+    snippets: Braces,
+    lock: LockKeyhole,
+    close: X,
+  }
+  useEffect(() => listen(actions))
   const link = ([id, label, Icon]: [Page, string, LucideIcon]) => (
     <button
       key={id}
@@ -417,11 +456,10 @@ export default function App() {
     >
       <header data-tauri-drag-region="">
         <button className="logo" title={tr('Overview', 'Übersicht')} onClick={() => show('home')}>
-          <span className="logoicon">
-            <Terminal size={21} strokeWidth={2.8} />
-            <i />
+          <img src="/mark.svg" className="logoicon" alt="" />
+          <span>
+            Alpine <b>Ty</b>
           </span>
-          Alpty
         </button>
         <IconBtn title={tr('Toggle sidebar', 'Seitenleiste umschalten')} onClick={() => collapse(!collapsed)}>
           <PanelLeft />
@@ -429,7 +467,7 @@ export default function App() {
         <button className="global" onClick={() => modal('palette')}>
           <Search />
           <span>{tr('Sessions and commands', 'Sitzungen und Befehle')}</span>
-          <kbd>{mod}K</kbd>
+          <kbd>{keyLabel('palette', activeTerminal)}</kbd>
         </button>
         <div className="righttools">
           <LanguagePicker compact />
@@ -448,7 +486,9 @@ export default function App() {
         <button className="newsession" onClick={() => create()} title={tr('New session', 'Neue Sitzung')}>
           <Plus size={18} />
           <span>{tr('New session', 'Neue Sitzung')}</span>
-          <kbd>{mod}N</kbd>
+          <kbd title={keyLabel('create', activeTerminal)}>
+            {keyLabel('create', activeTerminal).replace('Ctrl+Shift+', 'Ctrl+⇧')}
+          </kbd>
         </button>
         <nav>
           {nav.slice(0, 4).map(link)}
@@ -497,6 +537,14 @@ export default function App() {
                 >
                   <button
                     className="tabname"
+                    aria-current={activateTab && active === t.id ? 'page' : undefined}
+                    aria-description={
+                      t.state === 'connected'
+                        ? tr('Connected', 'Verbunden')
+                        : t.state === 'opening'
+                          ? tr('Connecting', 'Verbindungsaufbau')
+                          : tr('Disconnected', 'Getrennt')
+                    }
                     onDoubleClick={() => rename(t)}
                     onContextMenu={(e) => {
                       e.preventDefault()
@@ -540,6 +588,7 @@ export default function App() {
             <Library
               key={page}
               page={page as LibraryPage}
+              shortcuts={() => modal('shortcuts')}
               profiles={profiles}
               info={info}
               stars={stars}
@@ -715,21 +764,29 @@ export default function App() {
           }}
         />
       )}
-      {overlay === 'shortcuts' && <Shortcuts close={close} />}
+      {overlay === 'shortcuts' && <Shortcuts close={close} inShell={activeTerminal} />}
       {overlay === 'palette' && (
         <Palette
           close={close}
           choices={[
-            {
-              name: tr('Open local terminal', 'Lokales Terminal öffnen'),
-              hint: mod + 'T',
-              icon: SquareTerminal,
-              action: localShell,
-            },
-            { name: tr('New session', 'Neue Sitzung'), hint: mod + 'N', icon: Plus, action: () => create() },
-            ...tabs.map((t) => ({
+            ...commands.flatMap((id) => {
+              const action = actions[id]
+              if (!action || id === 'tab' || id === 'palette') return []
+              return [
+                {
+                  name: shortcuts[id].label(),
+                  hint: keyLabel(id, activeTerminal),
+                  icon: commandIcons[id] || Keyboard,
+                  action,
+                },
+              ]
+            }),
+            ...tabs.map((t, i) => ({
               name: tabTitle(t),
-              hint: tr('Switch to tab', 'Zum Tab wechseln'),
+              hint:
+                i < 9
+                  ? keyLabel('tab', activeTerminal).replace('1–9', String(i + 1))
+                  : tr('Switch to tab', 'Zum Tab wechseln'),
               icon: protocols[t.profile.session.type][0],
               action: () => select(t.id),
             })),
@@ -741,7 +798,6 @@ export default function App() {
             })),
             ...nav.map(([id, name, icon]) => ({ name, icon, action: () => show(id) })),
             { name: tr('Import sessions', 'Sitzungen importieren'), icon: FileUp, action: upload },
-            { name: tr('Settings', 'Einstellungen'), icon: Settings2, action: () => show('settings') },
           ]}
         />
       )}
