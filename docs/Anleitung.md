@@ -1,4 +1,6 @@
-# Alpine Ty 0.7.0 im Alltag
+# Alpine Ty im Alltag
+
+**Du hast die App heruntergeladen?** Die [Anleitung für Version 0.7.0](https://github.com/hackit90/alpty/blob/v0.7.0/docs/Anleitung.md) passt zu den [Installern](../README.md#install). Diese Seite beschreibt den Stand von `main`, einschließlich [Tresorsicherungen](#tresor-sichern-und-prüfen), [Git](#lokale-git-repositorys) und Gruppenmakros.
 
 ## Sprache wählen
 
@@ -191,6 +193,20 @@ Unter **Einstellungen → Terminal → Farben anpassen** kannst du eine eigene P
 **Ascent** ist das App-Symbol und das Standardlogo in der Kopfleiste. Unter **Einstellungen → Logo in der Kopfleiste** kannst du auch **Original** oder ein anderes Motiv wählen. Das App-Symbol bleibt dabei unverändert. [Die fünf Logos für 0.7.0 als ZIP herunterladen](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-logos.zip).
 
 ![Die fünf Motive Ascent, Glacier, Signal, Dusk und Traverse](images/marks.png)
+
+## Tresor sichern und prüfen
+
+1. Entsperre den Tresor und wähle **Sicherungen → Tresor sichern**. Speichere die verschlüsselte Datei mit der Endung `.alptyvault` unter einem neuen Namen außerhalb des App-Datenordners. Das Dateisystem muss Hardlinks unterstützen.
+2. Gib unter **Sicherung prüfen** das Master-Passwort ein, das beim Sichern galt. Klicke auf **Auswählen und prüfen** und wähle die Datei. Alpine Ty meldet die Anzahl der Einträge. Du kannst eine Sicherung auch bei gesperrtem Tresor prüfen.
+3. Wähle auf einem neuen Gerät **Tresor → Sicherung wiederherstellen**, bevor du einen Tresor anlegst. Gib das Passwort der Sicherung ein und wähle die Datei. Entsperre den wiederhergestellten Tresor mit diesem Passwort.
+
+Ein vorhandener Tresor bleibt erhalten. Wenn eine zweite Instanz den Tresor geändert hat, sperre ihn und öffne ihn erneut. Frühere Sicherungen behalten ihr ursprüngliches Passwort. Das verschlüsselte Dateiformat v2 unterstützt hier bis zu 32 MiB. Ein älterer Tresor wechselt beim nächsten Speichern zu v2.
+
+## Lokale Git-Repositorys
+
+Wähle **Git → Repository wählen** und öffne den Projektordner mit `.git`. Du siehst den Branch, geänderte Pfade im Index und im Arbeitsverzeichnis sowie die letzten Commits. Ein Klick auf die gekürzte Commit-ID kopiert die vollständige ID. **Aktualisieren** liest den lokalen Stand erneut. Der Vergleich mit dem Upstream bezieht sich auf den letzten Abruf.
+
+Die Ansicht zeigt bis zu 250 Pfade und 20 Commits. Neue Verzeichnisse erscheinen als ein Eintrag. Ignorierte Pfade und Inhalte von Submodulen bleiben außen vor. Alpine Ty schreibt keine Änderungen ins Repository. Die Ordnerauswahl gilt bis zum Schließen des Repositorys oder der App.
 
 ## Daten und Datenschutz
 

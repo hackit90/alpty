@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 150" width="1120" height="150" role="img" aria-labelledby="title">
+  <title id="title">Alpine Ty</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#101416"/>
+      <stop offset=".41" stop-color="#101719"/>
+      <stop offset="1" stop-color="#173236"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ccfc73"/>
+      <stop offset="1" stop-color="#8ddd91"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r=".95" fill="#a4d7cc" opacity=".23"/>
+    </pattern>
+  </defs>
+  <rect width="1120" height="150" fill="url(#sky)"/>
+  <path fill="url(#grid)" d="M410 0H1120V150H410Z"/>
+  <circle cx="928" cy="78" r="51" fill="url(#sun)"/>
+  <path fill="#30535a" d="M397 150 550 95 581 102 681 52 734 83 770 76 800 92 862 80 946 113 1022 63 1053 70 1120 37V150Z"/>
+  <path fill="#729b97" d="M618 84 681 52 719 74 693 66 687 71 677 64 653 80 657 71Z"/>
+  <path fill="#193f45" d="M428 150 619 106 662 113 735 76 768 71 791 46 802 43 825 20 857 55 863 54 904 92 943 106 975 91 1022 63 1053 70 1120 37V150Z"/>
+  <path fill="#589286" d="M662 113 735 76 768 71 791 46 802 43 825 20 802 80 783 84 788 75 739 107 747 93Z"/>
+  <path fill="#bde2c7" d="M768 71 791 46 802 43 825 20 857 55 863 54 880 70 852 59 837 42 843 60 825 40 803 65 804 52 795 55 776 75Z"/>
+  <path fill="#376661" d="M825 40 812 76 804 93 837 67 843 83 843 60Z"/>
+  <path fill="#7eb4a2" d="M980 88 1022 63 1053 70 1120 37V50L1078 73 1085 61 1052 79 1024 72 1005 82 1011 74Z"/>
+  <path fill="#10292c" d="M382 150 523 123 584 104 631 111 677 102 736 124 798 102 902 118 956 107 1024 89 1040 91 1120 66V150Z"/>
+  <path fill="#0e181b" d="M394 150 547 137 650 122 772 139 819 129 842 132 960 115 992 121 1055 109 1120 90V150Z"/>
+  <g transform="translate(42 32) scale(.67)">
+    <rect x="4" y="4" width="120" height="120" rx="27" fill="#bcf953"/>
+    <path fill="#101a15" d="M13 92 56 24H73L92 56 82 72 64 42 33 92ZM42 65 52 50 75 75 58 102H37L55 77ZM70 102 81 85H113L102 102Z"/>
+  </g>
+  <text x="146" y="97" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="66" font-weight="700" letter-spacing="-3" fill="#f5f8f6">Alpine <tspan fill="#bcf953">Ty</tspan></text>
+</svg>
