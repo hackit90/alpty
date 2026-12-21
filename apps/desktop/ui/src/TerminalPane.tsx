@@ -38,16 +38,27 @@ import XServer, { type XServerHandle, type XEvent } from './XServer'
 export type PaneHandle = {
   hasTransfers: () => boolean
   hasRecording: () => boolean
+  canRestart: () => boolean
+  revealTerminal: () => void
   paste: (s: string) => void
   toggleFiles: () => void
   find: () => void
   focus: () => void
-  write: (data: string, signal?: AbortSignal, waitFor?: string) => Promise<void>
+  write: (data: string, request: ReviewedInput) => Promise<void>
+}
+type ReviewedInput = {
+  backend: string
+  signal: AbortSignal
+  waitFor?: string
+  onSent?: () => void
 }
 type Props = {
   tab: api.Connection
   active: boolean
   visible: boolean
+  split: boolean
+  playing: boolean
+  destination: number
   prefs: api.Preferences
   light: boolean
   activity: (value: boolean) => void
@@ -128,7 +139,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const [recordPrompt, promptRecord] = useState(false)
   const current = useRef(props)
   current.current = props
-  const write = useRef<PaneHandle['write']>(async () => {
+  const write = useRef<(data: string, request?: ReviewedInput) => Promise<void>>(async () => {
     throw Error(t('Session closed', 'Sitzung geschlossen'))
   })
   const [review, setReview] = useState<{ text: string; id: string }>()
@@ -154,7 +165,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const root = useRef<HTMLElement>(null)
   const searchField = useRef<HTMLInputElement>(null)
   function focusPane() {
-    if (!current.current.active || document.querySelector('dialog[open]')) return
+    if (!current.current.active || current.current.playing || document.querySelector('dialog[open]')) return
     const panel = root.current?.querySelector<HTMLElement>('.connecting')
     if (panel) {
       panel.querySelector<HTMLElement>('input,button')?.focus()
@@ -171,9 +182,24 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     if (!files) setFinding(false)
     setFiles((open) => !open)
   }
+  // Only a paired duplicate or playback asks to reveal the shell. Adding
+  // unrelated panes must preserve the user's file browser and keyboard focus.
+  const revealTerminal = () => {
+    // A new SSH pane has no file list until after login. Check its width
+    // against the same breakpoint as .panebody before that list mounts.
+    if (!filesOnly && files && root.current && root.current.clientWidth <= 580) {
+      keepBrowser(!!tab.backendId)
+      setFiles(false)
+    }
+  }
+  useEffect(() => {
+    if (props.playing) revealTerminal()
+  }, [props.playing])
   useImperativeHandle(ref, () => ({
     hasTransfers,
+    revealTerminal,
     hasRecording: () => !!recording.current,
+    canRestart: () => !!failure && countdown === undefined,
     paste,
     toggleFiles,
     find: () => {
@@ -186,7 +212,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       })
     },
     focus: focusPane,
-    write: (text, signal, waitFor) => write.current(text, signal, waitFor),
+    write: (text, request) => write.current(text, request),
   }))
 
   const startRecording = () => {
@@ -324,14 +350,18 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     }
     let queue = Promise.resolve()
     let outputWait: ReturnType<typeof waitForOutput> | undefined
-    write.current = (data, signal, waitFor) => {
+    write.current = (data, request) => {
+      const { signal, waitFor } = request ?? {}
       if (!id || disposed || ended || ioTimeout)
         return Promise.reject(Error(t('The session is inactive.', 'Sitzung ist nicht aktiv.')))
       const task = queue.then(() => {
         if (signal?.aborted) throw new DOMException('Stopped', 'AbortError')
         if (disposed || ended || ioTimeout)
           throw Error(t('The session is inactive.', 'Sitzung ist nicht aktiv.'))
-        if (signal) {
+        if (request && signal) {
+          // A reconnect can replace the writer while a previous input is queued.
+          if (request.backend !== id || current.current.tab.backendId !== id || document.hidden)
+            throw Error(t('Session changed.', 'Sitzung hat sich geändert.'))
           const ticket = crypto.randomUUID()
           const cancel = () =>
             void api
@@ -353,6 +383,9 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
               data,
               kind: ssh ? 'ssh' : type === 'serial' ? 'serial' : 'pty',
               ticket,
+            })
+            .then(() => {
+              if (!signal.aborted) request.onSent?.()
             })
             .finally(() => signal.removeEventListener('abort', cancel))
           if (!match) return sent
@@ -404,7 +437,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       adjust()
       observer.observe(view.current)
       xterm.onData((s) => {
-        if (id && !ended) write.current(s).catch(() => {})
+        if (id && !ended && !current.current.playing) write.current(s).catch(() => {})
       })
       xterm.onResize(resize)
       xterm.attachCustomKeyEventHandler((e) => {
@@ -625,7 +658,10 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     >
       <div className="panehead">
         <i className={'dot ' + tab.state} />
-        <span className="truncate">{address(tab.profile)}</span>
+        {props.destination > 0 && <b className="macro-number">#{props.destination}</b>}
+        <span className="truncate" title={tabTitle(tab) + ' · ' + address(tab.profile)}>
+          {props.split ? tabTitle(tab) : address(tab.profile)}
+        </span>
         <small>{names[type]}</small>
         {via && (
           <span className="truncate" title={via}>

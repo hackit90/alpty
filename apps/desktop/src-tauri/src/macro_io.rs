@@ -420,6 +420,64 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn independent_pty_tickets_reach_only_the_two_addressed_shells() {
+        let app = state();
+        let spawn = || {
+            let (observer, events) = pty::test_channel();
+            let mut command = portable_pty::CommandBuilder::new("/bin/sh");
+            command.args([
+                "-c",
+                r#"IFS= read -r first; IFS= read -r second; printf '<%s|%s>' "$first" "$second""#,
+            ]);
+            let id = pty::spawn_command(
+                command,
+                pty::dimensions(80, 24),
+                observer,
+                app.pty_sessions.clone(),
+            )
+            .unwrap();
+            (id, events)
+        };
+        let shells = [spawn(), spawn(), spawn()];
+        for line in ["Grüsse", "done"] {
+            let send = |n: usize, value: &str| {
+                write(
+                    &app,
+                    &shells[n].0,
+                    Kind::Pty,
+                    format!("{value}\r"),
+                    Uuid::new_v4(),
+                )
+            };
+            tokio::try_join!(send(0, line), send(2, line)).unwrap();
+            // Give the unselected shell its own input so we can prove what
+            // its process actually read without relying on a quiet interval.
+            send(1, "other").await.unwrap();
+        }
+        for (i, (id, events)) in shells.into_iter().enumerate() {
+            let mut output = String::new();
+            loop {
+                match events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                    pty::PtyEvent::Data { data } => output.push_str(&data),
+                    pty::PtyEvent::Exit { code } => {
+                        assert_eq!(code, 0);
+                        break;
+                    }
+                    pty::PtyEvent::Error { message } => panic!("{message}"),
+                }
+            }
+            pty::pty_kill_impl(&id, &app.pty_sessions).unwrap();
+            let expected = if i == 1 {
+                "<other|other>"
+            } else {
+                "<Grüsse|done>"
+            };
+            assert!(output.contains(expected), "{output:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn real_pty_accepts_one_reviewed_line_and_does_not_replay_it() {
         let app = state();
         let (observer, events) = pty::test_channel();

@@ -87,3 +87,17 @@ test('missing literal output times out and stops listening', async (t) => {
   await assert.rejects(waiting.done, /30 seconds/)
   waiting.push('ready.')
 })
+
+test('group examples import with an output marker absent from the echoed command', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const name = 'Group-check.macros.json'
+  const data = await readFile(new URL('../../../docs/examples/' + name, import.meta.url))
+  const items = parseFile(name, data)
+  assert.equal(items.length, 2)
+  for (const { value } of items) {
+    assert.equal(validation(value), '')
+    const first = value.steps[0]
+    assert.equal(first.waitFor, 'ALPTY-READY')
+    assert.ok(!first.text.includes(first.waitFor))
+  }
+})

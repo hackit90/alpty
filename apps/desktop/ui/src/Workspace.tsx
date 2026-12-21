@@ -1,9 +1,20 @@
 import { useEffect, useRef } from 'react'
-import { ArrowLeft, ArrowRight, CopyPlus, Pencil, X, Power, PanelTop } from 'lucide-react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Columns2,
+  CopyPlus,
+  Pencil,
+  X,
+  Power,
+  PanelTop,
+  RefreshCw,
+} from 'lucide-react'
 import type { Connection, SessionProfile } from './api'
 import { Modal, ProtocolIcon } from './common'
 import { address, local, tabTitle } from './profiles'
 import { t } from './i18n'
+import { shortcuts } from './shortcuts'
 import './Workspace.css'
 
 const labels = ['blue', 'good', 'yellow', 'purple', 'danger'] as const
@@ -134,6 +145,8 @@ export function TabActions({
   close,
   rename,
   duplicate,
+  duplicateSplit,
+  restart,
   remove,
   move,
   index,
@@ -143,7 +156,9 @@ export function TabActions({
   tab: Connection
   close: () => void
   rename: () => void
-  duplicate: () => void
+  duplicate?: () => void
+  duplicateSplit?: () => void
+  restart?: () => void
   remove: () => void
   move: (n: number) => void
   index: number
@@ -184,14 +199,28 @@ export function TabActions({
           </button>
         </div>
         <div className="tab-actions">
-          <button className="btn" onClick={act(rename)}>
+          <button className={duplicate ? 'btn' : 'btn tab-wide'} onClick={act(rename)}>
             <Pencil />
             {t('Rename', 'Umbenennen')}
           </button>
-          <button className="btn" onClick={act(duplicate)}>
-            <CopyPlus />
-            {t('Duplicate', 'Duplizieren')}
-          </button>
+          {duplicate && (
+            <button className="btn" onClick={act(duplicate)}>
+              <CopyPlus />
+              {t('Duplicate', 'Duplizieren')}
+            </button>
+          )}
+          {duplicateSplit && (
+            <button className="btn tab-wide" onClick={act(duplicateSplit)}>
+              <Columns2 />
+              {shortcuts.duplicateSplit.label()}
+            </button>
+          )}
+          {restart && (
+            <button className="btn tab-wide" onClick={act(restart)}>
+              <RefreshCw />
+              {shortcuts.restart.label()}
+            </button>
+          )}
           <button className="btn" disabled={index <= 0} onClick={act(() => move(-1))}>
             <ArrowLeft />
             {t('Move left', 'Nach links')}
