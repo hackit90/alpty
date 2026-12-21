@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import { ArrowUp, File, Folder, FolderOpen, Laptop, RefreshCw, Search, Upload, X } from 'lucide-react'
 import { invoke } from './api'
 import { Busy, IconBtn } from './common'
@@ -150,6 +150,50 @@ export function fileSize(n?: number) {
   )
 }
 
+// Move focus without changing the checked items. During a directory change
+// keep focus on the list, never steal it back if the user has moved elsewhere.
+export function useFileNavigation(busy: boolean, folder: string, parent?: () => void) {
+  const list = useRef<HTMLDivElement>(null)
+  const previous = useRef('')
+  function keepFocus(name = '') {
+    previous.current = name
+    list.current?.focus({ preventScroll: true })
+  }
+  useLayoutEffect(() => {
+    const root = list.current
+    if (busy || !root || document.activeElement !== root) return
+    const links = Array.from(root.querySelectorAll<HTMLButtonElement>('.filelink:enabled'))
+    const next = links.find((link) => link.textContent === previous.current) ?? links[0]
+    next?.focus()
+  })
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.nativeEvent.isComposing) return
+    const target = e.target
+    if (!(target instanceof HTMLElement) || target.closest('.file-heading')) return
+    if (e.key === 'Backspace') {
+      e.preventDefault()
+      if (parent && !busy && !e.repeat) {
+        keepFocus(folder.slice(folder.lastIndexOf('/') + 1))
+        parent()
+      }
+      return
+    }
+    if (e.key === 'Enter' && e.repeat) e.preventDefault()
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
+    const checkbox = target.matches('input[type=checkbox]')
+    if (!checkbox && !target.matches('.filelink')) return
+    const selector = checkbox ? '.file:not(.file-heading) input[type=checkbox]:enabled' : '.filelink:enabled'
+    const rows = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(selector))
+    const from = rows.indexOf(target)
+    if (from < 0) return
+    e.preventDefault()
+    const index =
+      e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : from + (e.key === 'ArrowUp' ? -1 : 1)
+    rows[index]?.focus()
+  }
+  return { keepFocus, listProps: { ref: list, tabIndex: -1, onKeyDownCapture: onKeyDown } }
+}
+
 export function LocalFiles({
   local,
   view,
@@ -169,6 +213,8 @@ export function LocalFiles({
   const selectedSet = new Set(selected)
   const items = shown.filter((item) => selectedSet.has(item.name))
   const full = items.length === shown.length && !!items.length
+  const up = () => local.browse({ kind: 'parent' })
+  const navigation = useFileNavigation(local.busy, view.label, view.parent ? up : undefined)
   useEffect(() => {
     setFilter('')
     select([])
@@ -210,7 +256,7 @@ export function LocalFiles({
         <IconBtn
           title={t('Local parent folder', 'Lokal eine Ebene höher')}
           disabled={!view.parent || local.busy}
-          onClick={() => local.browse({ kind: 'parent' })}
+          onClick={up}
         >
           <ArrowUp />
         </IconBtn>
@@ -244,6 +290,7 @@ export function LocalFiles({
       </div>
       <div
         className="local-list"
+        {...navigation.listProps}
         onKeyDown={(e) => {
           if (e.key === 'Escape') select([])
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
@@ -282,9 +329,11 @@ export function LocalFiles({
                   : t('Upload ', 'Hochladen · ') + item.name
               }
               {...drag.source(item, items, false)}
-              onClick={() =>
-                item.is_dir ? local.browse({ kind: 'enter', name: item.name }) : upload([item])
-              }
+              onClick={(e) => {
+                if (!item.is_dir) return upload([item])
+                if (!e.detail) navigation.keepFocus()
+                void local.browse({ kind: 'enter', name: item.name })
+              }}
             >
               {item.is_dir ? <Folder className="blue" /> : <File />}
               <bdi className="truncate">{item.name}</bdi>

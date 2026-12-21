@@ -1,0 +1,22 @@
+.session-folder {
+  position: relative;
+}
+.session-folder > .textbutton {
+  position: absolute;
+  top: 4px;
+  right: 18px;
+  height: 35px;
+}
+.session-folder > .textbutton + .tree > summary {
+  padding-right: 215px;
+}
+.folder-picker {
+  overflow-wrap: anywhere;
+}
+.folder-picker .picklist .check:hover {
+  background: var(--hover);
+}
+.folder-picker .picklist small {
+  display: block;
+  margin-top: 2px;
+}

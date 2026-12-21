@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock3,
+  Columns2,
   Copy,
   Ellipsis,
   FileDown,
@@ -25,10 +26,12 @@ import {
   Star,
   Trash2,
 } from 'lucide-react'
-import { Empty, IconBtn, Notice, PageHead, ProtocolIcon, useStored } from './common'
+import { Empty, IconBtn, Modal, Notice, PageHead, ProtocolIcon, useStored } from './common'
 import type { SessionProfile, Protocol, LocalInfo } from './api'
 import { keyLabel } from './shortcuts'
 import { address, folderTree, local, matches, names, quickProfile } from './profiles'
+import { jumpAddress, jumpHosts } from './jump'
+import './Library.css'
 export type LibraryPage = 'home' | 'profiles' | 'favorites' | 'recent'
 export type Visit = { profile: SessionProfile; time: number }
 type SessionMenu = {
@@ -45,6 +48,7 @@ type Props = {
   stars: string[]
   toggle: (p: SessionProfile) => void
   open: (p: SessionProfile) => void
+  prepareSplit: (profiles: SessionProfile[]) => void
   edit: (p: SessionProfile) => void
   create: (t?: Protocol) => void
   remove: (p: SessionProfile) => void
@@ -54,6 +58,90 @@ type Props = {
   download: () => void
   clear: () => void
   shortcuts: () => void
+}
+
+function folderContents(tree: ReturnType<typeof folderTree>): SessionProfile[] {
+  return [...tree.items, ...[...tree.folders.values()].flatMap(folderContents)]
+}
+
+type ProfileFolder = { path: string; items: SessionProfile[] }
+const splitLabel = () => t('Open in split view', 'In geteilter Ansicht öffnen')
+
+function FolderPicker({
+  folder,
+  prepareSplit,
+  close,
+}: {
+  folder: ProfileFolder
+  prepareSplit: Props['prepareSplit']
+  close: () => void
+}) {
+  const { path, items } = folder
+  const [selected, select] = useState(items.length <= 8 ? items : [])
+  return (
+    <Modal wide title={splitLabel()} close={close}>
+      <div className="stack folder-picker">
+        <div>
+          <strong>
+            <bdi>{path}</bdi>
+          </strong>
+          <p>
+            {t(
+              'Choose 2–8 sessions. Each opens offline until you connect it.',
+              'Wähle 2–8 Sitzungen. Jede bleibt offline, bis du sie einzeln verbindest.',
+            )}
+          </p>
+        </div>
+        <div className="picklist">
+          {items.map((p, i) => {
+            const checked = selected.includes(p)
+            const via = jumpHosts(p.gateway).map(jumpAddress)
+            return (
+              <label key={p.id} className="check">
+                <input
+                  type="checkbox"
+                  data-focus={i === 0 ? '' : undefined}
+                  checked={checked}
+                  disabled={!checked && selected.length >= 8}
+                  onChange={() => select(checked ? selected.filter((item) => item !== p) : [...selected, p])}
+                />
+                <span>
+                  <bdi>{p.name}</bdi>
+                  <small>
+                    {names[p.session.type]} · <bdi>{address(p)}</bdi>
+                    {!!via.length && <bdi>{' via ' + via.join(' → ')}</bdi>}
+                    {p.folder && p.folder !== path && (
+                      <>
+                        {' '}
+                        · <bdi>{p.folder}</bdi>
+                      </>
+                    )}
+                  </small>
+                </span>
+              </label>
+            )
+          })}
+        </div>
+        <div className="bottom">
+          <button className="btn" onClick={close}>
+            {t('Cancel', 'Abbrechen')}
+          </button>
+          <small role="status">
+            {selected.length} {t('selected', 'ausgewählt')}
+          </small>
+          <button
+            className="btn primary"
+            disabled={selected.length < 2 || selected.length > 8}
+            onClick={(e) => {
+              if (e.detail <= 1) prepareSplit(items.filter((p) => selected.includes(p)))
+            }}
+          >
+            {t('Open offline', 'Offline öffnen')}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
 }
 function QuickConnect({ open, create }: Props) {
   const [type, setType] = useState<Protocol>('ssh'),
@@ -183,6 +271,7 @@ export default function Library(props: Props) {
     clear,
   } = props
   const popup = useRef<HTMLDivElement>(null)
+  const [folder, chooseFolder] = useState<ProfileFolder>()
   const [menu, showMenu] = useState<SessionMenu>(),
     [query, setQuery] = useState('')
   const [grid, useGrid] = useStored('grid', false)
@@ -342,19 +431,36 @@ export default function Library(props: Props) {
       </div>
     )
   }
-  const folders = (tree: ReturnType<typeof folderTree>, depth = 0): React.ReactNode => (
+  const folders = (tree: ReturnType<typeof folderTree>, parent = ''): React.ReactNode => (
     <>
       {tree.items.map(render)}
-      {[...tree.folders].map(([name, sub]) => (
-        <details className="tree" key={name} open={depth < 1 || !!query}>
-          <summary>
-            <ChevronRight />
-            <Folder />
-            {name}
-          </summary>
-          {folders(sub, depth + 1)}
-        </details>
-      ))}
+      {[...tree.folders].map(([name, sub]) => {
+        const path = parent ? parent + '/' + name : name
+        const items = folderContents(sub)
+        return (
+          <div className="session-folder" key={name}>
+            {items.length > 1 && (
+              <button
+                className="textbutton"
+                aria-label={splitLabel() + ' · ' + path}
+                aria-haspopup="dialog"
+                onClick={() => chooseFolder({ path, items })}
+              >
+                <Columns2 />
+                {splitLabel()}
+              </button>
+            )}
+            <details className="tree" open={!parent || !!query}>
+              <summary>
+                <ChevronRight />
+                <Folder />
+                <span className="truncate">{name}</span>
+              </summary>
+              {folders(sub, path)}
+            </details>
+          </div>
+        )
+      })}
     </>
   )
   const sorted =
@@ -525,6 +631,13 @@ export default function Library(props: Props) {
           <Keyboard size={16} />
           {t('Keyboard shortcuts', 'Tastenkürzel')} <kbd>{keyLabel('help')}</kbd>
         </button>
+      )}
+      {folder && (
+        <FolderPicker
+          folder={folder}
+          prepareSplit={props.prepareSplit}
+          close={() => chooseFolder(undefined)}
+        />
       )}
       {menu && (
         <div

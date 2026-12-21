@@ -239,6 +239,28 @@ test('local cast replay', async ({ page }) => {
   await expect(page.locator('.xterm-viewport')).toHaveCSS('background-color', background)
 })
 
+test('System follows a change between first render and listener registration', async ({ page }) => {
+  await page.addInitScript(() => {
+    const native = window.matchMedia.bind(window)
+    let light = true
+    window.matchMedia = (query) => {
+      if (!query.includes('prefers-color-scheme')) return native(query)
+      return {
+        get matches() {
+          return light
+        },
+        addEventListener() {
+          // The change happened before a listener was present, so there is no event.
+          light = false
+        },
+        removeEventListener() {},
+      }
+    }
+  })
+  await page.reload()
+  await expect(page.locator('.app')).toHaveAttribute('data-theme', 'dark')
+})
+
 test('palette changes reach xterm without restarting an open shell', async ({ page }) => {
   const app = page.locator('.app')
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -883,6 +905,10 @@ test.describe('Reviewed actions', () => {
           },
         ]),
       )
+    })
+    // Seed the new document before React starts. On the old page, restoration
+    // is still disabled and its initial effects can clear an injected layout.
+    await page.addInitScript(() => {
       localStorage.setItem(
         'alpty.settings',
         JSON.stringify({ ...JSON.parse(localStorage.getItem('alpty.settings')), restore: true }),

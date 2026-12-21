@@ -263,6 +263,28 @@
   width: auto;
   max-width: 40%;
 }
+.macro-insert {
+  flex-wrap: wrap;
+}
+.macro-add {
+  display: grid;
+  justify-items: start;
+  margin-right: auto;
+}
+.macro-insert .snippet-choice {
+  max-width: 36%;
+}
+@media (max-height: 720px) {
+  .stack.macro-editor {
+    gap: 8px;
+  }
+  .modalbody:has(.macro-editor) {
+    padding-block: 14px;
+  }
+  .macro-editor .macro-steps {
+    max-height: clamp(120px, 90vh - 315px, 40vh);
+  }
+}
 
 .macro-review {
   gap: 12px;

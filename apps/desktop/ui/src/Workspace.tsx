@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Columns2,
+  Copy,
   CopyPlus,
   Pencil,
   X,
@@ -126,13 +127,28 @@ export function Restored({
   select: () => void
   connect: () => void
 }) {
+  const name = tabTitle(tab)
+  const endpoint = address(tab.profile)
+  const nameId = 'offline-name-' + tab.id
+  const addressId = 'offline-address-' + tab.id
   return (
     <section className={'pane restored' + (active ? ' active' : '')} onPointerDown={select} onFocus={select}>
       <ProtocolIcon type={tab.profile.session.type} size={24} />
-      <strong className="truncate">{tabTitle(tab)}</strong>
-      <code className="truncate">{address(tab.profile)}</code>
-      <span>{t('Restored tab · offline', 'Wiederhergestellter Tab · offline')}</span>
-      <button className="btn primary" onClick={connect}>
+      <strong className="truncate" id={nameId} title={name}>
+        {name}
+      </strong>
+      <code className="truncate" id={addressId} title={endpoint}>
+        {endpoint}
+      </code>
+      <span>Offline</span>
+      <button
+        className="btn primary"
+        aria-describedby={nameId + ' ' + addressId}
+        onClick={(event) => {
+          // The second click on “Open offline” can land on a newly shown pane.
+          if (event.detail <= 1) connect()
+        }}
+      >
         <Power />
         {t('Connect', 'Verbinden')}
       </button>
@@ -140,12 +156,15 @@ export function Restored({
   )
 }
 
+export const copyOutputLabel = () => t('Copy all output', 'Gesamte Ausgabe kopieren')
+
 export function TabActions({
   tab,
   close,
   rename,
   duplicate,
   duplicateSplit,
+  copyOutput,
   restart,
   remove,
   move,
@@ -158,6 +177,7 @@ export function TabActions({
   rename: () => void
   duplicate?: () => void
   duplicateSplit?: () => void
+  copyOutput?: () => void
   restart?: () => void
   remove: () => void
   move: (n: number) => void
@@ -219,6 +239,12 @@ export function TabActions({
             <button className="btn tab-wide" onClick={act(restart)}>
               <RefreshCw />
               {shortcuts.restart.label()}
+            </button>
+          )}
+          {copyOutput && (
+            <button className="btn tab-wide" onClick={act(copyOutput)}>
+              <Copy />
+              {copyOutputLabel()}
             </button>
           )}
           <button className="btn" disabled={index <= 0} onClick={act(() => move(-1))}>

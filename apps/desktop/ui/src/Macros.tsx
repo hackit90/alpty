@@ -107,17 +107,19 @@ export function MacroEditor({
   close,
   recorded = false,
   snippets = [],
+  templates = [],
 }: {
   initial: Macro
   previous?: Macro
   snippets?: Snippet[]
+  templates?: Macro[]
   recorded?: boolean
   saved: (items: Macro[]) => void
   close: () => void
 }) {
   const [item, setItem] = useState(initial)
   const [discard, confirmDiscard] = useState(false)
-  const { run, error, busy } = useTask()
+  const { run, error, busy, setError } = useTask()
   const modified =
     recorded || (!previous && !!initial.name) || JSON.stringify(initial) !== JSON.stringify(item)
   const issue = validation(item)
@@ -127,7 +129,10 @@ export function MacroEditor({
     else if (modified) confirmDiscard(true)
     else close()
   }
-  const change = (steps: Step[]) => setItem({ ...item, steps })
+  const change = (steps: Step[]) => {
+    setError('')
+    setItem({ ...item, steps })
+  }
   const patch = (index: number, p: Partial<Step>) =>
     change(item.steps.map((step, i) => (index === i ? { ...step, ...p } : step)))
   function move(i: number, delta: number) {
@@ -140,19 +145,29 @@ export function MacroEditor({
     (s) =>
       !!s.content && !validation({ name: 'Snippet', steps: [{ text: s.content, enter: false, delayMs: 0 }] }),
   )
-  function add(text?: string) {
-    const step = text ? { ...fresh(), text, enter: false } : fresh()
-    change(
-      text &&
-        item.steps.length === 1 &&
-        !item.steps[0].text &&
-        !item.steps[0].delayMs &&
-        !item.steps[0].waitFor
-        ? [step]
-        : [...item.steps, step],
-    )
+  const sources = templates.filter((source) => source.id !== item.id)
+  function add(incoming?: Step[]) {
+    const first = item.steps[0]
+    const blank =
+      incoming &&
+      !previous &&
+      !recorded &&
+      !initial.name &&
+      item.steps.length === 1 &&
+      !first.text &&
+      !first.delayMs &&
+      first.enter &&
+      first.waitFor === undefined
+    const existing = blank ? [] : item.steps
+    // Copy the steps into the draft. Editing or deleting the source cannot change them later.
+    const steps = [...existing, ...(incoming ? incoming.map((s) => ({ ...s })) : [fresh()])]
+    if (incoming) {
+      const problem = validation({ name: 'Draft', steps })
+      if (problem) return setError(problem)
+    }
+    change(steps)
     requestAnimationFrame(() =>
-      list.current?.querySelector<HTMLInputElement>('.macro-step:last-child .macro-text')?.focus(),
+      list.current?.querySelectorAll<HTMLInputElement>('.macro-text')[existing.length]?.focus(),
     )
   }
   return (
@@ -167,7 +182,7 @@ export function MacroEditor({
       }
       close={exit}
     >
-      <div className="stack" data-macro-draft={modified || undefined}>
+      <div className="stack macro-editor" data-macro-draft={modified || undefined}>
         {discard ? (
           <>
             <p>{t('Discard your unsaved macro changes?', 'Ungespeicherte Änderungen am Makro verwerfen?')}</p>
@@ -291,12 +306,14 @@ export function MacroEditor({
                 </div>
               ))}
             </div>
-            <div className="macro-tools">
-              <button className="textbutton" onClick={() => add()} disabled={item.steps.length >= maxSteps}>
-                <Plus />
-                {t('Add step', 'Schritt hinzufügen')}
-              </button>
-              <div className="grow" />
+            <div className="macro-tools macro-insert">
+              <div className="macro-add">
+                <button className="textbutton" onClick={() => add()} disabled={item.steps.length >= maxSteps}>
+                  <Plus />
+                  {t('Add step', 'Schritt hinzufügen')}
+                </button>
+                <small>{brief(item)}</small>
+              </div>
               {!!choices.length && (
                 <select
                   className="snippet-choice"
@@ -305,7 +322,7 @@ export function MacroEditor({
                   disabled={item.steps.length >= maxSteps}
                   onChange={(e) => {
                     const snippet = choices.find((s) => s.id === e.target.value)
-                    if (snippet) add(snippet.content)
+                    if (snippet) add([{ ...fresh(), text: snippet.content, enter: false }])
                   }}
                 >
                   <option value="">{t('Insert snippet', 'Snippet einfügen')}</option>
@@ -317,7 +334,25 @@ export function MacroEditor({
                   ))}
                 </select>
               )}
-              <small>{brief(item)}</small>
+              {!!sources.length && (
+                <select
+                  className="snippet-choice"
+                  value=""
+                  aria-label={t('Insert macro steps', 'Makroschritte einfügen')}
+                  disabled={item.steps.length >= maxSteps}
+                  onChange={(e) => {
+                    const source = sources.find((m) => m.id === e.target.value)
+                    if (source) add(source.steps)
+                  }}
+                >
+                  <option value="">{t('Insert macro steps', 'Makroschritte einfügen')}</option>
+                  {sources.map((source) => (
+                    <option key={source.id} value={source.id}>
+                      {source.name} · {brief(source)}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <p>{storeWarning()}</p>
             <Notice>{error || (item.name && issue)}</Notice>
@@ -824,6 +859,7 @@ export default function Macros({ tabs, visible, active, start, notify, snippets 
       {editing && (
         <MacroEditor
           snippets={snippets}
+          templates={items}
           initial={editing.item}
           previous={editing.previous}
           close={() => setEditing(undefined)}

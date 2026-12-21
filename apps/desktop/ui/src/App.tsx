@@ -1,11 +1,11 @@
-import { useWorkspace, Restored, TabActions, type Layout } from './Workspace'
+import { useWorkspace, Restored, TabActions, copyOutputLabel, type Layout } from './Workspace'
 import { Parameters } from './ParameterDialog'
 import { parameterNames } from './parameters'
 import Macros, { type Operation } from './Macros'
 import { isTerminal, labelFor, targetOf, targetsReady, type Target } from './targets'
 import MacroDock, { PlaybackSummary, type RunResult } from './MacroDock'
 import { logoSrc } from './Marks'
-import { useSyncExternalStore, useCallback, useEffect, useRef, useState } from 'react'
+import { useSyncExternalStore, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Activity,
   ListVideo,
@@ -18,6 +18,7 @@ import {
   Clock3,
   Columns2,
   LayoutGrid,
+  Copy,
   CopyPlus,
   FileUp,
   House,
@@ -76,6 +77,15 @@ type Placement = { replace?: string; beside?: Target; addLocal?: boolean }
 const canDuplicate = (tab: Connection) => tab.profile.session.type !== 'serial'
 const canSplit = (tab: Connection) => canDuplicate(tab) && isTerminal(tab)
 const canRestart = (tab: Connection) => tab.state === 'closed' && !tab.dormant
+const canCopyOutput = (tab: Connection) =>
+  !tab.dormant && tab.state !== 'opening' && !['sftp', 'rdp', 'vnc'].includes(tab.profile.session.type)
+
+const lightMode = matchMedia('(prefers-color-scheme:light)')
+function subscribeAppearance(changed: () => void) {
+  lightMode.addEventListener('change', changed)
+  return () => lightMode.removeEventListener('change', changed)
+}
+
 export default function App() {
   const locale = useSyncExternalStore(subscribeLanguage, language)
   const nav: [Page, string, LucideIcon][] = [
@@ -100,7 +110,7 @@ export default function App() {
     [confirm, ask] = useState<Confirm>()
   const [prefs, setPrefs] = useStored('settings', defaults),
     [collapsed, collapse] = useStored('collapsed', false)
-  const [systemLight, system] = useState(matchMedia('(prefers-color-scheme:light)').matches)
+  const systemLight = useSyncExternalStore(subscribeAppearance, () => lightMode.matches)
   const choice = choices.includes(prefs.theme) ? prefs.theme : 'neon'
   const resolved = resolveTheme(choice, systemLight)
   const { light, style } = themes[resolved]
@@ -208,12 +218,6 @@ export default function App() {
     api.appVersion().then(setVersion).catch(report)
     api.invoke<api.LocalInfo>('local_info').then(setInfo).catch(report)
   }, [reload, refresh, report])
-  useEffect(() => {
-    const q = matchMedia('(prefers-color-scheme:light)'),
-      change = () => system(q.matches)
-    q.addEventListener('change', change)
-    return () => q.removeEventListener('change', change)
-  }, [])
   useVaultTimeout(
     unlocked,
     prefs.autoLock,
@@ -281,6 +285,33 @@ export default function App() {
     notify(tr('Session saved.', 'Sitzung gespeichert.'))
   }
   const paneLimit = tr('You can open up to eight panes.', 'Maximal acht Bereiche.')
+  const prepareSplit = (items: SessionProfile[]) => {
+    if (items.length < 2 || items.length > 8 || items.some((item) => !profiles.includes(item))) {
+      notify(tr('Select the sessions again.', 'Wähle die Sitzungen erneut aus.'))
+      return
+    }
+    // Reuse offline tabs. Only their individual Connect action may start a session.
+    const titles = new Set(tabs.map(tabTitle))
+    const added = items.map((profile): Connection => {
+      let ordinal = 1
+      while (titles.has(ordinal === 1 ? profile.name : profile.name + ' ' + ordinal)) ordinal++
+      const tab: Connection = {
+        id: sessionId(),
+        profile,
+        dormant: true,
+        state: 'closed',
+        ordinal: ordinal === 1 ? undefined : ordinal,
+      }
+      titles.add(tabTitle(tab))
+      return tab
+    })
+    setTabs((current) => [...current, ...added])
+    group(added.map((tab) => tab.id))
+    stack('auto')
+    activate(added[0].id)
+    show('terminals')
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.restored.active button')?.focus())
+  }
   const start = async (
     p: SessionProfile,
     c?: api.Credentials,
@@ -348,6 +379,24 @@ export default function App() {
   const duplicateSplit = (tab: Connection) => {
     if (split.includes(tab.id) && split.length >= 8) return notify(paneLimit)
     open(tab.profile, { beside: targetOf(tab) })
+  }
+  const copyOutput = (tab: Connection) => {
+    const source = tabTitle(tab) + ' · ' + address(tab.profile)
+    ask({
+      title: tr('Copy all output?', 'Gesamte Ausgabe kopieren?'),
+      msg: tr(
+        `The output and scrollback of “${source}” may contain sensitive data. Copy them to the clipboard?`,
+        `Ausgabe und Verlauf von „${source}“ können vertrauliche Daten enthalten. In die Zwischenablage kopieren?`,
+      ),
+      label: tr('Copy', 'Kopieren'),
+      fn: () => {
+        const live = openTabs.current.find((item) => item.id === tab.id)
+        const pane = handles.current.get(tab.id)
+        if (!pane || !live || live.backendId !== tab.backendId || live.state !== tab.state)
+          return notify(tr('Session changed.', 'Sitzung hat sich geändert.'))
+        void pane.copyOutput()
+      },
+    })
   }
   const restart = (tab: Connection) => {
     if (!canRestart(tab)) return
@@ -574,7 +623,8 @@ export default function App() {
     lock: LockKeyhole,
     close: X,
   }
-  useEffect(() => listen(actions))
+  // The first shortcut after paint must see the currently displayed tabs.
+  useLayoutEffect(() => listen(actions))
   const link = ([id, label, Icon]: [Page, string, LucideIcon]) => (
     <button
       key={id}
@@ -817,6 +867,7 @@ export default function App() {
                   : visit,
               )}
               show={show}
+              prepareSplit={prepareSplit}
               open={(p) => open(p)}
               toggle={toggle}
               create={create}
@@ -1060,6 +1111,9 @@ export default function App() {
                 },
               ]
             }),
+            ...(inTab && canCopyOutput(current)
+              ? [{ name: copyOutputLabel(), icon: Copy, action: () => copyOutput(current) }]
+              : []),
             ...tabs.map((t, i) => ({
               name: tabTitle(t),
               hint:
@@ -1189,6 +1243,7 @@ export default function App() {
           rename={() => rename(optionTab)}
           duplicate={canDuplicate(optionTab) ? () => open(optionTab.profile) : undefined}
           duplicateSplit={canSplit(optionTab) ? () => duplicateSplit(optionTab) : undefined}
+          copyOutput={canCopyOutput(optionTab) ? () => copyOutput(optionTab) : undefined}
           restart={canRestart(optionTab) ? () => restart(optionTab) : undefined}
           remove={() => requestClose(optionTab.id)}
           move={(delta) =>
@@ -1236,7 +1291,9 @@ export default function App() {
               </button>
               <button
                 className="btn redbtn"
-                onClick={() => {
+                onClick={(e) => {
+                  // A second click on the preceding action can land here.
+                  if (e.detail > 1) return
                   ask(undefined)
                   confirm.fn()
                 }}

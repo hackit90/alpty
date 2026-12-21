@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test'
 
-test('session menu follows the trigger, wraps focus and returns to the row', async ({ page }) => {
+test('session menu follows the trigger, wraps focus and returns to the row', async ({
+  page,
+  browserName,
+}) => {
   await page.goto('/')
   const trigger = page.getByRole('button', { name: 'Session menu' })
   const menu = page.getByRole('menu', { name: 'Session menu' })
@@ -34,11 +37,13 @@ test('session menu follows the trigger, wraps focus and returns to the row', asy
   await expect(trigger).toBeFocused()
   await expect(page.getByTitle('Remove from favorites')).toBeVisible()
   await trigger.press('Space')
-  await page.keyboard.press('Shift+Tab')
+  // The macOS WebKit runner uses Option+Tab for button navigation.
+  const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab'
+  await page.keyboard.press('Shift+' + tab)
   await expect(menu).toBeHidden()
   await expect(page.getByTitle('Remove from favorites')).toBeFocused()
   await trigger.press('ArrowDown')
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(tab)
   await expect(menu).toBeHidden()
   await expect(page.getByTitle('Open terminal', { exact: true })).toBeFocused()
 })
