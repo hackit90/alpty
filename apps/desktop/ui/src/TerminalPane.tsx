@@ -65,7 +65,7 @@ type Props = {
   prefs: api.Preferences
   light: boolean
   activity: (value: boolean) => void
-  update: (backendId?: string) => void
+  update: (backendId?: string, state?: 'closed' | 'reconnecting') => void
   retry: () => void
   activate: () => void
   close: () => void
@@ -364,8 +364,10 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       setDirectory(undefined)
       clearTimeout(stable)
       clearTimeout(ioTimeout)
+      let state: 'closed' | 'reconnecting' = 'closed'
       if (transport && reusable && (id || attempt)) {
         if (retries.current < 3) {
+          state = 'reconnecting'
           const wait = (tab.profile.retry_secs ?? 2) * 2 ** retries.current++
           log('scheduled', wait)
           tick(wait)
@@ -374,7 +376,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       ask(undefined)
       pending.current = undefined
       fail(() => (typeof message === 'function' ? message : () => message))
-      current.current.update()
+      current.current.update(undefined, state)
       if (recording.current?.start !== undefined && recording.current.start >= 0) {
         recording.current.start = -1
         setRecordingState('pending')
@@ -715,7 +717,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   }, [prefs.font, prefs.fontSize, prefs.lineHeight, prefs.scrollback, prefs.cursor, visible])
   useEffect(() => {
     if (active) focusPane()
-  }, [active, finding, tab.state, hostKey, challenge, files])
+  }, [active, finding, tab.state, attempt, hostKey, challenge, files])
   const find = (text: string, back = false) => {
     setQuery(text)
     if (!text) {
@@ -1010,6 +1012,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             onClick={() => {
               tick(undefined)
               log('cancelledRetry')
+              current.current.update()
             }}
           >
             {t('Cancel', 'Abbrechen')}

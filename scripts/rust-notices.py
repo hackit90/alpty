@@ -22,7 +22,7 @@ TARGETS = (
     "x86_64-pc-windows-gnu",
 )
 NOTICE = re.compile(r"(?:licen[cs]es?|copying|copyright|notices?|unlicense)(?:[._-].*)?", re.I)
-EXTENSIONS = {"", ".md", ".txt", ".spdx", ".mit", ".0", ".1", ".2", ".bsd-3-clause", ".info-zip"}
+EXTENSIONS = {"", ".md", ".txt", ".spdx", ".mit", ".0", ".1", ".2", ".bsd-3-clause", ".info-zip", ".gpl", ".lgpl"}
 # The same workspace licenses are missing from several crates with identical terms.
 UPSTREAM = {
     "https://github.com/kobzol/rust-delegate": (

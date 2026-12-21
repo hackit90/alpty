@@ -3,7 +3,11 @@
 use super::{atomic_write, FileKey, Vault, VaultError};
 use parking_lot::{Mutex, MutexGuard};
 use std::{
-    sync::Arc,
+    path::Path,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::{Duration, Instant, SystemTime},
 };
 use uuid::Uuid;
@@ -50,14 +54,78 @@ impl Idle {
 }
 
 #[derive(Default)]
-pub struct VaultSlot(Mutex<Option<Vault>>);
+pub struct VaultSlot {
+    current: Mutex<Option<Vault>>,
+    generation: AtomicU64,
+    // Serialize expensive derivations without preventing the user from locking.
+    pub(super) opening: Mutex<()>,
+}
 
 impl VaultSlot {
+    // Capture before dispatching to the blocking pool. A request waiting in
+    // the queue is just as stale after a lock as one already deriving its key.
+    pub(crate) fn unlock_ticket(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    // The caller holds the slot mutex, including when installing a restore.
+    pub(super) fn invalidate_tickets(&self) {
+        self.generation.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn manual_lock(&self) {
+        let mut guard = self.current.lock();
+        self.invalidate_tickets();
+        *guard = None;
+    }
+
+    pub(crate) fn open(
+        &self,
+        ticket: u64,
+        path: &Path,
+        password: &str,
+        create: bool,
+        minutes: u8,
+    ) -> Result<Uuid, String> {
+        let _opening = self.opening.lock();
+        if ticket != self.unlock_ticket() {
+            return Err(LOCKED.into());
+        }
+        let mut vault = if create {
+            Vault::prepare_new(path, password)
+        } else {
+            Vault::unlock(path, password)
+        }
+        .map_err(|e| e.to_string())?;
+        vault.idle_minutes(minutes);
+        self.install(ticket, vault, create)
+    }
+
+    fn install(&self, ticket: u64, vault: Vault, create: bool) -> Result<Uuid, String> {
+        let mut guard = self.lock();
+        if ticket != self.unlock_ticket() || guard.is_some() {
+            return Err(LOCKED.into());
+        }
+        // Check again after derivation: another process could have changed
+        // the password, removed the vault, or created one in the meantime.
+        if create {
+            vault.create_file()
+        } else {
+            vault.check_disk()
+        }
+        .map_err(|e| e.to_string())?;
+        let id = vault.session;
+        self.invalidate_tickets();
+        *guard = Some(vault);
+        Ok(id)
+    }
+
     /// Check on every access, including an automatic SSH or RDP reconnect
     /// immediately after wake, before the background task gets a chance to run.
     pub fn lock(&self) -> MutexGuard<'_, Option<Vault>> {
-        let mut guard = self.0.lock();
+        let mut guard = self.current.lock();
         if guard.as_ref().is_some_and(|vault| vault.idle.expired()) {
+            self.invalidate_tickets();
             *guard = None;
         }
         guard
@@ -92,6 +160,7 @@ impl VaultSlot {
         vault.idle_minutes(minutes);
         let idle = &mut vault.idle;
         if idle.expired() {
+            self.invalidate_tickets();
             *guard = None;
             return false;
         }
@@ -142,8 +211,64 @@ impl VaultSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::tests::tmp_path;
+    use crate::vault::tests::{cleanup, tmp_path};
     use std::fs;
+
+    #[test]
+    fn manual_lock_cancels_both_queued_and_already_derived_unlocks() {
+        let path = tmp_path();
+        let slot = VaultSlot::default();
+        let ticket = slot.unlock_ticket();
+        let candidate = Vault::prepare_new(&path, "test").unwrap();
+        slot.manual_lock();
+        assert_eq!(slot.install(ticket, candidate, true).unwrap_err(), LOCKED);
+        assert_eq!(
+            slot.open(ticket, &path, "test", true, 1).unwrap_err(),
+            LOCKED
+        );
+        assert!(!path.exists());
+
+        let candidate = Vault::create(&path, "test").unwrap();
+        let ticket = slot.unlock_ticket();
+        slot.manual_lock();
+        let fresh = slot
+            .open(slot.unlock_ticket(), &path, "test", false, 1)
+            .unwrap();
+        assert_eq!(slot.install(ticket, candidate, false).unwrap_err(), LOCKED);
+        assert_eq!(slot.session().unwrap(), fresh);
+        slot.manual_lock();
+        assert!(slot.lock().is_none());
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_missing_file_requires_explicit_creation_and_changes_during_unlock_are_rejected() {
+        let path = tmp_path();
+        let slot = VaultSlot::default();
+        let open = |create| slot.open(slot.unlock_ticket(), &path, "test", create, 5);
+        assert_eq!(
+            open(false).unwrap_err(),
+            VaultError::MissingFile.to_string()
+        );
+        assert!(!path.exists());
+        assert!(!path.with_added_extension("lock").exists());
+        open(true).unwrap();
+        let candidate = slot.lock().take().unwrap();
+        let before = fs::read(&path).unwrap();
+        assert_eq!(
+            open(true).unwrap_err(),
+            VaultError::AlreadyExists.to_string()
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::write(&path, b"different").unwrap();
+        assert_eq!(
+            slot.install(slot.unlock_ticket(), candidate, false)
+                .unwrap_err(),
+            VaultError::Changed.to_string()
+        );
+        assert!(slot.lock().is_none());
+        cleanup(&path);
+    }
 
     #[test]
     fn native_expiry_cannot_be_undone_by_a_late_activity_or_reconnect() {
@@ -161,7 +286,7 @@ mod tests {
         assert!(slot.activity(1, true));
         slot.lock().as_mut().unwrap().idle.last -= Duration::from_secs(61);
         assert!(slot.lock().is_none());
-        fs::remove_file(path).unwrap();
+        cleanup(&path);
     }
 
     #[test]
@@ -173,7 +298,7 @@ mod tests {
         vault.idle.wall -= Duration::from_secs(61);
         *slot.lock() = Some(vault);
         assert!(slot.lock().is_none());
-        fs::remove_file(path).unwrap();
+        cleanup(&path);
     }
 
     #[tokio::test]
@@ -186,13 +311,13 @@ mod tests {
         // Inspect the underlying mutex directly. Calling slot.lock() here
         // would also expire the vault and mask a broken watcher.
         tokio::time::timeout(Duration::from_secs(5), async {
-            while slot.0.lock().is_some() {
+            while slot.current.lock().is_some() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         })
         .await
         .unwrap();
-        fs::remove_file(path).unwrap();
+        cleanup(&path);
     }
 
     #[test]
@@ -207,6 +332,6 @@ mod tests {
         let idle = &guard.as_ref().unwrap().idle;
         assert_eq!(idle.last, last);
         assert_eq!(idle.timeout, Duration::from_secs(900));
-        fs::remove_file(path).unwrap();
+        cleanup(&path);
     }
 }

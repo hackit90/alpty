@@ -1,0 +1,130 @@
+.git-view .pagehead,
+.git-view .actions,
+.git-current,
+.git-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.git-current {
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.git-current span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.git-current svg {
+  color: var(--brand);
+  flex: none;
+}
+.git-current h2 {
+  margin-right: 6px;
+}
+.git-view section {
+  margin-top: 26px;
+}
+.git-heading {
+  justify-content: space-between;
+}
+.git-heading input {
+  width: min(100%, 240px);
+}
+.git-view section > p {
+  padding: 12px 0;
+  color: var(--muted);
+}
+.git-view table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin-top: 10px;
+}
+.git-view :is(th, td) {
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+.git-view th {
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--side);
+}
+.git-view th:first-child {
+  width: 52%;
+}
+.git-view code,
+.git-id {
+  font: 12px var(--mono);
+}
+.git-view td code {
+  white-space: pre-wrap;
+}
+.git-view :is(td, li span, .git-current) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.git-view ul {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+.git-view li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.git-view small,
+.git-view time {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.git-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--strong);
+  padding: 3px 4px;
+}
+.git-id:hover {
+  text-decoration: underline;
+}
+@media (max-width: 860px) {
+  .git-view th:first-child {
+    width: 43%;
+  }
+  .git-view li {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 10px;
+  }
+  .git-view time {
+    grid-column: 2;
+  }
+}
+
+.git-id {
+  position: relative;
+}
+.git-id small {
+  position: absolute;
+  left: 4px;
+  top: 100%;
+  white-space: nowrap;
+  color: var(--muted);
+  font:
+    11px/1.2 Inter,
+    sans-serif;
+}
+.git-id small[role='alert'] {
+  color: var(--rose);
+  white-space: normal;
+}

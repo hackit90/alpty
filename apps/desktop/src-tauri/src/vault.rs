@@ -10,15 +10,18 @@ use argon2::Argon2;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use ctutils::CtEq;
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 use uuid::Uuid;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
+pub(crate) mod backup;
+mod file;
 mod session;
 pub use session::VaultSlot;
+
+const CURRENT_VERSION: u8 = 2;
 
 #[derive(Debug, Error)]
 pub enum VaultError {
@@ -42,6 +45,16 @@ pub enum VaultError {
     Io(#[from] std::io::Error),
     #[error("Der Tresor wurde extern geändert. Bitte sperren und erneut entsperren.")]
     Changed,
+    #[error("Die Tresordatei fehlt.")]
+    MissingFile,
+    #[error("Ein Tresor ist bereits vorhanden.")]
+    AlreadyExists,
+    #[error("Ein anderer Vorgang verwendet den Tresor. Bitte erneut versuchen.")]
+    Busy,
+    #[error("Die Tresordatei ist größer als 32 MiB.")]
+    TooLarge,
+    #[error("Bitte eine reguläre Datei ohne Verknüpfung verwenden.")]
+    NotRegular,
     #[error("Schlüsselableitung fehlgeschlagen.")]
     Argon2,
     #[error("Zufallsquelle nicht verfügbar.")]
@@ -73,6 +86,7 @@ struct VaultFile {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Sealed {
     nonce: String,
     ciphertext: String,
@@ -84,8 +98,8 @@ struct LegacyEntry {
     label: String,
     kind: String,
     username: Option<String>,
-    #[serde(flatten)]
-    sealed: Sealed,
+    nonce: String,
+    ciphertext: String,
 }
 
 #[derive(Serialize, Deserialize, ZeroizeOnDrop)]
@@ -176,8 +190,8 @@ impl VaultEntry {
         passphrase: &str,
     ) -> Result<Self, VaultError> {
         const MAX_BYTES: u64 = 512 * 1024;
-        let meta = fs::metadata(path)?;
-        if !meta.is_file() || meta.len() > MAX_BYTES {
+        let file = file::open_input(path).map_err(|_| VaultError::KeyFile)?;
+        if file.metadata()?.len() > MAX_BYTES {
             return Err(VaultError::KeyFile);
         }
         let mut entry = Self {
@@ -188,9 +202,7 @@ impl VaultEntry {
             secret: String::new(),
             public_key: None,
         };
-        fs::File::open(path)?
-            .take(MAX_BYTES + 1)
-            .read_to_string(&mut entry.secret)?;
+        file.take(MAX_BYTES + 1).read_to_string(&mut entry.secret)?;
         if entry.secret.len() as u64 > MAX_BYTES {
             return Err(VaultError::KeyFile);
         }
@@ -271,6 +283,7 @@ pub struct Vault {
     path: PathBuf,
     // Retain only encrypted bytes, to detect other writers before replacing.
     previous: Vec<u8>,
+    version: u8,
     // An import, password change or key generation started before locking must
     // never be committed to a different unlock, even for the same vault file.
     session: Uuid,
@@ -278,23 +291,66 @@ pub struct Vault {
 }
 
 impl Vault {
+    pub(crate) fn exists(path: &Path) -> Result<bool, VaultError> {
+        file::exists(path)
+    }
+
     pub fn create(path: &Path, master_password: &str) -> Result<Self, VaultError> {
+        let vault = Self::prepare_new(path, master_password)?;
+        vault.create_file()?;
+        Ok(vault)
+    }
+
+    // Creating the file is deferred until the request is still authorized
+    // after key derivation. A cancelled create must leave no empty vault.
+    fn prepare_new(path: &Path, master_password: &str) -> Result<Self, VaultError> {
+        if file::exists(path)? {
+            return Err(VaultError::AlreadyExists);
+        }
         let mut vault = Self {
             key: FileKey::fresh(master_password)?,
             entries: Vec::new(),
             path: path.to_owned(),
             previous: Vec::new(),
+            version: CURRENT_VERSION,
             session: Uuid::new_v4(),
             idle: session::Idle::default(),
         };
         vault.previous = vault.encode(&vault.key)?;
-        atomic_create(path, &vault.previous)?;
         Ok(vault)
     }
 
+    fn create_file(&self) -> Result<(), VaultError> {
+        let _lock = file::lock_vault(&self.path)?;
+        if file::exists(&self.path)? {
+            return Err(VaultError::AlreadyExists);
+        }
+        atomic_create(&self.path, &self.previous)?;
+        Ok(())
+    }
+
     pub fn unlock(path: &Path, master_password: &str) -> Result<Self, VaultError> {
-        let previous = fs::read(path)?;
+        Self::decode(path, master_password, file::read_vault(path)?, true)
+    }
+
+    fn from_v2(path: &Path, master_password: &str, previous: Vec<u8>) -> Result<Self, VaultError> {
+        Self::decode(path, master_password, previous, false)
+    }
+
+    fn is_current_version(&self) -> bool {
+        self.version == CURRENT_VERSION
+    }
+
+    fn decode(
+        path: &Path,
+        master_password: &str,
+        previous: Vec<u8>,
+        allow_legacy: bool,
+    ) -> Result<Self, VaultError> {
         let file: VaultFile = serde_json::from_slice(&previous).map_err(|_| VaultError::Invalid)?;
+        if file.version != CURRENT_VERSION && !(allow_legacy && file.version == 0) {
+            return Err(VaultError::Invalid);
+        }
         let salt = B64.decode(&file.salt).map_err(|_| VaultError::Invalid)?;
         let (m_cost, t_cost, p_cost) = (file.argon2_m_cost, file.argon2_t_cost, file.argon2_p_cost);
         // Never allow a malformed file to demand arbitrary memory or CPU.
@@ -314,7 +370,7 @@ impl Vault {
         .derive(master_password)?;
         let cipher = make_cipher(&key.bytes);
         let entries = match (file.version, file.sealed, file.entries) {
-            (2, Some(sealed), None) => {
+            (CURRENT_VERSION, Some(sealed), None) => {
                 let bytes = decrypt(&cipher, sealed)?;
                 serde_json::from_slice(&bytes).map_err(|_| VaultError::Invalid)?
             }
@@ -322,7 +378,13 @@ impl Vault {
             (0, None, Some(legacy_entries)) => {
                 let mut entries = Vec::with_capacity(legacy_entries.len());
                 for legacy in legacy_entries {
-                    let bytes = decrypt(&cipher, legacy.sealed)?;
+                    let bytes = decrypt(
+                        &cipher,
+                        Sealed {
+                            nonce: legacy.nonce,
+                            ciphertext: legacy.ciphertext,
+                        },
+                    )?;
                     let secret = std::str::from_utf8(&bytes)
                         .map_err(|_| VaultError::Invalid)?
                         .to_owned();
@@ -344,6 +406,7 @@ impl Vault {
             entries,
             path: path.to_owned(),
             previous,
+            version: file.version,
             session: Uuid::new_v4(),
             idle: session::Idle::default(),
         })
@@ -358,7 +421,7 @@ impl Vault {
             .encrypt(&aes_gcm::Nonce::from(nonce), plaintext.as_slice())
             .map_err(|_| VaultError::Encrypt)?;
         let file = VaultFile {
-            version: 2,
+            version: CURRENT_VERSION,
             salt: B64.encode(&key.params.salt),
             argon2_m_cost: key.params.m_cost,
             argon2_t_cost: key.params.t_cost,
@@ -369,7 +432,11 @@ impl Vault {
             }),
             entries: None,
         };
-        serde_json::to_vec_pretty(&file).map_err(|_| VaultError::Invalid)
+        let encoded = serde_json::to_vec_pretty(&file).map_err(|_| VaultError::Invalid)?;
+        if encoded.len() as u64 > file::MAX_VAULT_BYTES {
+            return Err(VaultError::TooLarge);
+        }
+        Ok(encoded)
     }
 
     fn save(&mut self) -> Result<(), VaultError> {
@@ -398,11 +465,18 @@ impl Vault {
         bytes: Vec<u8>,
         write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
     ) -> Result<(), VaultError> {
-        if fs::read(&self.path)? != self.previous {
-            return Err(VaultError::Changed);
-        }
+        let _lock = file::lock_vault(&self.path)?;
+        self.check_disk()?;
         write(&self.path, &bytes)?;
         self.previous = bytes;
+        self.version = CURRENT_VERSION;
+        Ok(())
+    }
+
+    fn check_disk(&self) -> Result<(), VaultError> {
+        if file::read_vault(&self.path)? != self.previous {
+            return Err(VaultError::Changed);
+        }
         Ok(())
     }
 
@@ -538,9 +612,53 @@ fn make_cipher(key_bytes: &[u8; 32]) -> Aes256Gcm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     pub(super) fn tmp_path() -> PathBuf {
         std::env::temp_dir().join(format!("alpty_vault_{}.json", uuid::Uuid::new_v4()))
+    }
+
+    pub(super) fn cleanup(path: &Path) {
+        fs::remove_file(path).unwrap();
+        fs::remove_file(path.with_added_extension("lock")).unwrap();
+    }
+
+    #[test]
+    fn concurrent_publish_is_blocked_between_comparison_and_replacement() {
+        let path = tmp_path();
+        let mut first = Vault::create(&path, "test").unwrap();
+        let mut other = Vault::unlock(&path, "test").unwrap();
+        let next = first.encode(&first.key).unwrap();
+        first
+            .publish(next, |target, bytes| {
+                // This callback runs after the check but before the rename.
+                assert!(matches!(other.save(), Err(VaultError::Busy)));
+                atomic_write(target, bytes)?;
+                assert!(matches!(file::lock_vault(target), Err(VaultError::Busy)));
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(other.save(), Err(VaultError::Changed)));
+        assert_eq!(fs::read(&path).unwrap(), first.previous);
+        first.save().unwrap();
+        cleanup(&path);
+    }
+
+    #[test]
+    fn creation_rechecks_the_destination_after_deriving_the_key() {
+        let path = tmp_path();
+        let pending = Vault::prepare_new(&path, "test").unwrap();
+        let lock = file::lock_vault(&path).unwrap();
+        assert!(matches!(pending.create_file(), Err(VaultError::Busy)));
+        assert!(!path.exists());
+        drop(lock);
+        fs::write(&path, b"other").unwrap();
+        assert!(matches!(
+            pending.create_file(),
+            Err(VaultError::AlreadyExists)
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"other");
+        cleanup(&path);
     }
 
     // V1: Create vault — file exists
@@ -549,7 +667,7 @@ mod tests {
         let p = tmp_path();
         Vault::create(&p, "pw").expect("create");
         assert!(p.exists());
-        let _ = fs::remove_file(&p);
+        cleanup(&p);
     }
 
     // V2: Unlock with correct password succeeds
@@ -562,7 +680,7 @@ mod tests {
             Vault::unlock(&p, "wrong").is_err(),
             "even an empty vault must verify the master password"
         );
-        let _ = fs::remove_file(&p);
+        cleanup(&p);
     }
 
     // V3: Unlock with wrong password fails (no panic)
@@ -581,7 +699,7 @@ mod tests {
         v.save().expect("save");
         // Wrong password should fail on decryption, not panic
         assert!(Vault::unlock(&p, "wrong").is_err());
-        let _ = fs::remove_file(&p);
+        cleanup(&p);
     }
 
     // V4: Roundtrip — save and reload entry
@@ -602,7 +720,7 @@ mod tests {
         assert!(!disk.contains("ghp_xyz") && !disk.contains("GH Token"));
         let r = Vault::unlock(&p, "pw4").expect("unlock");
         assert_eq!(r.get("abc").unwrap().secret, "ghp_xyz");
-        let _ = fs::remove_file(&p);
+        cleanup(&p);
     }
 
     // V5: Key derivation is deterministic
@@ -630,7 +748,7 @@ mod tests {
         assert_eq!(response[0]["kind"], "ssh_key");
         assert!(response[0].get("secret").is_none());
         assert!(!fs::read_to_string(&p).unwrap().contains("PRIVATE KEY"));
-        fs::remove_file(p).unwrap();
+        cleanup(&p);
     }
 
     #[test]
@@ -702,7 +820,7 @@ mod tests {
         assert!(!fs::read_to_string(&path).unwrap().contains("PRIVATE KEY"));
         reopened.remove(&generated.id).unwrap();
         assert!(Vault::unlock(&path, "next").unwrap().list().is_empty());
-        fs::remove_file(path).unwrap();
+        cleanup(&path);
     }
 
     #[test]
@@ -736,7 +854,7 @@ mod tests {
             generated.public_key
         );
         assert!(Vault::unlock(&path, "new").is_err());
-        fs::remove_file(path).unwrap();
+        cleanup(&path);
     }
 
     #[test]
@@ -751,7 +869,7 @@ mod tests {
             Err(VaultError::Changed)
         ));
         assert_eq!(fs::read(&path).unwrap(), b"truncated");
-        fs::remove_file(path).unwrap();
+        cleanup(&path);
     }
 
     #[test]
@@ -771,7 +889,12 @@ mod tests {
         })
         .to_string();
         fs::write(&p, &legacy).unwrap();
+        assert!(matches!(
+            Vault::from_v2(&p, "legacy", legacy.as_bytes().to_vec()),
+            Err(VaultError::Invalid)
+        ));
         let mut vault = Vault::unlock(&p, "legacy").unwrap();
+        assert!(!vault.is_current_version());
         assert_eq!(fs::read_to_string(&p).unwrap(), legacy);
         vault
             .put(VaultEntry {
@@ -784,6 +907,7 @@ mod tests {
             })
             .unwrap();
         let current = Vault::unlock(&p, "legacy").unwrap();
+        assert!(vault.is_current_version() && current.is_current_version());
         let entry = current.get("original-id").unwrap();
         assert_eq!(entry.secret, "original");
         assert_eq!(entry.label, "renamed");
@@ -797,7 +921,7 @@ mod tests {
         ));
         assert!(vault.get("original-id").is_some());
         assert_eq!(fs::read_to_string(&p).unwrap(), "other");
-        fs::remove_file(p).unwrap();
+        cleanup(&p);
     }
 
     #[test]

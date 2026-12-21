@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t } from './i18n'
 import {
   ArrowRight,
@@ -28,10 +28,11 @@ type Props = Draft & {
   start: (p: SessionProfile, c: Credentials) => Promise<void>
   unlocked: boolean
   unlock: (pw: string) => Promise<void>
+  cancelUnlock: () => void
 }
 
 export function Connect(props: Props) {
-  const { initial, mode, close, info, unlocked } = props
+  const { initial, mode, info, unlocked } = props
   const [s, set] = useState<SessionKind>(initial.session)
   const [name, setName] = useState(initial.name),
     [folder, setFolder] = useState(initial.folder || ''),
@@ -59,9 +60,45 @@ export function Connect(props: Props) {
   const [rdpLayout, setRdpLayout] = useState(0)
   const [external, setExternal] = useState(false)
   const [master, setMaster] = useState('')
+  const pendingUnlock = useRef<AbortController>()
   const saved = props.saved.some((p) => p.id === initial.id)
   const [remember, rememberSet] = useState(mode === 'create')
   const { busy, error, run, setError } = useTask()
+  // A closed dialog or a switch away from vault authentication revokes only
+  // the request started here. A vault that was already open stays open.
+  useLayoutEffect(() => {
+    setMaster('')
+    return () => pendingUnlock.current?.abort()
+  }, [s.type, auth, routeUsesVault, external])
+  function close() {
+    pendingUnlock.current?.abort()
+    props.close()
+  }
+  function unlockVault() {
+    if (!master || pendingUnlock.current) return
+    void run(async () => {
+      const request = new AbortController()
+      pendingUnlock.current = request
+      setMaster('')
+      try {
+        const exists = await api.invoke<boolean>('vault_exists')
+        if (request.signal.aborted) return
+        if (!exists)
+          throw Error(
+            t(
+              'Open Vault to create or restore a vault first.',
+              'Zuerst unter „Tresor“ einen Tresor anlegen oder wiederherstellen.',
+            ),
+          )
+        request.signal.addEventListener('abort', props.cancelUnlock, { once: true })
+        await props.unlock(master)
+      } catch (error) {
+        if (!request.signal.aborted) throw error
+      } finally {
+        pendingUnlock.current = undefined
+      }
+    })
+  }
   useEffect(() => {
     if (s.type !== 'serial') return
     let stop = false
@@ -129,7 +166,6 @@ export function Connect(props: Props) {
     setPass('')
     setPath('')
     setVaultId('')
-    setMaster('')
   }
   const submit = (connect: boolean) =>
     run(async () => {
@@ -418,27 +454,16 @@ export function Connect(props: Props) {
                       type="password"
                       autoComplete="off"
                       value={master}
+                      readOnly={busy}
                       onChange={(e) => setMaster(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+                        e.preventDefault()
+                        if (!e.repeat) unlockVault()
+                      }}
                     />
                   </label>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={!master || busy}
-                    onClick={() =>
-                      run(async () => {
-                        if (!(await api.invoke('vault_exists')))
-                          throw Error(
-                            t(
-                              'Open Vault and create a vault first.',
-                              'Zuerst unter „Tresor“ einen Tresor anlegen.',
-                            ),
-                          )
-                        await props.unlock(master)
-                        setMaster('')
-                      })
-                    }
-                  >
+                  <button type="button" className="btn" disabled={!master || busy} onClick={unlockVault}>
                     <ShieldCheck />
                     {t('Unlock', 'Entsperren')}
                   </button>

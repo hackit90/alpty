@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Check,
   Copy,
+  Archive,
+  ArchiveRestore,
   FileKey,
   KeyRound,
   LockKeyhole,
@@ -73,7 +75,7 @@ export function useVaultTimeout(
 
 type VaultProps = {
   unlocked: boolean
-  unlock: (pw: string) => Promise<void>
+  unlock: (pw: string, create?: boolean) => Promise<void>
   lock: () => Promise<void>
   notify: (message: string) => void
 }
@@ -106,19 +108,25 @@ export default function Vault({ unlocked, unlock, lock, notify }: VaultProps) {
       ) : unlocked ? (
         <Entries lock={lock} notify={notify} />
       ) : (
-        <Locked unlock={unlock} />
+        <Locked unlock={unlock} notify={notify} />
       )}
     </div>
   )
 }
 
-function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
+function Locked({ unlock, notify }: Pick<VaultProps, 'unlock' | 'notify'>) {
+  const [restore, setRestore] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
   const [exists, setExists] = useState<boolean>()
-  const { busy, error, run } = useTask()
+  const { busy, error, run, setError } = useTask()
   const check = () => run(async () => setExists(await invoke<boolean>('vault_exists')))
   useEffect(() => {
     void check()
   }, [])
+  useEffect(() => {
+    if (!busy) input.current?.focus()
+  }, [busy, restore, exists])
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -127,10 +135,26 @@ function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
       const data = new FormData(form)
       const password = String(data.get('master') || '')
       if (!password || exists === undefined) return
-      if (!exists && password !== data.get('confirm'))
+      if (!exists && !restore && password !== data.get('confirm'))
         throw uiError('Passwords do not match.', 'Die Passwörter stimmen nicht überein.')
       form.reset()
-      await unlock(password)
+      try {
+        if (restore && !exists) {
+          if (!(await invoke<boolean>('vault_restore', { password }))) return
+          setRestore(false)
+          setExists(true)
+          notify(
+            t('Backup restored. Unlock your vault.', 'Sicherung wiederhergestellt. Entsperre den Tresor.'),
+          )
+        } else {
+          await unlock(password, !exists)
+        }
+      } catch (err) {
+        const present = await invoke<boolean>('vault_exists').catch(() => undefined)
+        setExists(present)
+        if (present !== false) setRestore(false)
+        throw err
+      }
     })
   }
 
@@ -144,6 +168,7 @@ function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
         )}
       />
       <form
+        key={exists ? 'open' : restore ? 'restore' : 'create'}
         className="stack"
         style={{ maxWidth: 420, margin: 'clamp(0px, 20vh - 118px, 72px) auto 0' }}
         onSubmit={submit}
@@ -166,10 +191,20 @@ function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
               <h2>
                 {exists
                   ? t('Vault locked', 'Tresor gesperrt')
-                  : t('Set up a local vault', 'Lokalen Tresor einrichten')}
+                  : restore
+                    ? t('Restore a vault', 'Tresor wiederherstellen')
+                    : t('Set up a local vault', 'Lokalen Tresor einrichten')}
               </h2>
             </div>
-            {!exists && (
+            {!exists && restore && (
+              <p>
+                {t(
+                  'Enter the backup’s original password and choose its .alptyvault file. The restored vault stays locked.',
+                  'Gib das Passwort der Sicherung ein und wähle die .alptyvault-Datei aus. Der Tresor bleibt danach gesperrt.',
+                )}
+              </p>
+            )}
+            {!exists && !restore && (
               <p>
                 {t(
                   'Keep your master password safe. You cannot recover the vault without it.',
@@ -180,24 +215,45 @@ function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
             <label>
               {t('Master password', 'Master-Passwort')}
               <input
+                ref={input}
                 autoFocus
                 type="password"
                 required
                 name="master"
-                autoComplete={exists ? 'current-password' : 'new-password'}
+                autoComplete={exists || restore ? 'current-password' : 'new-password'}
                 disabled={busy}
               />
             </label>
-            {!exists && (
+            {!exists && !restore && (
               <label>
                 {t('Confirm master password', 'Master-Passwort bestätigen')}
                 <input type="password" required name="confirm" autoComplete="new-password" disabled={busy} />
               </label>
             )}
+            <Notice>{error}</Notice>
             <button className="btn primary" disabled={busy}>
-              {busy ? <Busy /> : exists ? <UnlockKeyhole /> : <ShieldCheck />}
-              {exists ? t('Unlock', 'Entsperren') : t('Create vault', 'Tresor erstellen')}
+              {busy ? <Busy /> : exists ? <UnlockKeyhole /> : restore ? <ArchiveRestore /> : <ShieldCheck />}
+              {exists
+                ? t('Unlock', 'Entsperren')
+                : restore
+                  ? t('Choose backup', 'Sicherung auswählen')
+                  : t('Create vault', 'Tresor erstellen')}
             </button>
+            {!exists && (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => {
+                  setError('')
+                  setRestore(!restore)
+                }}
+              >
+                {restore
+                  ? t('Back to setup', 'Zurück zur Einrichtung')
+                  : t('Restore from backup', 'Sicherung wiederherstellen')}
+              </button>
+            )}
             <div className="hint">
               {t(
                 'Encrypted locally with AES-256-GCM and Argon2id.',
@@ -206,8 +262,15 @@ function Locked({ unlock }: Pick<VaultProps, 'unlock'>) {
             </div>
           </>
         )}
-        <Notice>{error}</Notice>
+        {exists === undefined && <Notice>{error}</Notice>}
+        {exists && (
+          <button className="btn" type="button" disabled={busy} onClick={() => setChecking(true)}>
+            <ShieldCheck />
+            {t('Verify backup', 'Sicherung prüfen')}
+          </button>
+        )}
       </form>
+      {checking && <Backups close={() => setChecking(false)} save={false} />}
     </>
   )
 }
@@ -216,6 +279,7 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
   const [entries, setEntries] = useState<VaultEntry[]>([])
   const [editor, setEditor] = useState<Editor>()
   const [changing, setChanging] = useState(false)
+  const [backups, setBackups] = useState(false)
   const [key, setKey] = useState<PublicKey>()
   const [search, setSearch] = useState('')
   const { busy, error, run } = useTask()
@@ -264,6 +328,10 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          <button className="btn" disabled={busy} onClick={() => setBackups(true)}>
+            <Archive />
+            {t('Backups', 'Sicherungen')}
+          </button>
           <button className="btn" disabled={busy} onClick={() => setEditor({ mode: 'generate' })}>
             <KeyRound />
             {t('Generate key', 'Schlüssel erzeugen')}
@@ -346,6 +414,7 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
           )
         )}
       </div>
+      {backups && <Backups close={() => setBackups(false)} save />}
       {changing && (
         <ChangePassword
           close={() => setChanging(false)}
@@ -358,6 +427,110 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
       {editor && <EntryDialog editor={editor} close={() => setEditor(undefined)} done={saved} />}
       {key && <PublicKeyDialog value={key.public_key} close={() => setKey(undefined)} notify={notify} />}
     </>
+  )
+}
+
+function Backups({ close, save }: { close: () => void; save: boolean }) {
+  const { busy, error, run } = useTask()
+  const [saved, setSaved] = useState(false)
+  const [action, setAction] = useState<'save' | 'verify'>(save ? 'save' : 'verify')
+  const [count, setCount] = useState<number>()
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!busy && count === undefined && action === 'verify') input.current?.focus()
+  }, [busy, count, action])
+  const verify = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const field = input.current
+    if (!field || busy) return
+    const password = field.value
+    field.value = ''
+    setAction('verify')
+    setSaved(false)
+    setCount(undefined)
+    void run(async () => {
+      const total = await invoke<number | null>('vault_verify_backup', { password })
+      if (total !== null) setCount(total)
+    })
+  }
+  return (
+    <Modal
+      icon={Archive}
+      title={save ? t('Vault backups', 'Tresorsicherungen') : t('Verify backup', 'Sicherung prüfen')}
+      close={() => {
+        if (!busy) close()
+      }}
+    >
+      <div className="stack">
+        {save && (
+          <>
+            <p>
+              {t(
+                'The encrypted copy keeps your current password even if you change it later.',
+                'Die verschlüsselte Kopie behält dein aktuelles Master-Passwort, auch wenn du es später änderst.',
+              )}
+            </p>
+            <button
+              className="btn primary"
+              type="button"
+              data-focus
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  setAction('save')
+                  if (input.current) input.current.value = ''
+                  setSaved(false)
+                  setCount(undefined)
+                  setSaved(await invoke<boolean>('vault_backup'))
+                })
+              }
+            >
+              {busy && action === 'save' ? <Busy /> : <Archive />}
+              {t('Back up vault', 'Tresor sichern')}
+            </button>
+            {action === 'save' && <Notice>{error}</Notice>}
+            {saved && (
+              <p role="status">{t('Encrypted backup saved.', 'Verschlüsselte Sicherung gespeichert.')}</p>
+            )}
+            <h3>{t('Verify backup', 'Sicherung prüfen')}</h3>
+          </>
+        )}
+        <p>
+          {t(
+            'Check a backup without replacing your vault. To restore on a new device, choose “Restore from backup” before creating a vault.',
+            'Prüfe eine Sicherung, ohne den Tresor zu ändern. Wähle auf einem neuen Gerät vor dem Anlegen eines Tresors „Sicherung wiederherstellen“.',
+          )}
+        </p>
+        <form className="stack" onSubmit={verify}>
+          <label>
+            {t('Backup password', 'Passwort der Sicherung')}
+            <input
+              type="password"
+              ref={input}
+              autoComplete="off"
+              required
+              disabled={busy}
+              onChange={() => setCount(undefined)}
+            />
+          </label>
+          {action === 'verify' && <Notice>{error}</Notice>}
+          {count !== undefined && (
+            <p role="status">
+              {t('Backup verified. Entries', 'Sicherung geprüft. Einträge')} · {count}
+            </p>
+          )}
+          <div className="bottom">
+            <button type="button" className="btn" disabled={busy} onClick={close}>
+              {t('Close', 'Schließen')}
+            </button>
+            <button className={save ? 'btn' : 'btn primary'} disabled={busy}>
+              {busy && action === 'verify' ? <Busy /> : <ShieldCheck />}
+              {t('Choose and verify', 'Auswählen und prüfen')}
+            </button>
+          </div>
+        </form>
+      </div>
+    </Modal>
   )
 }
 

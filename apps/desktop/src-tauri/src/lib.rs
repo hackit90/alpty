@@ -24,6 +24,7 @@ use crate::{
     vault::{Vault, VaultEntry},
 };
 
+mod git;
 pub mod import;
 mod macro_io;
 mod macros;
@@ -317,33 +318,28 @@ async fn pty_kill(state: State<'_, AppState>, id: String) -> Result<(), String> 
 
 #[tauri::command]
 fn vault_exists(state: State<'_, AppState>) -> Result<bool, String> {
-    state.vault_path().try_exists().map_err(|e| e.to_string())
+    Vault::exists(&state.vault_path()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn vault_unlock(
     state: State<'_, AppState>,
     master_password: String,
+    create: bool,
     minutes: Option<u8>,
 ) -> Result<(), String> {
+    let ticket = state.vault.unlock_ticket();
     let path = state.vault_path();
     let shared = Arc::clone(&state.vault);
     let password = zeroize::Zeroizing::new(master_password);
-    tokio::task::spawn_blocking(move || {
-        // Serialize unlock, create and lock while keeping Argon2 off the UI thread.
-        let mut guard = shared.lock();
-        let vault = if path.try_exists().map_err(|e| e.to_string())? {
-            Vault::unlock(&path, &password)
-        } else {
-            Vault::create(&path, &password)
-        };
-        let mut vault = vault.map_err(|e| e.to_string())?;
-        vault.idle_minutes(minutes.unwrap_or(15));
-        *guard = Some(vault);
-        Ok::<_, String>(())
+    let session = tokio::task::spawn_blocking(move || {
+        shared.open(ticket, &path, &password, create, minutes.unwrap_or(15))
     })
     .await
     .map_err(|e| e.to_string())??;
+    if state.vault.session()? != session {
+        return Err("Tresor ist gesperrt.".into());
+    }
     state.vault.watch();
     Ok(())
 }
@@ -370,7 +366,7 @@ async fn vault_change_password(
 
 #[tauri::command]
 fn vault_lock(state: State<'_, AppState>) {
-    *state.vault.lock() = None;
+    state.vault.manual_lock();
 }
 
 #[tauri::command]
@@ -618,6 +614,7 @@ pub fn run() {
     env_logger::init();
 
     tauri::Builder::default()
+        .manage(git::Workspace::default())
         .manage(ssh::attempt::Attempts::default())
         .manage(rdp::Sessions::default())
         .manage(vnc::Sessions::default())
@@ -646,6 +643,8 @@ pub fn run() {
             vnc::vnc_write,
             vnc::vnc_close,
             xserver::x11_send,
+            git::git_snapshot,
+            git::git_close,
             // Session profiles
             session_list,
             session_save,
@@ -694,6 +693,9 @@ pub fn run() {
             pty_resize,
             pty_kill,
             // Vault
+            vault::backup::vault_backup,
+            vault::backup::vault_verify_backup,
+            vault::backup::vault_restore,
             vault_exists,
             vault_generate_key,
             vault_import_key,

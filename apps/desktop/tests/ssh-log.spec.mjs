@@ -15,10 +15,22 @@ test.beforeEach(async ({ page }) => {
       },
     })
     let id = 0
+    const callbacks = new Map()
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' } },
-      transformCallback: () => ++id,
+      transformCallback: (handler) => {
+        callbacks.set(++id, handler)
+        return id
+      },
       invoke: async (cmd, args) => {
+        if (cmd === 'plugin:event|listen') {
+          if (args.event === 'tauri://close-requested')
+            window.closeRequest = () =>
+              callbacks.get(args.handler)({ event: args.event, id: 1, payload: null })
+          return 1
+        }
+        if (cmd === 'plugin:window|destroy') window.destroyed = true
+        if (cmd === 'pty_spawn') return 'local-' + ++id
         if (cmd === 'ssh_reserve') {
           window.calls.push(cmd)
           const value = 'pending-' + ++id
@@ -65,7 +77,6 @@ test.beforeEach(async ({ page }) => {
           return []
         if (cmd === 'sftp_home') return '/'
         if (cmd === 'local_info') return { os: 'macOS', username: 'tester', hostname: 'test' }
-        if (cmd === 'plugin:event|listen') return 1
         return null
       },
     }
@@ -74,7 +85,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
-async function connect(page, protocol = 'ssh', auth = 'agent') {
+async function connect(page, protocol = 'ssh', auth = 'agent', delay = '60') {
   await page.getByLabel('Protocol', { exact: true }).selectOption(protocol)
   await page.locator('#quick').fill('private-user@private-host.example:2222')
   await page.locator('#quick').press('Enter')
@@ -82,7 +93,7 @@ async function connect(page, protocol = 'ssh', auth = 'agent') {
   await form.getByRole('combobox', { name: 'Authentication', exact: true }).selectOption(auth)
   if (auth === 'agent') {
     await form.getByLabel('Reconnect automatically').check()
-    await form.getByLabel('First retry (s)').fill('60')
+    await form.getByLabel('First retry (s)').fill(delay)
   }
   await form.locator('button[type=submit]').click()
 }
@@ -95,6 +106,63 @@ const calls = (page) => page.evaluate(() => window.calls)
 const log = (page) => button(page, 'Connection log').click()
 const retryNow = (page) => button(page, 'Reconnect now').click()
 
+test('a scheduled retry protects the last tab and window until cancelled', async ({ page }) => {
+  await connect(page)
+  await connected(page)
+  await drop(page)
+  const tab = page.locator('.tabname')
+  await expect(tab).toHaveAttribute('aria-description', 'Reconnecting')
+  await expect(tab.locator('.reconnecting')).toBeVisible()
+  await expect(page.locator('.panehead .reconnecting')).toBeVisible()
+  const dialog = page.getByRole('dialog')
+  await tab.click({ button: 'right' })
+  await expect(dialog).toBeVisible()
+  await expect(button(dialog, 'Restart session')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Meta+k')
+  await expect(dialog.getByRole('combobox')).toBeVisible()
+  await expect(dialog.getByText('Restart session')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByTitle(/^Close tab/).click()
+  await expect(dialog).toContainText('Close session?')
+  await button(dialog, 'Cancel').click()
+  await page.evaluate(() => window.closeRequest())
+  await expect(dialog).toContainText('Close window?')
+  expect(await page.evaluate(() => window.destroyed)).toBeFalsy()
+  await button(dialog, 'Cancel').click()
+  await page.keyboard.press('Meta+Shift+Enter')
+  await expect(page.locator('.toast')).toContainText('Already reconnecting')
+  await button(page, 'Cancel').click({ timeout: 1500 })
+  await expect(tab).toHaveAttribute('aria-description', 'Disconnected')
+  await expect(tab.locator('.closed')).toBeVisible()
+  await tab.click({ button: 'right' })
+  await expect(button(dialog, 'Restart session')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.closeRequest())
+  expect(await page.evaluate(() => window.destroyed)).toBe(true)
+  expect((await calls(page)).filter((v) => v === 'ssh_connect_cmd')).toHaveLength(1)
+})
+
+test('an automatic retry keeps the background tab pending without moving focus', async ({ page }) => {
+  await connect(page, 'ssh', 'agent', '1')
+  await connected(page)
+  await page.keyboard.press('Meta+t')
+  const input = page.locator('.pane:visible .xterm-helper-textarea')
+  await expect(input).toBeFocused()
+  await page.evaluate(() => window.answers.push('wait'))
+  await drop(page)
+  const tab = page.locator('.tabname').first()
+  await expect(tab).toHaveAttribute('title', /Reconnecting$/)
+  await page.waitForFunction(() => !!window.finishLogin)
+  await expect(tab).toHaveAttribute('aria-description', 'Reconnecting')
+  await expect(input).toBeFocused()
+  await page.evaluate(() => window.finishLogin())
+  await expect(tab).toHaveAttribute('aria-description', 'Connected')
+  await expect(page.locator('.tabname .connected')).toHaveCount(2)
+  await expect(input).toBeFocused()
+  expect((await calls(page)).filter((v) => v === 'ssh_connect_cmd')).toHaveLength(2)
+})
+
 test('retry now keeps the log in this tab and excludes identity, errors and terminal content', async ({
   page,
 }, info) => {
@@ -105,6 +173,13 @@ test('retry now keeps the log in this tab and excludes identity, errors and term
   )
   await drop(page)
   await expect(page.locator('.errline')).toContainText('60 s · 1/3')
+  const language = page.locator('header select[data-language]')
+  await language.selectOption('de')
+  await expect(page.locator('.tabname')).toHaveAttribute(
+    'aria-description',
+    'Verbindung wird wiederhergestellt',
+  )
+  await language.selectOption('en')
   await retryNow(page)
   await connected(page)
   await log(page)
@@ -125,7 +200,7 @@ test('retry now keeps the log in this tab and excludes identity, errors and term
   await expect(dialog).not.toContainText('private-')
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('Reconnect attempt')
   await page.keyboard.press('Escape')
-  await page.locator('header select[data-language]').selectOption('de')
+  await language.selectOption('de')
   await button(page, 'Verbindungsprotokoll').click()
   await expect(dialog).toContainText('Verbindung wiederhergestellt')
   await expect(dialog).not.toContainText('Reconnected')
@@ -161,8 +236,13 @@ test('cancel a running reconnect, discard a late response and never restore tunn
   await drop(page)
   await retryNow(page)
   await expect(page.locator('.ssh-opening')).toContainText('1/3')
+  await expect(page.locator('.tabname .reconnecting')).toBeVisible()
+  await expect(button(page, 'Cancel connection')).toBeFocused()
+  await page.keyboard.press('Meta+Shift+Enter')
+  await expect(button(page, 'Cancel connection')).toBeVisible()
   await button(page, 'Cancel connection').click()
   await expect(page.locator('.errline')).toContainText('cancelled')
+  await expect(page.locator('.tabname .closed')).toBeVisible()
   await page.evaluate(() => window.finishLogin())
   await expect.poll(() => calls(page)).toContainEqual(['ssh_disconnect', 'late'])
   const recorded = await calls(page)
@@ -181,9 +261,11 @@ test('retry limits apply to immediate retries and normal exit is never retried',
   await drop(page)
   for (let n = 0; n < 3; n++) {
     await expect(page.locator('.errline')).toContainText(60 * 2 ** n + ' s · ' + (n + 1) + '/3')
+    await expect(page.locator('.tabname .reconnecting')).toBeVisible()
     await retryNow(page)
   }
   await expect(button(page, 'Reconnect')).toBeVisible()
+  await expect(page.locator('.tabname .closed')).toBeVisible()
   expect((await calls(page)).filter((v) => v === 'ssh_connect_cmd')).toHaveLength(4)
   await log(page)
   await expect(page.getByRole('dialog')).toContainText('Retry limit reached')
@@ -193,6 +275,7 @@ test('retry limits apply to immediate retries and normal exit is never retried',
   await connect(page)
   await connected(page)
   await page.evaluate(() => window.channels.onmessage({ event: 'exit', data: { code: 12 } }))
+  await expect(page.locator('.tabname .closed')).toHaveCount(2)
   await expect(button(page, 'Reconnect now')).toHaveCount(0)
   await log(page)
   await expect(page.getByRole('dialog')).toContainText('Session ended with exit code 12')
@@ -238,6 +321,7 @@ test('a new host key stops an immediate retry without prompting or entering cred
   await drop(page)
   await retryNow(page)
   await expect(page.locator('.errline')).toContainText('Verify the host key')
+  await expect(page.locator('.tabname .closed')).toBeVisible()
   await expect(button(page, 'Trust and connect')).toHaveCount(0)
   await expect(button(page, 'Reconnect now')).toHaveCount(0)
   await log(page)

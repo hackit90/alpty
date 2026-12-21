@@ -276,8 +276,8 @@ export const ptyKill = (id: string): Promise<void> => invoke('pty_kill', { id })
 // Vault
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const vaultUnlock = (masterPassword: string, minutes: number): Promise<void> =>
-  invoke('vault_unlock', { masterPassword, minutes })
+export const vaultUnlock = (masterPassword: string, minutes: number, create: boolean): Promise<void> =>
+  invoke('vault_unlock', { masterPassword, minutes, create })
 
 export const vaultLock = (): Promise<void> => invoke('vault_lock')
 
@@ -402,7 +402,7 @@ export interface Connection {
   title?: string
   ordinal?: number
   credentials?: Credentials
-  state: 'opening' | 'connected' | 'closed'
+  state: 'opening' | 'connected' | 'reconnecting' | 'closed'
   backendId?: string
 }
 export type Preferences = {

@@ -258,7 +258,8 @@ kbd {
 .connected {
   background: var(--good);
 }
-.opening {
+.opening,
+.reconnecting {
   background: var(--yellow);
 }
 .closed {
@@ -1376,6 +1377,10 @@ dialog.wide {
   border-radius: 9px;
   border: 1px solid var(--edge);
   text-align: left;
+}
+/* Keep Cancel and Reconnect reachable while a notification is visible. */
+.app:has(.pane:not([hidden]) .errline) .toast {
+  bottom: 138px;
 }
 .notice {
   display: flex;

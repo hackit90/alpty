@@ -9,6 +9,7 @@ import { useSyncExternalStore, useCallback, useEffect, useLayoutEffect, useRef, 
 import {
   Activity,
   ListVideo,
+  GitBranch,
   Video,
   ArrowLeftRight,
   Clapperboard,
@@ -52,6 +53,7 @@ import DesktopPane from './DesktopPane'
 import TerminalPane, { type PaneHandle } from './TerminalPane'
 import Tunnels from './Tunnels'
 import Network from './Network'
+import GitView from './GitView'
 import Vault, { useVaultTimeout } from './Vault'
 import Playback from './Playback'
 import { language, subscribeLanguage, t as tr } from './i18n'
@@ -64,6 +66,7 @@ type Page =
   | 'macros'
   | 'tunnels'
   | 'network'
+  | 'git'
   | 'snippets'
   | 'vault'
   | 'settings'
@@ -78,7 +81,9 @@ const canDuplicate = (tab: Connection) => tab.profile.session.type !== 'serial'
 const canSplit = (tab: Connection) => canDuplicate(tab) && isTerminal(tab)
 const canRestart = (tab: Connection) => tab.state === 'closed' && !tab.dormant
 const canCopyOutput = (tab: Connection) =>
-  !tab.dormant && tab.state !== 'opening' && !['sftp', 'rdp', 'vnc'].includes(tab.profile.session.type)
+  !tab.dormant &&
+  (tab.state === 'connected' || tab.state === 'closed') &&
+  !['sftp', 'rdp', 'vnc'].includes(tab.profile.session.type)
 
 const lightMode = matchMedia('(prefers-color-scheme:light)')
 function subscribeAppearance(changed: () => void) {
@@ -97,6 +102,7 @@ export default function App() {
     ['macros', tr('Macros', 'Makros'), ListVideo],
     ['tunnels', tr('SSH tunnels', 'SSH-Tunnel'), ArrowLeftRight],
     ['network', tr('Network', 'Netzwerk'), Activity],
+    ['git', 'Git', GitBranch],
     ['vault', tr('Vault', 'Tresor'), LockKeyhole],
     ['playback', tr('Recordings', 'Aufnahmen'), Clapperboard],
   ]
@@ -184,13 +190,23 @@ export default function App() {
     )
   }, [])
   const refresh = useCallback(async () => setSnippets(await api.snippetList()), [])
+  const vaultRevision = useRef(0)
+  const [unlocking, setUnlocking] = useState(false)
   const lock = useCallback(async () => {
-    await api.vaultLock()
+    ++vaultRevision.current
+    setUnlocking(false)
     setUnlocked(false)
+    await api.vaultLock()
   }, [])
-  const unlock = async (pw: string) => {
-    await api.vaultUnlock(pw, prefs.autoLock ?? 15)
-    setUnlocked(true)
+  const unlock = async (pw: string, create = false) => {
+    const revision = ++vaultRevision.current
+    setUnlocking(true)
+    try {
+      await api.vaultUnlock(pw, prefs.autoLock ?? 15, create)
+      if (revision === vaultRevision.current) setUnlocked(true)
+    } finally {
+      if (revision === vaultRevision.current) setUnlocking(false)
+    }
   }
   const current = tabs.find((t) => t.id === active)
   const terminals = tabs.filter(isTerminal)
@@ -214,7 +230,13 @@ export default function App() {
     if (!native) return
     reload().catch(report)
     refresh().catch(report)
-    api.vaultIsUnlocked().then(setUnlocked).catch(report)
+    const revision = vaultRevision.current
+    api
+      .vaultIsUnlocked()
+      .then((open) => {
+        if (revision === vaultRevision.current) setUnlocked(open)
+      })
+      .catch(report)
     api.appVersion().then(setVersion).catch(report)
     api.invoke<api.LocalInfo>('local_info').then(setInfo).catch(report)
   }, [reload, refresh, report])
@@ -259,7 +281,10 @@ export default function App() {
         ),
       )
     const t = tabs.find((t) => t.id === id)
-    if (t && (t.state === 'connected' || handles.current.get(id)?.hasRecording()))
+    if (
+      t &&
+      (t.state === 'connected' || t.state === 'reconnecting' || handles.current.get(id)?.hasRecording())
+    )
       ask({
         title: tr('Close session?', 'Sitzung schließen?'),
         msg: tr(
@@ -398,11 +423,12 @@ export default function App() {
       },
     })
   }
+  const alreadyReconnecting = () =>
+    notify(tr('Already reconnecting.', 'Verbindung wird bereits wiederhergestellt.'))
   const restart = (tab: Connection) => {
     if (!canRestart(tab)) return
     const pane = handles.current.get(tab.id)
-    if (pane && !pane.canRestart())
-      return notify(tr('Already reconnecting.', 'Verbindung wird bereits wiederhergestellt.'))
+    if (pane && !pane.canRestart()) return alreadyReconnecting()
     const reconnect = () => open(tab.profile, { replace: tab.id })
     if (!pane?.hasRecording()) return reconnect()
     ask({
@@ -415,13 +441,13 @@ export default function App() {
       fn: reconnect,
     })
   }
-  const status = (tab: Connection, backendId?: string) => {
+  const status = (tab: Connection, backendId?: string, state: 'closed' | 'reconnecting' = 'closed') => {
     if (tab.state === 'opening' && backendId && openTabs.current.some((t) => t.id === tab.id))
       remember(tab.profile)
     setTabs((prev) =>
       prev.map((t) =>
         t.id === tab.id
-          ? { ...t, state: backendId ? 'connected' : 'closed', backendId, credentials: undefined }
+          ? { ...t, state: backendId ? 'connected' : state, backendId, credentials: undefined }
           : t,
       ),
     )
@@ -571,12 +597,13 @@ export default function App() {
     help: () => modal('shortcuts'),
     sidebar: () => collapse(!collapsed),
     settings: () => show('settings'),
-    lock: unlocked
-      ? () =>
-          lock()
-            .then(() => notify(tr('Vault locked', 'Tresor gesperrt')))
-            .catch(report)
-      : undefined,
+    lock:
+      unlocked || unlocking
+        ? () =>
+            lock()
+              .then(() => notify(tr('Vault locked', 'Tresor gesperrt')))
+              .catch(report)
+        : undefined,
     tab: tabs.length
       ? (n) => {
           if (n && tabs[n - 1]) select(tabs[n - 1].id)
@@ -624,7 +651,11 @@ export default function App() {
     close: X,
   }
   // The first shortcut after paint must see the currently displayed tabs.
-  useLayoutEffect(() => listen(actions))
+  useLayoutEffect(() =>
+    listen(
+      inTab && current.state === 'reconnecting' ? { ...actions, restart: alreadyReconnecting } : actions,
+    ),
+  )
   const link = ([id, label, Icon]: [Page, string, LucideIcon]) => (
     <button
       key={id}
@@ -643,6 +674,12 @@ export default function App() {
   const pinned = [local, ...profiles].filter((p) => stars.includes(p.id)).slice(0, 5)
   const library = ['home', 'profiles', 'favorites', 'recent'].includes(page)
   const activateTab = page === 'terminals'
+  const tabStatus = {
+    connected: tr('Connected', 'Verbunden'),
+    opening: tr('Connecting', 'Verbindungsaufbau'),
+    reconnecting: tr('Reconnecting', 'Verbindung wird wiederhergestellt'),
+    closed: tr('Disconnected', 'Getrennt'),
+  }
   const shown = activateTab ? (split.length ? split : [active]) : []
   const paneOrder = shown.length > 1 ? tabs.filter((tab) => shown.includes(tab.id)) : []
   const columns =
@@ -714,9 +751,16 @@ export default function App() {
             <Keyboard />
           </IconBtn>
           <span className="divider" />
-          <button className="vaultlink" onClick={() => (unlocked ? lock().catch(report) : show('vault'))}>
+          <button
+            className="vaultlink"
+            onClick={() => (unlocked || unlocking ? lock().catch(report) : show('vault'))}
+          >
             {unlocked ? <LockKeyholeOpen className="mint" /> : <LockKeyhole />}
-            {unlocked ? tr('Lock vault', 'Tresor sperren') : tr('Vault locked', 'Tresor gesperrt')}
+            {unlocking
+              ? tr('Cancel unlock', 'Entsperren abbrechen')
+              : unlocked
+                ? tr('Lock vault', 'Tresor sperren')
+                : tr('Vault locked', 'Tresor gesperrt')}
           </button>
         </div>
       </header>
@@ -776,13 +820,7 @@ export default function App() {
                   <button
                     className="tabname"
                     aria-current={activateTab && active === t.id ? 'page' : undefined}
-                    aria-description={
-                      t.state === 'connected'
-                        ? tr('Connected', 'Verbunden')
-                        : t.state === 'opening'
-                          ? tr('Connecting', 'Verbindungsaufbau')
-                          : tr('Disconnected', 'Getrennt')
-                    }
+                    aria-description={tabStatus[t.state]}
                     onDoubleClick={() => rename(t)}
                     onContextMenu={(e) => {
                       e.preventDefault()
@@ -795,7 +833,12 @@ export default function App() {
                       }
                     }}
                     onClick={() => select(t.id)}
-                    title={tabTitle(t) + ' · ' + address(t.profile)}
+                    title={
+                      tabTitle(t) +
+                      ' · ' +
+                      address(t.profile) +
+                      (t.state === 'reconnecting' ? ' · ' + tabStatus.reconnecting : '')
+                    }
                   >
                     {t.label && <i className="tab-label" style={{ background: 'var(--' + t.label + ')' }} />}
                     <ProtocolIcon type={t.profile.session.type} size={15} />
@@ -904,6 +947,7 @@ export default function App() {
           {page === 'snippets' && snip}
           {page === 'playback' && <Playback prefs={prefs} light={light} />}
           {page === 'network' && <Network />}
+          {page === 'git' && <GitView />}
           {page === 'tunnels' && (
             <Tunnels tabs={tabs} profiles={profiles} connect={(p) => (p ? open(p) : create('ssh'))} />
           )}
@@ -975,7 +1019,7 @@ export default function App() {
                   }
                   snippets={() => modal('snippets')}
                   notify={notify}
-                  update={(backendId) => status(t, backendId)}
+                  update={(backendId, state) => status(t, backendId, state)}
                   prefs={prefs}
                   light={light}
                 />
@@ -1049,6 +1093,7 @@ export default function App() {
           close={() => configure(undefined)}
           unlocked={unlocked}
           unlock={unlock}
+          cancelUnlock={() => void lock().catch(report)}
         />
       )}
       {overlay === 'more' && (

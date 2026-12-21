@@ -15,7 +15,28 @@ const messages = new Map<string, string>([
   ],
   ['Bitte Name und Inhalt des Snippets angeben.', 'Enter a name and content for the snippet.'],
 
+  // Local Git workspace
+  [
+    'Bitte den Stammordner eines Git-Arbeitsverzeichnisses wählen.',
+    'Choose the root folder of a Git working tree.',
+  ],
+  ['Das Git-Repository konnte nicht gelesen werden.', 'Could not read the Git repository.'],
+  ['Das Repository wird bereits gelesen.', 'The repository is already loading.'],
+
   // Vault
+  ['Die Tresorsicherung konnte nicht geprüft werden.', 'Could not verify the vault backup.'],
+  ['Bitte zuerst den Tresor im aktuellen Format speichern.', 'Save the vault in the current format first.'],
+  [
+    'Diese Sicherung existiert bereits. Bitte einen neuen Dateinamen wählen.',
+    'That backup already exists. Choose a new filename.',
+  ],
+  ['Die Tresorsicherung konnte nicht gespeichert werden.', 'Could not save the vault backup.'],
+  ['Ein Tresor ist bereits vorhanden.', 'A vault already exists.'],
+  ['Die Tresorsicherung konnte nicht wiederhergestellt werden.', 'Could not restore the vault backup.'],
+  ['Die Tresordatei ist größer als 32 MiB.', 'The vault file exceeds 32 MiB.'],
+  ['Bitte eine reguläre Datei ohne Verknüpfung verwenden.', 'Choose a regular file instead of a link.'],
+  ['Ein anderer Vorgang verwendet den Tresor. Bitte erneut versuchen.', 'The vault is busy. Try again.'],
+  ['Die Tresordatei fehlt.', 'Vault file missing.'],
   ['Tresor ist gesperrt.', 'The vault is locked.'],
   ['Eintrag nicht gefunden.', 'Entry not found.'],
   ['Falsches Passwort oder beschädigter Tresor.', 'Incorrect password or damaged vault.'],
