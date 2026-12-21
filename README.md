@@ -53,6 +53,8 @@ Existing single-hop profiles still work. An Alpine Ty session backup preserves t
 
 ## Working with remote files
 
+With focus on a name, use **↑**, **↓**, **Home** and **End** in either file pane. **Enter** opens a folder or starts the file's transfer flow. **Backspace** returns to the parent folder within the allowed location.
+
 Click **SFTP files** in an SSH tab or start an SFTP session. Use **Choose local folder** to open a second pane. Drag files or folders between panes and check the destination before confirming. Use **SHA-256** for an extra check before each file reaches its final name. Upload verification reads back the file over SFTP and roughly doubles transfer traffic.
 
 ![Two-pane SFTP view showing two selected example files, their owners, groups and permissions](docs/images/sftp.png)
@@ -72,6 +74,10 @@ Choose **Edit file** for regular UTF-8 text files up to 1 MiB. Use **⌘F** or *
 Replacement needs server support for atomic rename. It creates a new inode and can lose access control lists (ACLs) and extended attributes. A concurrent edit after the last check can be lost. See [editor limits](docs/Migration.md#editing-remote-files) before changing shared files.
 
 ## Working across terminals
+
+**From source** · In **Sessions**, choose **Open in split view** next to a folder. Pick two to eight profiles and select **Open offline**. Each pane waits for you to connect it. The current filter applies to subfolders too.
+
+**Copy all output** in the tab menu or command palette copies the chosen terminal's current screen and scrollback after confirmation. Check for sensitive output before sharing it. **Connection log** in the SSH, SFTP or X11 pane shows up to 100 timed connection events without shell content. Use **Cancel connection** during login or **Reconnect now** during the retry countdown.
 
 **Local development build** · Right-click a connected terminal and choose **Duplicate in split view** to open a second shell with the same profile. SSH prompts for a fresh connection. Use **Restart session** to reconnect a closed tab. Serial devices cannot be duplicated.
 
@@ -203,6 +209,8 @@ cargo clippy --all-targets --locked -- -D warnings
 ```
 
 The browser tests simulate Tauri IPC. Native tests use isolated fixtures including a loopback SSH server and a virtual serial device. See [packaging](docs/Packaging.md) to build the installers.
+
+For a [native macOS SSH and SFTP test](docs/NativeSSH.md), run the built frontend in a separate Tauri test profile against an ephemeral SSH server. The server checks deliveries to all eight sessions, the file contents and reconnect behavior.
 
 ## License
 

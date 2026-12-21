@@ -15,6 +15,8 @@ A macro contains text, optional Enter actions and delays. You can run it on one 
 
 **Duplicate macro** opens an independent draft with a new name. Save the draft to add it to your library. The original stays unchanged.
 
+Use **Insert macro steps** to append an independent copy of another saved sequence. Its delays, Enter flags, parameters and output checks remain editable. If the combined steps exceed a limit, the draft stays unchanged. A later change to the source macro has no effect on the copy.
+
 ## Run on several terminals
 
 1. Open **Macros** and choose **Run on multiple terminals** beside a macro. **Visible** selects connected terminals in the current layout. **All** also includes background terminals. File-only sessions, desktops and offline tabs are excluded.

@@ -57,6 +57,8 @@ Im Windows-Terminal ergänzt du bei einfachen Strg-Kürzeln die Umschalttaste. S
 
 ## Dateien über SFTP übertragen
 
+Steht der Fokus auf einem Datei- oder Ordnernamen, bewegst du ihn mit **↑**, **↓**, **Pos1** und **Ende**. **Enter** öffnet einen Ordner. Bei einer Datei startet es lokal den Upload-Dialog und auf der Gegenseite den Download-Dialog. Mit der **Rücktaste** gehst du eine Ebene zurück. Der Fokus kehrt zum verlassenen Ordner zurück, falls dieser noch angezeigt wird.
+
 **Lokalen Ordner wählen** öffnet die zweite Dateiansicht für diese Sitzung. Ziehe Dateien oder Ordner zwischen den Ansichten und bestätige das Ziel. Bei aktiver **SHA-256**-Prüfung liest Alpine Ty jede temporäre Zieldatei vor der endgültigen Umbenennung erneut. Beim Hochladen brauchst du dafür Leserechte auf dem Server und etwa doppelt so viel Datenverkehr.
 
 ![Lokale und entfernte SFTP-Ansicht mit Beispieldaten](images/sftp.png)
@@ -86,6 +88,10 @@ Zum Ersetzen muss der Server atomisches Umbenennen unterstützen. Alpine Ty prü
 
 ## Mehrere Terminals bedienen
 
+Unter **Sitzungen** wählst du am Ordner **In geteilter Ansicht öffnen**. Die Auswahl umfasst auch passende Einträge in Unterordnern. Bei mehr als acht Treffern markierst du selbst zwei bis acht Profile. Mit **Offline öffnen** legst du die Bereiche an. Starte anschließend jede gewünschte Sitzung mit **Verbinden**. Beim Öffnen des Ordners werden weder Anmeldungen noch lokale Prozesse gestartet.
+
+Mit **Gesamte Ausgabe kopieren** im Tabmenü oder in der Befehlspalette kopierst du nach Rückfrage den aktiven Terminalpuffer samt Verlauf. Ein Vollbildprogramm kann einen eigenen Puffer verwenden. Prüfe den Inhalt vor der Weitergabe auf vertrauliche Angaben. Die aktuelle Textmarkierung bleibt erhalten.
+
 - **Aktiven Tab duplizieren** öffnet eine neue Sitzung mit demselben Profil. Laufende Prozesse und Bildschirminhalte bleiben im ursprünglichen Tab. Erhält ein ausgeblendetes Terminal Daten, erscheint am Tab ein Strich für **Neue Ausgabe**. Er verschwindet, sobald du das Terminal siehst.
 - **Snippets** fügen Text ins aktive Terminal ein. Bei Zeilenumbrüchen, Tabulatoren oder versteckten Steuerzeichen erscheint auch für Text aus der Zwischenablage der Dialog **Einfügen prüfen**. Kontrolliere das Ziel und die markierten Zeichen. Schon ein abschließender Zeilenumbruch kann einen Befehl ausführen. Bei gekürzter Vorschau wird trotzdem der vollständige Text gesendet.
 - **In geteilter Ansicht duplizieren** öffnet ein zweites Terminal mit demselben Profil. Für SSH erscheint der Verbindungsdialog erneut. Mit **Sitzung neu starten** verbindest du einen beendeten Tab neu. Serielle Anschlüsse lassen sich nicht duplizieren.
@@ -110,6 +116,8 @@ Du kannst es mit den [Beispielmakros für POSIX-Shells und PowerShell](examples/
 **Gesendet** bestätigt die Übertragung. Den Erfolg eines Befehls prüfst du in der jeweiligen Shell. Schon ein Befehlsecho kann die Ausgabebedingung erfüllen. Auch bei einem Abbruch können bereits gesendete Befehle weiterlaufen.
 
 ## Makros aufnehmen und importieren
+
+Mit **Makroschritte einfügen** kopierst du ein anderes gespeichertes Makro in deinen Entwurf. Die Schritte behalten ihre Pausen, Parameter, Enter-Einstellungen und Ausgabebedingungen. Sie lassen sich einzeln bearbeiten. Spätere Änderungen der Vorlage wirken sich auf die Kopie nicht aus.
 
 Mit `%projekt%` fragst du vor dem Einfügen eines Snippets oder Abspielen eines Makros einen Wert ab. Prüfe den vollständigen Befehl. Verwende keine Geheimnisse. Mit **Snippet einfügen** übernimmst du einen einzeiligen Baustein ohne Enter in den Makroeditor.
 
@@ -162,6 +170,8 @@ VNC überträgt den Desktop im klassischen Verfahren unverschlüsselt. Läuft VN
 Über **VNC-Zwischenablage** sendest und kopierst du Text von Hand. Deine lokale Zwischenablage wird nie automatisch synchronisiert. Pro Nachricht sind 16 KiB möglich, beim Senden nur Latin-1. Im Ansichtsmodus ist der Austausch deaktiviert. Bei direkter Verbindung kann auch der Text unverschlüsselt übertragen werden.
 
 ## Automatisch neu verbinden
+
+**Aufbau abbrechen** beendet einen laufenden SSH-Verbindungsversuch. Während der Wartezeit startet **Jetzt neu verbinden** den nächsten Versuch sofort. Das **Verbindungsprotokoll** im Kopf eines SSH-, SFTP- oder X11-Bereichs zeigt die letzten 100 Ereignisse mit UTC-Uhrzeit. Für die Fehlersuche kannst du diese Liste gesondert kopieren. Sie enthält keine Terminalausgaben, Passwörter oder Adressen. Beim Schließen des Tabs wird die Liste verworfen.
 
 Aktiviere **Automatisch neu verbinden** im Verbindungsdialog. Nach einem Verbindungsabbruch wartet Alpine Ty vor den drei Versuchen standardmäßig 2, 4 und 8 Sekunden. Unter **SSH-Zeitintervalle** stellst du die erste Wartezeit (1–60 Sekunden) und Keepalive (0–300 Sekunden, 0 deaktiviert) ein. Die Wartezeit verdoppelt sich bei jedem Versuch. Bei Anmeldefehlern oder geänderter Serveridentität stoppt Alpine Ty.
 

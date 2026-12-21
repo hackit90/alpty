@@ -1,6 +1,6 @@
 # Alpine Ty · Masterplan für die Arbeit mit mehreren Terminals
 
-**Ausgangspunkt** · [0.7.0 auf main](https://github.com/hackit90/alpty/commit/2db0a9b), lokal am 20. Dezember 2026 übernommen. Dieser Plan ergänzt die [bisherige Roadmap](../MASTERPLAN.md). Er beschreibt eine lokale Weiterentwicklung ohne Veröffentlichung.
+**Ausgangspunkt** · [0.7.0 auf main](https://github.com/hackit90/alpty/commit/2db0a9b), lokal am 20. Dezember 2026 übernommen. Dieser Plan ergänzt die [bisherige Roadmap](../MASTERPLAN.md). Er beschreibt die Weiterentwicklung nach Version 0.7.0.
 
 ## Ziel im Alltag
 
@@ -34,11 +34,29 @@ Die externe Gegenprüfung beruhte auf einer Funktionsbeschreibung und den stritt
 
 **Grenze einer Bestätigung** · Die Übergabe an den Transport beweist keinen erfolgreichen Shell-Befehl. Auch ein Echo kann eine Textsuche erfüllen. Stopp kann bereits gesendete Zeichen nicht zurückholen. Das gilt besonders bei unklaren Teilfehlern.
 
-**Weitere Etappen** · Vor einer Veröffentlichung Windows und Intel-Mac separat bauen und testen, echte SSH- und serielle Verbindungen mit freigegebenen Testgeräten prüfen und lange Sitzungen unter Last beobachten. Unabhängige Fenster, Transfer-Wiederaufnahme und zusätzliche Protokolle bleiben auf der bestehenden Roadmap. Lokale Prüfungen geben keine Veröffentlichung frei.
+## Zweite Prüfung am 21. Dezember 2026
+
+Die [deutsche Anleitung](Anleitung.md) beschreibt die Bedienung. Der [native SSH-Test](NativeSSH.md) lässt sich mit einem temporären SSH-Agenten und einer lokalen Testgegenstelle wiederholen.
+
+| Vergleich | Umsetzung |
+| --- | --- |
+| [PuTTY, Verbindungsereignisse und Kopieren des Verlaufs](https://the.earth.li/~sgtatham/putty/0.85/htmldoc/Chapter3.html) | Bis zu 100 zeitgestempelte Ereignisse pro SSH-, SFTP- oder X11-Tab. Ein laufender Aufbau kann abgebrochen, ein wartender Versuch vorgezogen werden. Das separate Kopieren des aktiven Terminalpuffers erfordert eine Bestätigung. |
+| [MobaXterm, Ordner, Makros und Dateinavigation](https://mobaxterm.mobatek.net/download-home-edition.html) | Ordner mit zwei bis acht Profilen als Offline-Bereiche vorbereiten. Die Anmeldung erfolgt einzeln. Vorlagen liefern unabhängige Kopien ihrer Schritte. Die Dateilisten unterstützen Pfeile, Pos1, Ende, Enter und Rücktaste. |
+| [MobaXterm, MultiExec](https://mobaxterm.mobatek.net/documentation.html) | Der Versand bleibt an geprüfte Eingaben und die konkreten aktiven Verbindungen gebunden. Interaktive Anmeldeeingaben lassen sich so weiterhin getrennt behandeln. |
+
+**Abnahme** · Drei Läufe in der nativen macOS-Test-App bestanden. Pro Lauf öffnete die App acht echte SSH-Sitzungen an einem lokalen AsyncSSH-Server. Der SSH-Agent nutzte eine temporäre Identität. Zwei Konten erhielten den Einzelbefehl. Bei acht Konten prüfte die Gegenseite die genaue Reihenfolge von je drei weiteren Befehlen. Insgesamt kamen 26 Befehlszeilen an. Die Streams lieferten je 1 MiB Testausgabe vor dem verlangten Treffer. Ein verspäteter Treffer hielt die nächste Eingabe für alle Ziele zurück.
+
+Der Server trennte beim nächsten Makro eine Sitzung. Kein Folgeschritt kam an. Bei einer weiteren Trennung blieb die frühere Sendeauswahl nach der automatischen Neuanmeldung ungültig. Die Gegenstelle sah den Abbruch einer verzögerten Anmeldung. Nach dem Wechsel des Hostschlüssels wurde die Verbindung vor dem ersten Anmeldeversuch blockiert. Der SFTP-Editor schrieb eine Datei mit erhaltenen CRLF-Zeilenenden, die der Server bytegenau verglich.
+
+**Regressionsprüfung** · 159 Chromium- und 159 WebKit-Fälle bestanden mit simulierter nativer Schnittstelle. Dazu kommen 144 Rust- und 22 JavaScript-Tests. Zwei serielle Pseudoterminals empfingen denselben Befehl mit unterschiedlichen Zeilenenden. Die drei unabhängigen Bedienprüfungen führten zu zusätzlichen Tests für Doppelklick, Fokus nach Esc, lange Namen und gleichnamige Profile. Ein weiterer Test deckt einen Systemfarbwechsel beim Start ab.
+
+**Plattformen** · Universal-App für arm64 und x86_64 gebaut und auf Apple Silicon aus der geprüften DMG-Kopie gestartet. Windows x64 mit LLVM-MinGW kompiliert und mit Laufzeit-DLLs lokal gepackt. Die Windows- und Intel-Testprogramme wurden auf dem ARM-Mac nur kompiliert. Die macOS-Signatur ist ad hoc. Die Windows-Dateien sind unsigniert. Es wurde kein Versions-Tag erstellt.
+
+**Offen** · Physische serielle Adapter, externe Kundennetze, Langzeittests und native Läufe auf Windows und Intel-Macs bleiben getrennte Prüfungen. Eigenständige Fenster, echte Tastenwiederholung an alle Ziele, fortsetzbare Dateiübertragungen und weitere Protokolle sind in dieser Änderung nicht enthalten. Siehe [Roadmap](../MASTERPLAN.md).
 
 ## Lokale Abnahme am 20. Dezember 2026
 
-Der lokale Build trägt weiterhin die Versionsnummer 0.7.0. Der Stand auf GitHub bleibt unverändert. Die macOS-App für Apple Silicon ist lokal ad hoc signiert. Es gab keine Developer-ID-Signierung oder Notarisierung.
+Der lokale Build trägt weiterhin die Versionsnummer 0.7.0. Am 20. Dezember wurde keine neue Version veröffentlicht. Die macOS-App für Apple Silicon ist lokal ad hoc signiert. Es gab keine Developer-ID-Signierung oder Notarisierung.
 
 | Prüfung | Ergebnis | Aussage |
 | --- | --- | --- |
