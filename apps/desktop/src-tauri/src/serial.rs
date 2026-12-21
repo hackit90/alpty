@@ -322,6 +322,63 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn group_input_uses_each_serial_ports_line_ending_and_rejects_a_closed_target() {
+        use crate::macro_io::{write, Kind};
+        let state = AppState::new(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let attach = |ending| {
+            let (mut peer, mut port) = serialport::TTYPort::pair().unwrap();
+            peer.set_timeout(Duration::from_secs(2)).unwrap();
+            port.set_timeout(Duration::from_millis(16)).unwrap();
+            let (channel, events) = crate::pty::test_channel();
+            let id = register(Box::new(port), &state.serial_sessions, channel, ending).unwrap();
+            (id, peer, events)
+        };
+        let (a, mut first, first_rx) = attach(LineEnding::Crlf);
+        let (b, mut second, second_rx) = attach(LineEnding::Lf);
+        let send = |id| {
+            write(
+                &state,
+                id,
+                Kind::Serial,
+                "status\r".into(),
+                uuid::Uuid::new_v4(),
+            )
+        };
+        let (one, two) = tokio::join!(send(&a), send(&b));
+        one.unwrap();
+        two.unwrap();
+        let mut buf = [0; 8];
+        first.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"status\r\n");
+        second.read_exact(&mut buf[..7]).unwrap();
+        assert_eq!(&buf[..7], b"status\n");
+        let close = |id: &str| {
+            state.macro_writes.close(id);
+            let session = state.serial_sessions.lock().remove(id).unwrap();
+            drop(session.input);
+            session.worker.join().unwrap();
+        };
+        close(&a);
+        assert!(matches!(
+            first_rx.try_recv(),
+            Ok(PtyEvent::Exit { code: 0 })
+        ));
+        assert!(send(&a).await.is_err());
+        second.write_all(b"still here").unwrap();
+        let mut output = String::new();
+        while output.len() < 10 {
+            match second_rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+                PtyEvent::Data { data } => output.push_str(&data),
+                _ => panic!("second device was closed with the first"),
+            }
+        }
+        assert_eq!(output, "still here");
+        close(&b);
+        assert!(state.serial_sessions.lock().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn serial_round_trip_and_close_using_pseudoterminal() {
         let (mut peer, mut port) = serialport::TTYPort::pair().unwrap();
         peer.set_timeout(Duration::from_secs(2)).unwrap();
