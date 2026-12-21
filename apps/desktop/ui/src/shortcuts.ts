@@ -34,6 +34,10 @@ export const shortcuts = {
   rename: shortcut('workspace', 'R', 'Rename active tab', 'Aktiven Tab umbenennen', { shifted: true }),
   close: shortcut('workspace', 'W', 'Close active tab', 'Aktiven Tab schließen'),
   duplicate: shortcut('workspace', 'U', 'Duplicate active tab', 'Aktiven Tab duplizieren', { shifted: true }),
+  duplicateSplit: shortcut('workspace', 'P', 'Duplicate in split view', 'In geteilter Ansicht duplizieren', {
+    shifted: true,
+  }),
+  restart: shortcut('workspace', 'Enter', 'Restart session', 'Sitzung neu starten', { shifted: true }),
   split: shortcut('workspace', 'D', 'Split with a local terminal', 'Mit lokalem Terminal teilen'),
   arrange: shortcut('workspace', 'S', 'Arrange split view', 'Geteilte Ansicht anordnen', { shifted: true }),
   find: shortcut('terminal', 'F', 'Find in terminal', 'Im Terminal suchen'),
@@ -96,10 +100,13 @@ export function listen(actions: Actions) {
           )
             return
           const run = actions[id]
-          if (!run) return
+          // A tab can reconnect between keystrokes. Never let a now-disabled
+          // restart (Enter) or duplicate shortcut become input on that shell.
+          if (!run && !(target?.closest('.xterm') && ['restart', 'duplicate', 'duplicateSplit'].includes(id)))
+            return
           e.preventDefault()
           e.stopPropagation()
-          if (!e.repeat || b.repeat) run(id === 'tab' ? i + 1 : undefined)
+          if (!e.repeat || b.repeat) run?.(id === 'tab' ? i + 1 : undefined)
         }
       }
   }

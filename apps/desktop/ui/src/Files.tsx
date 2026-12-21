@@ -29,7 +29,7 @@ import { useTransfers } from './Transfers'
 import RemoteEditor from './RemoteEditor'
 
 import FileChanges, { type Change, octal } from './FileChanges'
-import { LocalFiles, useLocalFolder, usePaneDrag, fileSize, type Leaf } from './LocalFiles'
+import { LocalFiles, useFileNavigation, useLocalFolder, usePaneDrag, fileSize, type Leaf } from './LocalFiles'
 import './Files.css'
 
 type SortKey = 'name' | 'size' | 'modified' | 'uid' | 'gid' | 'permissions'
@@ -117,6 +117,8 @@ function Browser({
     setFollow(false)
     void go(dest)
   }
+  const up = () => navigate(path.slice(0, path.lastIndexOf('/')) || '/')
+  const navigation = useFileNavigation(busy, path, path && path !== '/' ? up : undefined)
   useEffect(() => {
     void go(path)
     return () => {
@@ -258,10 +260,7 @@ function Browser({
                 else setError(uiError('Enter an absolute path.', 'Absoluten Pfad eingeben.'))
               }}
             >
-              <IconBtn
-                title={t('Parent directory', 'Übergeordneter Ordner')}
-                onClick={() => navigate(path.slice(0, path.lastIndexOf('/')) || '/')}
-              >
+              <IconBtn title={t('Parent directory', 'Übergeordneter Ordner')} onClick={up}>
                 <ArrowUp />
               </IconBtn>
               <input
@@ -332,6 +331,7 @@ function Browser({
             <Notice>{String(error).replace(/^Error: /, '')}</Notice>
             <div
               className="filelist"
+              {...navigation.listProps}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') select([])
                 if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
@@ -392,7 +392,11 @@ function Browser({
                           ? t(`Open ${item.name}`, `${item.name} öffnen`)
                           : t(`Download ${item.name}`, `${item.name} herunterladen`)
                     }
-                    onClick={() => (item.is_dir ? navigate(item.path) : download([item]))}
+                    onClick={(e) => {
+                      if (!item.is_dir) return download([item])
+                      if (!e.detail) navigation.keepFocus()
+                      navigate(item.path)
+                    }}
                   >
                     {item.is_link ? <Link2 /> : item.is_dir ? <Folder className="blue" /> : <File />}
                     <bdi className="truncate">{item.name}</bdi>

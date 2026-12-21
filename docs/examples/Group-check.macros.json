@@ -1,0 +1,20 @@
+{
+  "format": "alpine-ty/macros",
+  "version": 1,
+  "macros": [
+    {
+      "name": "Host and folder (POSIX)",
+      "steps": [
+        { "delayMs": 0, "text": "hostname && printf 'ALPTY-%s\\n' READY", "enter": true, "waitFor": "ALPTY-READY" },
+        { "delayMs": 0, "text": "pwd", "enter": true }
+      ]
+    },
+    {
+      "name": "Host and folder (PowerShell)",
+      "steps": [
+        { "delayMs": 0, "text": "[Environment]::MachineName; Write-Output ('ALPTY-' + 'READY')", "enter": true, "waitFor": "ALPTY-READY" },
+        { "delayMs": 0, "text": "Get-Location", "enter": true }
+      ]
+    }
+  ]
+}

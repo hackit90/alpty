@@ -24,6 +24,8 @@ Mit **⌘⇧H** auf dem Mac oder **Strg+Umschalt+H** auf Windows öffnest du die
 | Nächster oder vorheriger Tab | ⌃Tab / ⌃⇧Tab | Strg+Tab / Strg+Umschalt+Tab |
 | Tab umbenennen | ⌘⇧R | Strg+Umschalt+R |
 | Aktiven Tab duplizieren | ⌘⇧U | Strg+Umschalt+U |
+| In geteilter Ansicht duplizieren | ⌘⇧P | Strg+Umschalt+P |
+| Beendete Sitzung neu starten | ⌘⇧Enter | Strg+Umschalt+Enter |
 | Geteilte Ansicht anordnen | ⌘⇧S | Strg+Umschalt+S |
 | SFTP-Browser ein- oder ausblenden | ⌘⇧E | Strg+Umschalt+E |
 | Makros öffnen | ⌘⇧Y | Strg+Umschalt+Y |
@@ -55,6 +57,8 @@ Im Windows-Terminal ergänzt du bei einfachen Strg-Kürzeln die Umschalttaste. S
 
 ## Dateien über SFTP übertragen
 
+Steht der Fokus auf einem Datei- oder Ordnernamen, bewegst du ihn mit **↑**, **↓**, **Pos1** und **Ende**. **Enter** öffnet einen Ordner. Bei einer Datei startet es lokal den Upload-Dialog und auf der Gegenseite den Download-Dialog. Mit der **Rücktaste** gehst du eine Ebene zurück. Der Fokus kehrt zum verlassenen Ordner zurück, falls dieser noch angezeigt wird.
+
 **Lokalen Ordner wählen** öffnet die zweite Dateiansicht für diese Sitzung. Ziehe Dateien oder Ordner zwischen den Ansichten und bestätige das Ziel. Bei aktiver **SHA-256**-Prüfung liest Alpine Ty jede temporäre Zieldatei vor der endgültigen Umbenennung erneut. Beim Hochladen brauchst du dafür Leserechte auf dem Server und etwa doppelt so viel Datenverkehr.
 
 ![Lokale und entfernte SFTP-Ansicht mit Beispieldaten](images/sftp.png)
@@ -84,12 +88,36 @@ Zum Ersetzen muss der Server atomisches Umbenennen unterstützen. Alpine Ty prü
 
 ## Mehrere Terminals bedienen
 
+Unter **Sitzungen** wählst du am Ordner **In geteilter Ansicht öffnen**. Die Auswahl umfasst auch passende Einträge in Unterordnern. Bei mehr als acht Treffern markierst du selbst zwei bis acht Profile. Mit **Offline öffnen** legst du die Bereiche an. Starte anschließend jede gewünschte Sitzung mit **Verbinden**. Beim Öffnen des Ordners werden weder Anmeldungen noch lokale Prozesse gestartet.
+
+Mit **Gesamte Ausgabe kopieren** im Tabmenü oder in der Befehlspalette kopierst du nach Rückfrage den aktiven Terminalpuffer samt Verlauf. Ein Vollbildprogramm kann einen eigenen Puffer verwenden. Prüfe den Inhalt vor der Weitergabe auf vertrauliche Angaben. Die aktuelle Textmarkierung bleibt erhalten.
+
 - **Aktiven Tab duplizieren** öffnet eine neue Sitzung mit demselben Profil. Laufende Prozesse und Bildschirminhalte bleiben im ursprünglichen Tab. Erhält ein ausgeblendetes Terminal Daten, erscheint am Tab ein Strich für **Neue Ausgabe**. Er verschwindet, sobald du das Terminal siehst.
 - **Snippets** fügen Text ins aktive Terminal ein. Bei Zeilenumbrüchen, Tabulatoren oder versteckten Steuerzeichen erscheint auch für Text aus der Zwischenablage der Dialog **Einfügen prüfen**. Kontrolliere das Ziel und die markierten Zeichen. Schon ein abschließender Zeilenumbruch kann einen Befehl ausführen. Bei gekürzter Vorschau wird trotzdem der vollständige Text gesendet.
-- Über das Funksymbol **An mehrere Terminals senden** wählst du die Ziele für eine Eingabe. Gib den Text ein und aktiviere bei Bedarf **Mit Eingabetaste ausführen**. Wähle **Eingabe prüfen**, kontrolliere die Zieladressen und bestätige die Sendung. Bei einem Fehler können einzelne Terminals den Text bereits erhalten haben. Prüfe das vor einem erneuten Versuch.
+- **In geteilter Ansicht duplizieren** öffnet ein zweites Terminal mit demselben Profil. Für SSH erscheint der Verbindungsdialog erneut. Mit **Sitzung neu starten** verbindest du einen beendeten Tab neu. Serielle Anschlüsse lassen sich nicht duplizieren.
 - Aktiviere unter **Einstellungen → Hervorhebungen im Terminal** die Option **Schlüsselwörter hervorheben**. Trage bei **Fehler**, **Warnungen** und **Erfolge** Wörter oder Wortgruppen durch Kommas getrennt ein. Die Suche ignoriert Groß- und Kleinschreibung. Sie markiert Treffer im sichtbaren Bereich des normalen Terminalbildschirms.
 
+### Einen Befehl an mehrere Terminals senden
+
+1. Öffne mit **⌘⇧M** oder **Strg+Umschalt+M** den Mehrfachversand. **Sichtbare** wählt die verbundenen Terminals deiner aktuellen Anordnung. **Alle** schließt auch Terminals im Hintergrund ein. Du kannst die Ziele einzeln ändern.
+2. Gib eine Zeile ein oder wähle ein einzeiliges Snippet ohne Parameter. **Mit Eingabetaste ausführen** ist zunächst ausgeschaltet. Prüfe vor dem Ausführen, dass an jedem Ziel eine leere Befehlszeile bereitsteht.
+3. Mit **Ziele für nächsten Befehl behalten** bleibt der Dialog nach erfolgreichem Versand offen. Befehl und Enter-Option werden geleert. Wähle **Eingabe prüfen**, kontrolliere Text, Ziele und gegebenenfalls Sprungserver. Bestätige erst dann.
+4. Der Versand läuft der Reihe nach. **Esc** stoppt noch ausstehende Eingaben. Prüfe bei einer Unterbrechung besonders das als **Unbestätigt** markierte Ziel. Es kann bereits Zeichen erhalten haben. Nur noch nicht angesprochene Ziele bleiben für eine erneute Prüfung ausgewählt.
+
+### Dasselbe Makro auf mehreren Terminals ausführen
+
+Du kannst es mit den [Beispielmakros für POSIX-Shells und PowerShell](examples/Group-check.macros.json) ausprobieren. Importiere die Datei und wähle das Beispiel, das zur Shell auf **allen** Zielen passt. Beide Beispiele zeigen Rechnername und Arbeitsordner an.
+
+1. Öffne **Makros** und klicke beim gewünschten Eintrag auf **Auf mehreren Terminals starten**. Wähle zwei bis acht laufende Terminals und fülle gemeinsame Parameter einmal aus. Über **Makro duplizieren** bearbeitest du bei Bedarf eine eigene Kopie.
+2. Prüfe alle Schritte. Mit **Schrittweise starten** entscheidest du bei jedem Schritt über das Senden. Für automatischen Ablauf mit den gespeicherten Pausen deaktiviere **Jeden Schritt bestätigen**.
+3. Gleiche die Nummern in den Terminalköpfen mit der Liste unter den Terminals ab. Der nächste Schritt wartet auf alle Übertragungen und auf alle eingestellten Ausgabetreffer. Ein Treffer in einem Terminal zählt nur dort.
+4. Bei Verbindungswechsel, Fehler, Stopp oder 30 Sekunden ohne angeforderten Treffer hält die ganze Gruppe an. Der Bericht zeigt den letzten Schritt je Ziel. **Versand unklar** kann auch eine teilweise Übertragung bedeuten. Es gibt keinen automatischen Neuversand. Klicke im Ergebnis auf ein verbundenes Ziel, um seine Ausgabe zu prüfen.
+
+**Gesendet** bestätigt die Übertragung. Den Erfolg eines Befehls prüfst du in der jeweiligen Shell. Schon ein Befehlsecho kann die Ausgabebedingung erfüllen. Auch bei einem Abbruch können bereits gesendete Befehle weiterlaufen.
+
 ## Makros aufnehmen und importieren
+
+Mit **Makroschritte einfügen** kopierst du ein anderes gespeichertes Makro in deinen Entwurf. Die Schritte behalten ihre Pausen, Parameter, Enter-Einstellungen und Ausgabebedingungen. Sie lassen sich einzeln bearbeiten. Spätere Änderungen der Vorlage wirken sich auf die Kopie nicht aus.
 
 Mit `%projekt%` fragst du vor dem Einfügen eines Snippets oder Abspielen eines Makros einen Wert ab. Prüfe den vollständigen Befehl. Verwende keine Geheimnisse. Mit **Snippet einfügen** übernimmst du einen einzeiligen Baustein ohne Enter in den Makroeditor.
 
@@ -142,6 +170,8 @@ VNC überträgt den Desktop im klassischen Verfahren unverschlüsselt. Läuft VN
 Über **VNC-Zwischenablage** sendest und kopierst du Text von Hand. Deine lokale Zwischenablage wird nie automatisch synchronisiert. Pro Nachricht sind 16 KiB möglich, beim Senden nur Latin-1. Im Ansichtsmodus ist der Austausch deaktiviert. Bei direkter Verbindung kann auch der Text unverschlüsselt übertragen werden.
 
 ## Automatisch neu verbinden
+
+**Aufbau abbrechen** beendet einen laufenden SSH-Verbindungsversuch. Während der Wartezeit startet **Jetzt neu verbinden** den nächsten Versuch sofort. Das **Verbindungsprotokoll** im Kopf eines SSH-, SFTP- oder X11-Bereichs zeigt die letzten 100 Ereignisse mit UTC-Uhrzeit. Für die Fehlersuche kannst du diese Liste gesondert kopieren. Sie enthält keine Terminalausgaben, Passwörter oder Adressen. Beim Schließen des Tabs wird die Liste verworfen.
 
 Aktiviere **Automatisch neu verbinden** im Verbindungsdialog. Nach einem Verbindungsabbruch wartet Alpine Ty vor den drei Versuchen standardmäßig 2, 4 und 8 Sekunden. Unter **SSH-Zeitintervalle** stellst du die erste Wartezeit (1–60 Sekunden) und Keepalive (0–300 Sekunden, 0 deaktiviert) ein. Die Wartezeit verdoppelt sich bei jedem Versuch. Bei Anmeldefehlern oder geänderter Serveridentität stoppt Alpine Ty.
 

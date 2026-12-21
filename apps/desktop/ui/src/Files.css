@@ -44,6 +44,7 @@
 .files .filelist {
   min-height: 60px;
   overflow: auto;
+  scroll-padding-top: 32px;
   flex: 1;
   container: listing / inline-size;
 }

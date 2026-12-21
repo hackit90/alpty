@@ -10,6 +10,7 @@ import { SearchAddon } from '@xterm/addon-search'
 import '@xterm/xterm/css/xterm.css'
 import {
   Activity,
+  ListTree,
   Zap,
   ArrowDown,
   ArrowUp,
@@ -32,22 +33,35 @@ import { terminalTheme } from './themes'
 import Files from './Files'
 import { jumpHosts, jumpAddress, reusableJump, jumpRequest } from './jump'
 import RemoteStatus from './RemoteStatus'
+import { SshLog, logTitle, useSshLog, type SshEvent } from './SshLog'
 import { waitForOutput } from './outputWait'
 import XServer, { type XServerHandle, type XEvent } from './XServer'
 
 export type PaneHandle = {
   hasTransfers: () => boolean
   hasRecording: () => boolean
+  copyOutput: () => Promise<void>
+  canRestart: () => boolean
+  revealTerminal: () => void
   paste: (s: string) => void
   toggleFiles: () => void
   find: () => void
   focus: () => void
-  write: (data: string, signal?: AbortSignal, waitFor?: string) => Promise<void>
+  write: (data: string, request: ReviewedInput) => Promise<void>
+}
+type ReviewedInput = {
+  backend: string
+  signal: AbortSignal
+  waitFor?: string
+  onSent?: () => void
 }
 type Props = {
   tab: api.Connection
   active: boolean
   visible: boolean
+  split: boolean
+  playing: boolean
+  destination: number
   prefs: api.Preferences
   light: boolean
   activity: (value: boolean) => void
@@ -69,6 +83,35 @@ const reply = (requestId: string, answers: string[] | null) =>
   api.invoke<void>('ssh_auth_reply', { requestId, answers })
 type Recording = { start: number; lines: string[]; bytes: number }
 
+// Read the displayed buffer without touching the selection, scroll position
+// or the other screen (e.g. the shell underneath a full-screen application).
+function outputText(terminal: Terminal) {
+  const buffer = terminal.buffer.active
+  const cell = buffer.getNullCell()
+  const lines: string[] = []
+  for (let row = 0; row < buffer.length; row++) {
+    const line = buffer.getLine(row)
+    if (!line) continue
+    let text = ''
+    let blanks = 0
+    for (let x = 0; x < Math.min(line.length, terminal.cols); x++) {
+      if (!line.getCell(x, cell) || !cell.getWidth()) continue
+      const chars = cell.getChars()
+      if (!chars) {
+        blanks++
+        continue
+      }
+      if (blanks) text += ' '.repeat(blanks)
+      blanks = 0
+      text += cell.isInvisible() ? '•' : chars
+    }
+    if (line.isWrapped && lines.length) lines[lines.length - 1] += text
+    else lines.push(text)
+  }
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
+  return lines.join('\n')
+}
+
 const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const { tab, active, visible, prefs, light, close, retry, activate, snippets, notify } = props
   const theme = useMemo(
@@ -78,6 +121,10 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const { session } = tab.profile,
     type = session.type,
     filesOnly = type === 'sftp'
+  const ssh = type === 'ssh' || type === 'x11' || filesOnly
+  const { events, log } = useSshLog(ssh)
+  const [logTrigger, setLogTrigger] = useState<HTMLButtonElement>()
+  const abortLogin = useRef<() => void>()
   const x11 = useRef<XServerHandle>(null)
   const [attempt, restart] = useState(0)
   const retries = useRef(0)
@@ -96,7 +143,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       restart((n) => n + 1)
       return
     }
-    const timer = setTimeout(() => tick(countdown - 1), 1000)
+    const timer = setTimeout(() => tick((n) => (n === countdown ? n - 1 : n)), 1000)
     return () => clearTimeout(timer)
   }, [countdown])
   const view = useRef<HTMLDivElement>(null),
@@ -128,7 +175,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const [recordPrompt, promptRecord] = useState(false)
   const current = useRef(props)
   current.current = props
-  const write = useRef<PaneHandle['write']>(async () => {
+  const write = useRef<(data: string, request?: ReviewedInput) => Promise<void>>(async () => {
     throw Error(t('Session closed', 'Sitzung geschlossen'))
   })
   const [review, setReview] = useState<{ text: string; id: string }>()
@@ -154,7 +201,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   const root = useRef<HTMLElement>(null)
   const searchField = useRef<HTMLInputElement>(null)
   function focusPane() {
-    if (!current.current.active || document.querySelector('dialog[open]')) return
+    if (!current.current.active || current.current.playing || document.querySelector('dialog[open]')) return
     const panel = root.current?.querySelector<HTMLElement>('.connecting')
     if (panel) {
       panel.querySelector<HTMLElement>('input,button')?.focus()
@@ -171,9 +218,34 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     if (!files) setFinding(false)
     setFiles((open) => !open)
   }
+  // Only a paired duplicate or playback asks to reveal the shell. Adding
+  // unrelated panes must preserve the user's file browser and keyboard focus.
+  const revealTerminal = () => {
+    // A new SSH pane has no file list until after login. Check its width
+    // against the same breakpoint as .panebody before that list mounts.
+    if (!filesOnly && files && root.current && root.current.clientWidth <= 580) {
+      keepBrowser(!!tab.backendId)
+      setFiles(false)
+    }
+  }
+  useEffect(() => {
+    if (props.playing) revealTerminal()
+  }, [props.playing])
   useImperativeHandle(ref, () => ({
+    copyOutput: async () => {
+      try {
+        const text = term.current && outputText(term.current)
+        if (!text) return notify(t('No output to copy.', 'Keine Ausgabe zum Kopieren.'))
+        await navigator.clipboard.writeText(text)
+        notify(t('Terminal output copied.', 'Terminalausgabe kopiert.'))
+      } catch {
+        notify(t('Could not copy the output.', 'Ausgabe konnte nicht kopiert werden.'))
+      }
+    },
     hasTransfers,
+    revealTerminal,
     hasRecording: () => !!recording.current,
+    canRestart: () => !!failure && countdown === undefined,
     paste,
     toggleFiles,
     find: () => {
@@ -186,7 +258,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       })
     },
     focus: focusPane,
-    write: (text, signal, waitFor) => write.current(text, signal, waitFor),
+    write: (text, request) => write.current(text, request),
   }))
 
   const startRecording = () => {
@@ -265,7 +337,6 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         }))
     const fitter = (fit.current = new FitAddon())
     const finder = (search.current = new SearchAddon())
-    const ssh = type === 'ssh' || type === 'x11' || filesOnly
     const reusable =
       ssh &&
       tab.profile.reconnect &&
@@ -283,16 +354,23 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     let stable: ReturnType<typeof setTimeout> | undefined
     const cleanup = (key: string) =>
       ssh ? api.sshDisconnect(key) : type === 'serial' ? api.serialClose(key) : api.ptyKill(key)
-    function end(message: string | (() => string), transport = false) {
+    function end(message: string | (() => string), transport = false, reason?: SshEvent, code?: number) {
       if (disposed || ended) return
       ended = true
+      log(reason ?? (transport ? 'lost' : id ? 'io' : 'failed'), code)
+      abortLogin.current = undefined
       setReview(undefined)
       keepBrowser(false)
       setDirectory(undefined)
       clearTimeout(stable)
       clearTimeout(ioTimeout)
-      if (transport && reusable && (id || attempt) && retries.current < 3)
-        tick((tab.profile.retry_secs ?? 2) * 2 ** retries.current++)
+      if (transport && reusable && (id || attempt)) {
+        if (retries.current < 3) {
+          const wait = (tab.profile.retry_secs ?? 2) * 2 ** retries.current++
+          log('scheduled', wait)
+          tick(wait)
+        } else log('exhausted')
+      }
       ask(undefined)
       pending.current = undefined
       fail(() => (typeof message === 'function' ? message : () => message))
@@ -320,18 +398,24 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
               ? event.data.message
               : t('Session ended · Exit code ', 'Sitzung beendet · Exit-Code ') + event.data.code,
           event.event === 'error' && event.data.message.startsWith('SSH transport:'),
+          event.event === 'exit' ? 'exit' : undefined,
+          event.event === 'exit' ? event.data.code : undefined,
         )
     }
     let queue = Promise.resolve()
     let outputWait: ReturnType<typeof waitForOutput> | undefined
-    write.current = (data, signal, waitFor) => {
+    write.current = (data, request) => {
+      const { signal, waitFor } = request ?? {}
       if (!id || disposed || ended || ioTimeout)
         return Promise.reject(Error(t('The session is inactive.', 'Sitzung ist nicht aktiv.')))
       const task = queue.then(() => {
         if (signal?.aborted) throw new DOMException('Stopped', 'AbortError')
         if (disposed || ended || ioTimeout)
           throw Error(t('The session is inactive.', 'Sitzung ist nicht aktiv.'))
-        if (signal) {
+        if (request && signal) {
+          // A reconnect can replace the writer while a previous input is queued.
+          if (request.backend !== id || current.current.tab.backendId !== id || document.hidden)
+            throw Error(t('Session changed.', 'Sitzung hat sich geändert.'))
           const ticket = crypto.randomUUID()
           const cancel = () =>
             void api
@@ -353,6 +437,9 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
               data,
               kind: ssh ? 'ssh' : type === 'serial' ? 'serial' : 'pty',
               ticket,
+            })
+            .then(() => {
+              if (!signal.aborted) request.onSent?.()
             })
             .finally(() => signal.removeEventListener('abort', cancel))
           if (!match) return sent
@@ -404,7 +491,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       adjust()
       observer.observe(view.current)
       xterm.onData((s) => {
-        if (id && !ended) write.current(s).catch(() => {})
+        if (id && !ended && !current.current.playing) write.current(s).catch(() => {})
       })
       xterm.onResize(resize)
       xterm.attachCustomKeyEventHandler((e) => {
@@ -438,6 +525,15 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       const cols = xterm?.cols || 80,
         rows = xterm?.rows || 24
       if (session.type === 'ssh' || session.type === 'sftp' || session.type === 'x11') {
+        log(attempt ? 'retry' : 'opening', retries.current)
+        abortLogin.current = () => {
+          if (id || disposed || ended) return
+          // An in-flight reservation or a late success is cleaned up by the
+          // existing ended checks in login() and start(), before tunnel restore.
+          end(() => t('Connection attempt cancelled.', 'Verbindungsaufbau abgebrochen.'), false, 'cancelled')
+          if (loginTicket) void cancelLogin(loginTicket)
+          loginTicket = undefined
+        }
         const { interactive, jumpPasswords, password, passphrase, keyPath, useAgent, vaultId } =
           tab.credentials || {}
         const auth = attempt
@@ -454,6 +550,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             return
           }
           pending.current = q.requestId
+          log('challenge')
           ask(q)
         }
         const login = async () => {
@@ -502,22 +599,29 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
             !Number.isInteger(hop) ||
             hop <= reviewedThrough ||
             (gateway ? !gateways[hop] : gateways.length > 0 && response.trust_target !== 'destination')
-          )
-            throw Error(
-              t(
-                'Verify the host key before reconnecting.',
-                'Prüfe den Hostschlüssel vor der erneuten Verbindung.',
-              ),
+          ) {
+            end(
+              () =>
+                t(
+                  'Verify the host key before reconnecting.',
+                  'Prüfe den Hostschlüssel vor der erneuten Verbindung.',
+                ),
+              false,
+              'blocked',
             )
+            return
+          }
+          log(gateway ? 'gateway' : 'key', hop + 1)
           checkHop(gateway ? hop : undefined)
           setHostKey(response.fingerprint)
           const accept = await new Promise<boolean>((resolve) => (trust.current = resolve))
           if (disposed || ended) return
           setHostKey('')
           if (!accept) {
-            end(() => t('Host key not confirmed.', 'Hostschlüssel nicht bestätigt.'))
+            end(() => t('Host key not confirmed.', 'Hostschlüssel nicht bestätigt.'), false, 'rejected')
             return
           }
+          log('accepted')
           reviewedThrough = hop
           if (gateway) jumpFingerprints[hop] = response.fingerprint
           else trustFingerprint = response.fingerprint
@@ -545,11 +649,16 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         }, 60000)
       current.current.update(id)
       if (ssh) {
+        abortLogin.current = undefined
+        log(attempt ? 'restored' : 'connected')
         const previousId = lastSsh.current
         lastSsh.current = id
         if (attempt && previousId && previousId !== id)
           void api.invoke('tunnel_restore', { sshId: id, previousId }).catch((e) => {
-            if (!disposed && !ended) notify(t('Check SSH tunnels. ', 'SSH-Tunnel prüfen. ') + String(e))
+            if (!disposed && !ended) {
+              log('tunnelError')
+              notify(t('Check SSH tunnels. ', 'SSH-Tunnel prüfen. ') + String(e))
+            }
           })
       }
       if (xterm) {
@@ -571,6 +680,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       })
     return () => {
       disposed = true
+      abortLogin.current = undefined
       if (loginTicket) void cancelLogin(loginTicket)
       clearTimeout(stable)
       clearTimeout(ioTimeout)
@@ -625,7 +735,10 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     >
       <div className="panehead">
         <i className={'dot ' + tab.state} />
-        <span className="truncate">{address(tab.profile)}</span>
+        {props.destination > 0 && <b className="macro-number">#{props.destination}</b>}
+        <span className="truncate" title={tabTitle(tab) + ' · ' + address(tab.profile)}>
+          {props.split ? tabTitle(tab) : address(tab.profile)}
+        </span>
         <small>{names[type]}</small>
         {via && (
           <span className="truncate" title={via}>
@@ -633,6 +746,11 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           </span>
         )}
         <div className="grow" />
+        {ssh && (
+          <IconBtn title={logTitle()} aria-haspopup="dialog" onClick={(e) => setLogTrigger(e.currentTarget)}>
+            <ListTree />
+          </IconBtn>
+        )}
         {!filesOnly && (
           <>
             {(type === 'ssh' || type === 'x11') && (
@@ -696,6 +814,24 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           <X />
         </IconBtn>
       </div>
+      {logTrigger && (
+        <SshLog
+          events={events}
+          keepalive={tab.profile.keepalive_secs ?? 15}
+          close={() => {
+            setLogTrigger(undefined)
+            // Wait for the modal to unmount without stealing focus from another pane.
+            requestAnimationFrame(() => {
+              if (
+                current.current.active &&
+                current.current.visible &&
+                document.activeElement === document.body
+              )
+                logTrigger.focus()
+            })
+          }}
+        />
+      )}
       {breakId && (
         <Modal title={t('Send break?', 'Break senden?')} close={() => confirmBreak(undefined)}>
           <div className="stack">
@@ -817,9 +953,16 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
           </div>
         )}
         {!tab.backendId && !failure && !challenge && !hostKey && (
-          <div className="connecting">
+          <div className={ssh ? 'connecting ssh-opening' : 'connecting'}>
             <Busy />
-            {t('Connecting…', 'Verbindung wird aufgebaut …')}
+            {attempt
+              ? t('Reconnecting…', 'Verbindung wird wiederhergestellt …') + ' ' + retries.current + '/3'
+              : t('Connecting…', 'Verbindung wird aufgebaut …')}
+            {ssh && (
+              <button className="btn" onClick={() => abortLogin.current?.()}>
+                {t('Cancel connection', 'Aufbau abbrechen')}
+              </button>
+            )}
           </div>
         )}
         {hostKey && (
@@ -857,13 +1000,22 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       </div>
       {monitor && <RemoteStatus id={tab.backendId} visible={visible} />}
       {countdown !== undefined ? (
-        <div className="errline">
+        <div className="errline ssh-retry">
           <span role="status">
             {t('Connection lost. Reconnecting in ', 'Verbindung verloren. Neuer Versuch in ')}
             {countdown} s · {retries.current}/3
           </span>
-          <button className="btn" onClick={() => tick(undefined)}>
+          <button
+            className="btn"
+            onClick={() => {
+              tick(undefined)
+              log('cancelledRetry')
+            }}
+          >
             {t('Cancel', 'Abbrechen')}
+          </button>
+          <button className="btn" onClick={() => tick(0)}>
+            {t('Reconnect now', 'Jetzt neu verbinden')}
           </button>
         </div>
       ) : (

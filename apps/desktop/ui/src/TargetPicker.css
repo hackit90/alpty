@@ -1,0 +1,26 @@
+.target-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  border-bottom: 1px solid var(--edge);
+}
+.target-actions strong {
+  margin-right: auto;
+}
+.target-picker .textbutton {
+  min-height: 30px;
+  padding: 0 4px;
+}
+.target-picker .picklist {
+  max-height: 24vh;
+}
+.target-picker .check:hover {
+  background: var(--hover);
+}
+.target-picker .check small {
+  flex-shrink: 0;
+}
+.target-picker .notice {
+  margin: 8px 0;
+}

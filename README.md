@@ -53,6 +53,8 @@ Existing single-hop profiles still work. An Alpine Ty session backup preserves t
 
 ## Working with remote files
 
+With focus on a name, use **↑**, **↓**, **Home** and **End** in either file pane. **Enter** opens a folder or starts the file's transfer flow. **Backspace** returns to the parent folder within the allowed location.
+
 Click **SFTP files** in an SSH tab or start an SFTP session. Use **Choose local folder** to open a second pane. Drag files or folders between panes and check the destination before confirming. Use **SHA-256** for an extra check before each file reaches its final name. Upload verification reads back the file over SFTP and roughly doubles transfer traffic.
 
 ![Two-pane SFTP view showing two selected example files, their owners, groups and permissions](docs/images/sftp.png)
@@ -73,17 +75,25 @@ Replacement needs server support for atomic rename. It creates a new inode and c
 
 ## Working across terminals
 
+**From source** · In **Sessions**, choose **Open in split view** next to a folder. Pick two to eight profiles and select **Open offline**. Each pane waits for you to connect it. The current filter applies to subfolders too.
+
+**Copy all output** in the tab menu or command palette copies the chosen terminal's current screen and scrollback after confirmation. Check for sensitive output before sharing it. **Connection log** in the SSH, SFTP or X11 pane shows up to 100 timed connection events without shell content. Use **Cancel connection** during login or **Reconnect now** during the retry countdown.
+
+**Local development build** · Right-click a connected terminal and choose **Duplicate in split view** to open a second shell with the same profile. SSH prompts for a fresh connection. Use **Restart session** to reconnect a closed tab. Serial devices cannot be duplicated.
+
 Under **Settings → Sessions and security**, turn on **Restore tabs and layout on startup** to keep the order, names, labels and layout of up to 128 local and saved-profile tabs. Restored tabs open offline. Select **Connect** on each tab when ready. Terminal output, running processes and unsaved connections are excluded.
 
 Right-click a tab or press **Shift+F10** on its title to rename, duplicate, color, move or close it. **Arrange split view** offers grid, side-by-side and stacked layouts for up to eight panes.
 
 - **Duplicate active tab** starts a fresh session from the current profile. A **New output** indicator on a hidden terminal clears when you view it.
 - **Review paste** appears for pasted text and snippets containing line breaks, tabs or hidden control characters. Check the target and the marked characters. A trailing newline can execute a command. A shortened preview still sends the entire text.
-- **Send to multiple terminals** sends one message to the terminals you select. Choose whether to append Enter, then select **Review input**. Check the addresses and text before confirming. If a send fails partway through, check which terminals received it before retrying.
+- **Send to multiple terminals** accepts one printable line of up to 4 KiB. Choose **Visible**, **All** or individual terminals. **Keep targets for the next command** retains the selection after success and resets both the text and Enter. Review each command and its destinations. An interrupted write may have arrived. Only untouched terminals remain selected after a partial failure.
 - Under **Settings → Terminal highlights**, enable **Highlight keywords**. Enter comma-separated words or phrases for errors, warnings and successes. Matching ignores case and applies to the visible normal terminal screen.
 - **Linux status** shows load averages, used and total RAM, and uptime in SSH and X11 tabs. The switch is off by default. While the pane is visible, it reads three files under `/proc` over SFTP every 15 seconds. The server must expose these files to your account.
 
 ## Terminal macros
+
+**Local development build** · [Run a macro on two to eight terminals](docs/Macros.md#run-on-several-terminals) with one set of parameters. Per-step output checks must succeed on each terminal before the group advances. Try the [POSIX and PowerShell examples](docs/examples/Group-check.macros.json) on shells of the same type.
 
 [Download two sample macros](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-macros.json) · [Preview the macro library](docs/images/macros.png)
 
@@ -108,6 +118,8 @@ Open the keyboard icon or press **⌘⇧H** on macOS or **Ctrl+Shift+H** on Wind
 | Switch to a numbered tab | ⌘1–9 | Ctrl+1–9 |
 | Rename tab | ⌘⇧R | Ctrl+Shift+R |
 | Duplicate active tab | ⌘⇧U | Ctrl+Shift+U |
+| Duplicate in split view | ⌘⇧P | Ctrl+Shift+P |
+| Restart a closed session | ⌘⇧Enter | Ctrl+Shift+Enter |
 | Split with a local terminal | ⌘D | Ctrl+D |
 | Arrange split view | ⌘⇧S | Ctrl+Shift+S |
 | Find in terminal | ⌘F | Ctrl+F |
@@ -197,6 +209,8 @@ cargo clippy --all-targets --locked -- -D warnings
 ```
 
 The browser tests simulate Tauri IPC. Native tests use isolated fixtures including a loopback SSH server and a virtual serial device. See [packaging](docs/Packaging.md) to build the installers.
+
+For a [native macOS SSH and SFTP test](docs/NativeSSH.md), run the built frontend in a separate Tauri test profile against an ephemeral SSH server. The server checks deliveries to all eight sessions, the file contents and reconnect behavior.
 
 ## License
 

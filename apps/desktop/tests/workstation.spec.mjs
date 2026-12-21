@@ -239,6 +239,28 @@ test('local cast replay', async ({ page }) => {
   await expect(page.locator('.xterm-viewport')).toHaveCSS('background-color', background)
 })
 
+test('System follows a change between first render and listener registration', async ({ page }) => {
+  await page.addInitScript(() => {
+    const native = window.matchMedia.bind(window)
+    let light = true
+    window.matchMedia = (query) => {
+      if (!query.includes('prefers-color-scheme')) return native(query)
+      return {
+        get matches() {
+          return light
+        },
+        addEventListener() {
+          // The change happened before a listener was present, so there is no event.
+          light = false
+        },
+        removeEventListener() {},
+      }
+    }
+  })
+  await page.reload()
+  await expect(page.locator('.app')).toHaveAttribute('data-theme', 'dark')
+})
+
 test('palette changes reach xterm without restarting an open shell', async ({ page }) => {
   const app = page.locator('.app')
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -679,7 +701,11 @@ test.describe('Workspace protection and identity', () => {
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
     }, text)
   const writes = (page) =>
-    page.evaluate(() => window.calls.filter(([cmd]) => cmd === 'pty_write').map(([, args]) => args.data))
+    page.evaluate(() =>
+      window.calls
+        .filter(([cmd]) => cmd === 'pty_write' || cmd === 'macro_write')
+        .map(([, args]) => args.data),
+    )
   test('single-line text pastes normally, hidden characters and trailing newlines need an explicit decision', async ({
     page,
   }) => {
@@ -767,7 +793,7 @@ test.describe('Interrupted multi-session input', () => {
       const invoke = window.__TAURI_INTERNALS__.invoke
       let writes = 0
       window.__TAURI_INTERNALS__.invoke = async (cmd, ...args) => {
-        if (cmd === 'pty_write' && ++writes === 2) throw 'write failed'
+        if (cmd === 'macro_write' && ++writes === 2) throw 'write failed'
         return invoke(cmd, ...args)
       }
     })
@@ -782,6 +808,10 @@ test.describe('Interrupted multi-session input', () => {
     await dialog.getByText('Review input').click()
     await dialog.getByRole('button', { name: 'Send to 3 terminals' }).click()
     await expect(dialog.getByRole('alert')).toContainText('Sent to 1 of 3')
+    const status = dialog.getByRole('listitem')
+    await expect(status.nth(0)).toContainText('Sent')
+    await expect(status.nth(1)).toContainText('Unconfirmed')
+    await expect(status.nth(2)).toContainText('Not sent')
     await expect(dialog.locator('.picklist input:checked')).toHaveCount(1)
     await dialog.getByText('Review input').click()
     await expect(dialog.getByRole('listitem')).toContainText('Local terminal 3')
@@ -789,7 +819,7 @@ test.describe('Interrupted multi-session input', () => {
     await expect(dialog).toHaveCount(0)
     expect(
       await page.evaluate(
-        () => new Set(window.calls.filter(([name]) => name === 'pty_write').map(([, a]) => a.id)).size,
+        () => new Set(window.calls.filter(([name]) => name === 'macro_write').map(([, a]) => a.id)).size,
       ),
     ).toBe(2)
   })
@@ -875,6 +905,10 @@ test.describe('Reviewed actions', () => {
           },
         ]),
       )
+    })
+    // Seed the new document before React starts. On the old page, restoration
+    // is still disabled and its initial effects can clear an injected layout.
+    await page.addInitScript(() => {
       localStorage.setItem(
         'alpty.settings',
         JSON.stringify({ ...JSON.parse(localStorage.getItem('alpty.settings')), restore: true }),
@@ -927,4 +961,284 @@ test('Snippet parameters use the reviewed text once without persistence', async 
     )
     .toBe('cd project-123')
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('project-123')
+})
+
+test.describe('Reviewed broadcast', () => {
+  test.use({ seedGerman: false, viewport: { width: 900, height: 610 } })
+  test.beforeEach(async ({ page }) => {
+    // The first render precedes the effect that installs keyboard shortcuts.
+    await expect(page.locator('footer')).toContainText('v0.7.0')
+  })
+  const writes = (page) =>
+    page.evaluate(() =>
+      window.calls.filter(([cmd]) => cmd === 'macro_write' || cmd === 'pty_write').map(([, args]) => args),
+    )
+  const openTargets = async (page) => {
+    await page.evaluate(() => {
+      const invoke = window.__TAURI_INTERNALS__.invoke
+      window.terminalIds = []
+      window.__TAURI_INTERNALS__.invoke = async (cmd, ...args) => {
+        const result = await invoke(cmd, ...args)
+        if (cmd === 'pty_spawn') window.terminalIds.push(result)
+        return result
+      }
+    })
+    for (const [index, key] of ['Meta+t', 'Meta+t', 'Meta+d'].entries()) {
+      await page.keyboard.press(key)
+      await expect(page.locator('.panehead .connected')).toHaveCount(index + 1)
+    }
+    await page.keyboard.press('Meta+Shift+m')
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.locator('.picklist input')).toHaveCount(3)
+    return dialog
+  }
+  const button = (dialog, name) => dialog.getByRole('button', { name, exact: true })
+  const disconnect = (page, index) =>
+    page.evaluate((n) => {
+      window.calls
+        .filter(([cmd]) => cmd === 'pty_spawn')
+        [n][1].onEvent.onmessage({ event: 'exit', data: { code: 0 } })
+    }, index)
+
+  test('a double click or held Enter cannot turn review into a send', async ({ page, browserName }) => {
+    await page.keyboard.press('Meta+t')
+    await expect(page.getByLabel('Terminal input')).toBeFocused()
+    await page.keyboard.press('Meta+Shift+m')
+    const dialog = page.getByRole('dialog')
+    await button(dialog, 'All').click()
+    await dialog.getByRole('textbox').fill('hostname')
+    await dialog.getByLabel('Press Enter after sending').check()
+    // At 900 × 610 the new confirmation button sits under the pointer.
+    await button(dialog, 'Review input').dblclick({ delay: 20 })
+    expect(await writes(page)).toEqual([])
+    const send = button(dialog, 'Send to 1 terminal')
+    await expect(send).toBeVisible()
+    await button(dialog, 'Back').click()
+    await dialog.getByRole('textbox').focus()
+    await page.keyboard.down('Enter')
+    await expect(button(dialog, 'Back')).toBeFocused()
+    await page.keyboard.down('Enter')
+    await expect(button(dialog, 'Back')).toBeFocused()
+    // macOS WebKit uses Option+Tab to include buttons with standard keyboard navigation.
+    await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab')
+    await expect(send).toBeFocused()
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    expect(await writes(page)).toEqual([])
+    await page.keyboard.press('Enter')
+    await expect(dialog).toHaveCount(0)
+    expect((await writes(page)).map((w) => w.data)).toEqual(['hostname\r'])
+  })
+
+  test('visible targets receive the exact text once, keeping them resets Enter and requires new review', async ({
+    page,
+  }) => {
+    const dialog = await openTargets(page)
+    const ids = await page.evaluate(() => window.terminalIds)
+    await expect(dialog.getByText('Background', { exact: true })).toHaveCount(1)
+    await button(dialog, 'All').click()
+    await expect(dialog.locator('.picklist input:checked')).toHaveCount(3)
+    await button(dialog, 'None').click()
+    await expect(dialog.locator('.picklist input:checked')).toHaveCount(0)
+    await button(dialog, 'Visible').click()
+    await expect(dialog.locator('.picklist input:checked')).toHaveCount(2)
+    const field = dialog.getByRole('textbox')
+    await field.fill('echo ä  1')
+    await dialog.getByLabel('Press Enter after sending').check()
+    await dialog.getByLabel('Keep targets').check()
+    await button(dialog, 'Review input').click()
+    await expect(dialog.getByRole('listitem')).toHaveCount(2)
+    await expect(dialog.getByText('Background')).toHaveCount(0)
+    expect(await writes(page)).toEqual([])
+    await button(dialog, 'Send to 2 terminals').click()
+    await expect(field).toBeFocused()
+    await expect(field).toHaveValue('')
+    await expect(dialog.locator('.picklist input:checked')).toHaveCount(2)
+    await expect(dialog.getByLabel('Press Enter after sending')).not.toBeChecked()
+    const first = await writes(page)
+    expect(first.map((w) => [w.id, w.data])).toEqual([
+      [ids[1], 'echo ä  1\r'],
+      [ids[2], 'echo ä  1\r'],
+    ])
+    expect(new Set(first.map((w) => w.ticket)).size).toBe(2)
+    await field.fill('hostname')
+    await field.press('Enter')
+    expect(await writes(page)).toHaveLength(2)
+    await button(dialog, 'Send to 2 terminals').click()
+    await expect(field).toHaveValue('')
+    expect((await writes(page)).slice(2).map((w) => [w.id, w.data])).toEqual([
+      [ids[1], 'hostname'],
+      [ids[2], 'hostname'],
+    ])
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('echo ä')
+  })
+
+  test('paste and drop reject hidden input before normalization, only safe snippets are offered', async ({
+    page,
+  }) => {
+    await page.evaluate(() =>
+      sessionStorage.setItem(
+        'test-snippets',
+        JSON.stringify([
+          { id: 'a', name: 'Location', content: 'pwd' },
+          { id: 'b', name: 'More lines', content: 'echo a\necho b' },
+          { id: 'c', name: 'Template', content: 'echo %user%' },
+        ]),
+      ),
+    )
+    await page.reload()
+    await expect(page.getByRole('heading', { name: 'Quick connect' })).toBeVisible()
+    const dialog = await openTargets(page)
+    await button(dialog, 'All').click()
+    const field = dialog.getByRole('textbox')
+    for (const [event, value] of [
+      ['paste', 'a\r\nb'],
+      ['drop', 'x\u202ey'],
+      ['paste', 'a\t'],
+      ['drop', 'z\n'],
+    ]) {
+      await field.fill('safe')
+      expect(
+        await field.evaluate(
+          (el, [event, value]) => {
+            const data = new DataTransfer()
+            data.setData('text/plain', value)
+            const options = { bubbles: true, cancelable: true }
+            return el.dispatchEvent(
+              event === 'paste'
+                ? new ClipboardEvent(event, { ...options, clipboardData: data })
+                : new DragEvent(event, { ...options, dataTransfer: data }),
+            )
+          },
+          [event, value],
+        ),
+      ).toBe(false)
+      await expect(field).toHaveValue('safe')
+      await expect(dialog.getByRole('alert')).toBeVisible()
+      await expect(button(dialog, 'Review input')).toBeDisabled()
+    }
+    await field.fill('ä'.repeat(2049))
+    await expect(button(dialog, 'Review input')).toBeDisabled()
+    const snippets = dialog.getByRole('combobox')
+    await expect(snippets.locator('option')).toHaveCount(2)
+    await snippets.selectOption({ label: 'Location' })
+    await expect(field).toHaveValue('pwd')
+    await button(dialog, 'Review input').click()
+    await expect(dialog.locator('pre')).toHaveText('pwd')
+    expect(await writes(page)).toEqual([])
+  })
+
+  test('disconnect before and during review requires an explicit new choice', async ({ page }) => {
+    const dialog = await openTargets(page)
+    await button(dialog, 'All').click()
+    await dialog.getByRole('textbox').fill('pwd')
+    await disconnect(page, 2)
+    await expect(dialog.getByRole('alert')).toContainText('Connection changed')
+    await expect(button(dialog, 'Review input')).toBeDisabled()
+    await button(dialog, 'Remove changed destinations').click()
+    await button(dialog, 'Review input').click()
+    await disconnect(page, 1)
+    await expect(button(dialog, 'Send to 2 terminals')).toBeDisabled()
+    await button(dialog, 'Back').click()
+    await expect(button(dialog, 'Review input')).toBeDisabled()
+    expect(await writes(page)).toEqual([])
+  })
+
+  for (const cause of ['Escape', 'blur', 'hidden', 'disconnect']) {
+    test(
+      cause + ' stops the in-flight ticket and prevents further sends after a late acknowledgement',
+      async ({ page }) => {
+        const dialog = await openTargets(page)
+        await page.evaluate(() => {
+          const invoke = window.__TAURI_INTERNALS__.invoke
+          window.__TAURI_INTERNALS__.invoke = async (cmd, ...args) => {
+            const result = await invoke(cmd, ...args)
+            if (cmd === 'macro_write')
+              return new Promise((resolve) => {
+                window.completeWrite = resolve
+              })
+            return result
+          }
+        })
+        await button(dialog, 'All').click()
+        await dialog.getByRole('textbox').fill('hostname')
+        await button(dialog, 'Review input').click()
+        await button(dialog, 'Send to 3 terminals').evaluate((button) => {
+          button.click()
+          button.click()
+        })
+        await expect(dialog.getByRole('button', { name: /Stop/ })).toBeFocused()
+        if (cause === 'Escape') await page.keyboard.press('Escape')
+        if (cause === 'blur') await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+        if (cause === 'hidden')
+          await page.evaluate(() => {
+            Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+            document.dispatchEvent(new Event('visibilitychange'))
+            delete document.hidden
+          })
+        if (cause === 'disconnect') await disconnect(page, 2)
+        await expect(dialog.getByText('Unconfirmed', { exact: true })).toBeVisible()
+        await expect(button(dialog, 'Review input')).toBeInViewport({ ratio: 1 })
+        const [sent] = await writes(page)
+        expect(
+          await page.evaluate(() =>
+            window.calls.filter(([cmd]) => cmd === 'macro_cancel').map(([, a]) => a.ticket),
+          ),
+        ).toEqual([sent.ticket])
+        await page.evaluate(async () => {
+          window.completeWrite()
+          await new Promise(requestAnimationFrame)
+        })
+        expect(await writes(page)).toHaveLength(1)
+        await expect(dialog.locator('.picklist input').first()).not.toBeChecked()
+      },
+    )
+  }
+
+  test('a late failure stays visible in an eight-target receipt', async ({ page }) => {
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press('Meta+t')
+      await expect(page.locator('.panehead .connected')).toHaveCount(i + 1)
+    }
+    await page.evaluate(() => {
+      const invoke = window.__TAURI_INTERNALS__.invoke
+      let attempts = 0
+      window.__TAURI_INTERNALS__.invoke = async (cmd, ...args) => {
+        if (cmd === 'macro_write' && ++attempts === 7) throw 'write failed'
+        return invoke(cmd, ...args)
+      }
+    })
+    await page.keyboard.press('Meta+Shift+m')
+    const dialog = page.getByRole('dialog')
+    await button(dialog, 'All').click()
+    await dialog.getByRole('textbox').fill('hostname')
+    await button(dialog, 'Review input').click()
+    await button(dialog, 'Send to 8 terminals').click()
+    await expect(dialog.getByRole('alert')).toContainText('Local terminal 7')
+    const failed = dialog.getByRole('listitem').nth(6)
+    await expect(failed).toContainText('Unconfirmed')
+    await expect(failed).toBeInViewport({ ratio: 1 })
+    await expect(button(dialog, 'Review input')).toBeInViewport({ ratio: 1 })
+    await expect(dialog.locator('.picklist input:checked')).toHaveCount(1)
+    expect(await writes(page)).toHaveLength(6)
+  })
+
+  test('German labels fit at the minimum size and keyboard review leaves the send action unselected', async ({
+    page,
+  }) => {
+    await page.locator('header select[data-language]').selectOption('de')
+    const dialog = await openTargets(page)
+    await button(dialog, 'Sichtbare').click()
+    await dialog.getByRole('textbox').fill('uptime')
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
+    ).toBe(true)
+    await dialog.getByRole('textbox').press('Enter')
+    await expect(button(dialog, 'Zurück')).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(button(dialog, 'Eingabe prüfen')).toBeVisible()
+    expect(await writes(page)).toEqual([])
+  })
 })

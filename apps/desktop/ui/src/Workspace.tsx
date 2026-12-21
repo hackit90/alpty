@@ -1,9 +1,21 @@
 import { useEffect, useRef } from 'react'
-import { ArrowLeft, ArrowRight, CopyPlus, Pencil, X, Power, PanelTop } from 'lucide-react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Columns2,
+  Copy,
+  CopyPlus,
+  Pencil,
+  X,
+  Power,
+  PanelTop,
+  RefreshCw,
+} from 'lucide-react'
 import type { Connection, SessionProfile } from './api'
 import { Modal, ProtocolIcon } from './common'
 import { address, local, tabTitle } from './profiles'
 import { t } from './i18n'
+import { shortcuts } from './shortcuts'
 import './Workspace.css'
 
 const labels = ['blue', 'good', 'yellow', 'purple', 'danger'] as const
@@ -115,13 +127,28 @@ export function Restored({
   select: () => void
   connect: () => void
 }) {
+  const name = tabTitle(tab)
+  const endpoint = address(tab.profile)
+  const nameId = 'offline-name-' + tab.id
+  const addressId = 'offline-address-' + tab.id
   return (
     <section className={'pane restored' + (active ? ' active' : '')} onPointerDown={select} onFocus={select}>
       <ProtocolIcon type={tab.profile.session.type} size={24} />
-      <strong className="truncate">{tabTitle(tab)}</strong>
-      <code className="truncate">{address(tab.profile)}</code>
-      <span>{t('Restored tab · offline', 'Wiederhergestellter Tab · offline')}</span>
-      <button className="btn primary" onClick={connect}>
+      <strong className="truncate" id={nameId} title={name}>
+        {name}
+      </strong>
+      <code className="truncate" id={addressId} title={endpoint}>
+        {endpoint}
+      </code>
+      <span>Offline</span>
+      <button
+        className="btn primary"
+        aria-describedby={nameId + ' ' + addressId}
+        onClick={(event) => {
+          // The second click on “Open offline” can land on a newly shown pane.
+          if (event.detail <= 1) connect()
+        }}
+      >
         <Power />
         {t('Connect', 'Verbinden')}
       </button>
@@ -129,11 +156,16 @@ export function Restored({
   )
 }
 
+export const copyOutputLabel = () => t('Copy all output', 'Gesamte Ausgabe kopieren')
+
 export function TabActions({
   tab,
   close,
   rename,
   duplicate,
+  duplicateSplit,
+  copyOutput,
+  restart,
   remove,
   move,
   index,
@@ -143,7 +175,10 @@ export function TabActions({
   tab: Connection
   close: () => void
   rename: () => void
-  duplicate: () => void
+  duplicate?: () => void
+  duplicateSplit?: () => void
+  copyOutput?: () => void
+  restart?: () => void
   remove: () => void
   move: (n: number) => void
   index: number
@@ -184,14 +219,34 @@ export function TabActions({
           </button>
         </div>
         <div className="tab-actions">
-          <button className="btn" onClick={act(rename)}>
+          <button className={duplicate ? 'btn' : 'btn tab-wide'} onClick={act(rename)}>
             <Pencil />
             {t('Rename', 'Umbenennen')}
           </button>
-          <button className="btn" onClick={act(duplicate)}>
-            <CopyPlus />
-            {t('Duplicate', 'Duplizieren')}
-          </button>
+          {duplicate && (
+            <button className="btn" onClick={act(duplicate)}>
+              <CopyPlus />
+              {t('Duplicate', 'Duplizieren')}
+            </button>
+          )}
+          {duplicateSplit && (
+            <button className="btn tab-wide" onClick={act(duplicateSplit)}>
+              <Columns2 />
+              {shortcuts.duplicateSplit.label()}
+            </button>
+          )}
+          {restart && (
+            <button className="btn tab-wide" onClick={act(restart)}>
+              <RefreshCw />
+              {shortcuts.restart.label()}
+            </button>
+          )}
+          {copyOutput && (
+            <button className="btn tab-wide" onClick={act(copyOutput)}>
+              <Copy />
+              {copyOutputLabel()}
+            </button>
+          )}
           <button className="btn" disabled={index <= 0} onClick={act(() => move(-1))}>
             <ArrowLeft />
             {t('Move left', 'Nach links')}

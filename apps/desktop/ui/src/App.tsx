@@ -1,10 +1,11 @@
-import { useWorkspace, Restored, TabActions, type Layout } from './Workspace'
+import { useWorkspace, Restored, TabActions, copyOutputLabel, type Layout } from './Workspace'
 import { Parameters } from './ParameterDialog'
 import { parameterNames } from './parameters'
-import Macros, { labelFor, type Operation } from './Macros'
-import MacroDock from './MacroDock'
+import Macros, { type Operation } from './Macros'
+import { isTerminal, labelFor, targetOf, targetsReady, type Target } from './targets'
+import MacroDock, { PlaybackSummary, type RunResult } from './MacroDock'
 import { logoSrc } from './Marks'
-import { useSyncExternalStore, useCallback, useEffect, useRef, useState } from 'react'
+import { useSyncExternalStore, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Activity,
   ListVideo,
@@ -17,6 +18,7 @@ import {
   Clock3,
   Columns2,
   LayoutGrid,
+  Copy,
   CopyPlus,
   FileUp,
   House,
@@ -25,6 +27,7 @@ import {
   LockKeyholeOpen,
   PanelLeft,
   Plus,
+  RefreshCw,
   Rows2,
   Search,
   Server,
@@ -70,6 +73,19 @@ const defaultInfo: api.LocalInfo = { os: '', shell: '', username: '', home: '', 
 type Overlay = 'palette' | 'shortcuts' | 'import' | 'broadcast' | 'split' | 'snippets' | 'more'
 const sessionId = () => crypto.randomUUID()
 type Confirm = { title: string; msg: string; label: string; fn: () => void }
+type Placement = { replace?: string; beside?: Target; addLocal?: boolean }
+const canDuplicate = (tab: Connection) => tab.profile.session.type !== 'serial'
+const canSplit = (tab: Connection) => canDuplicate(tab) && isTerminal(tab)
+const canRestart = (tab: Connection) => tab.state === 'closed' && !tab.dormant
+const canCopyOutput = (tab: Connection) =>
+  !tab.dormant && tab.state !== 'opening' && !['sftp', 'rdp', 'vnc'].includes(tab.profile.session.type)
+
+const lightMode = matchMedia('(prefers-color-scheme:light)')
+function subscribeAppearance(changed: () => void) {
+  lightMode.addEventListener('change', changed)
+  return () => lightMode.removeEventListener('change', changed)
+}
+
 export default function App() {
   const locale = useSyncExternalStore(subscribeLanguage, language)
   const nav: [Page, string, LucideIcon][] = [
@@ -86,13 +102,15 @@ export default function App() {
   ]
 
   const [operation, operate] = useState<Operation>()
+  const [summary, setSummary] = useState<RunResult>()
+  const heldAction = useRef(new Set<string>())
   const [page, show] = useState<Page>('home'),
     [overlay, modal] = useState<Overlay>()
-  const [draft, configure] = useState<Draft>(),
+  const [draft, configure] = useState<Draft & Placement>(),
     [confirm, ask] = useState<Confirm>()
   const [prefs, setPrefs] = useStored('settings', defaults),
     [collapsed, collapse] = useStored('collapsed', false)
-  const [systemLight, system] = useState(matchMedia('(prefers-color-scheme:light)').matches)
+  const systemLight = useSyncExternalStore(subscribeAppearance, () => lightMode.matches)
   const choice = choices.includes(prefs.theme) ? prefs.theme : 'neon'
   const resolved = resolveTheme(choice, systemLight)
   const { light, style } = themes[resolved]
@@ -124,6 +142,13 @@ export default function App() {
   openTabs.current = tabs
   const toastTimer = useRef<number>(),
     handles = useRef(new Map<string, PaneHandle>())
+  const revealPair = useRef<string[]>([])
+  useEffect(() => {
+    for (const id of revealPair.current) {
+      if (split.includes(id)) handles.current.get(id)?.revealTerminal()
+    }
+    revealPair.current = []
+  }, [split])
   const notify = useCallback((s: string) => {
     message(s)
     clearTimeout(toastTimer.current)
@@ -168,9 +193,8 @@ export default function App() {
     setUnlocked(true)
   }
   const current = tabs.find((t) => t.id === active)
-  const terminals = tabs.filter(
-    (t) => !['sftp', 'rdp', 'vnc'].includes(t.profile.session.type) && t.state === 'connected',
-  )
+  const terminals = tabs.filter(isTerminal)
+  const visibleIds = split.length ? split : [active]
   const count = tabs.filter((t) => t.state === 'connected').length
   const remember = (p: SessionProfile) => {
     if (!prefs.history) return
@@ -194,12 +218,6 @@ export default function App() {
     api.appVersion().then(setVersion).catch(report)
     api.invoke<api.LocalInfo>('local_info').then(setInfo).catch(report)
   }, [reload, refresh, report])
-  useEffect(() => {
-    const q = matchMedia('(prefers-color-scheme:light)'),
-      change = () => system(q.matches)
-    q.addEventListener('change', change)
-    return () => q.removeEventListener('change', change)
-  }, [])
   useVaultTimeout(
     unlocked,
     prefs.autoLock,
@@ -266,11 +284,57 @@ export default function App() {
     visits((old) => old.map((v) => (v.profile.id === p.id ? { ...v, profile: p } : v)))
     notify(tr('Session saved.', 'Sitzung gespeichert.'))
   }
-  const start = async (p: SessionProfile, c?: api.Credentials, replace?: string, add = false) => {
+  const paneLimit = tr('You can open up to eight panes.', 'Maximal acht Bereiche.')
+  const prepareSplit = (items: SessionProfile[]) => {
+    if (items.length < 2 || items.length > 8 || items.some((item) => !profiles.includes(item))) {
+      notify(tr('Select the sessions again.', 'Wähle die Sitzungen erneut aus.'))
+      return
+    }
+    // Reuse offline tabs. Only their individual Connect action may start a session.
+    const titles = new Set(tabs.map(tabTitle))
+    const added = items.map((profile): Connection => {
+      let ordinal = 1
+      while (titles.has(ordinal === 1 ? profile.name : profile.name + ' ' + ordinal)) ordinal++
+      const tab: Connection = {
+        id: sessionId(),
+        profile,
+        dormant: true,
+        state: 'closed',
+        ordinal: ordinal === 1 ? undefined : ordinal,
+      }
+      titles.add(tabTitle(tab))
+      return tab
+    })
+    setTabs((current) => [...current, ...added])
+    group(added.map((tab) => tab.id))
+    stack('auto')
+    activate(added[0].id)
+    show('terminals')
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.restored.active button')?.focus())
+  }
+  const start = async (
+    p: SessionProfile,
+    c?: api.Credentials,
+    { replace, beside, addLocal }: Placement = {},
+  ) => {
     if (!native)
       throw Error(
         tr('Connections require the desktop app.', 'Verbindungen stehen in der Desktop-App zur Verfügung.'),
       )
+    const old = openTabs.current.find((t) => t.id === replace)
+    if ((replace && old?.state !== 'closed') || (beside && !targetsReady([beside], openTabs.current)))
+      throw Error(tr('Session changed.', 'Sitzung hat sich geändert.'))
+    const panes = beside && !split.includes(beside.tab) ? [beside.tab] : visibleIds
+    if ((beside || addLocal) && panes.length >= 8) throw Error(paneLimit)
+    const device = p.session.type === 'serial' ? p.session.port : undefined
+    if (
+      device &&
+      openTabs.current.some(
+        (t) =>
+          t.state !== 'closed' && t.profile.session.type === 'serial' && t.profile.session.port === device,
+      )
+    )
+      throw Error(tr('This serial port is already open.', 'Dieser serielle Anschluss ist bereits geöffnet.'))
     if (c?.external && ['rdp', 'vnc'].includes(p.session.type)) {
       await api.invoke('remote_desktop_open', { session: p.session })
       remember(p)
@@ -281,7 +345,6 @@ export default function App() {
     const duplicates = tabs.filter((t) => t.profile.name === p.name && t.id !== replace)
     let number = duplicates.length + 1
     while (tabs.some((t) => tabTitle(t) === p.name + ' ' + number)) number++
-    const old = tabs.find((t) => t.id === replace)
     const ordinal = old ? old.ordinal : duplicates.length ? number : undefined
     const next: Connection = {
       id,
@@ -292,17 +355,65 @@ export default function App() {
       credentials: c,
       state: 'opening',
     }
-    setTabs((prev) => (old ? prev.map((t) => (t.id === replace ? next : t)) : [...prev, next]))
-    if (add && active) group([...(split.length ? split : [active]), id])
-    else if (replace && split.includes(replace)) group(split.map((key) => (key === replace ? id : key)))
+    setTabs((prev) => {
+      if (old) return prev.map((t) => (t.id === replace ? next : t))
+      if (beside) return prev.flatMap((t) => (t.id === beside.tab ? [t, next] : [t]))
+      return [...prev, next]
+    })
+    if (beside || addLocal) {
+      if (beside) {
+        revealPair.current = [beside.tab, id]
+        if (panes.length === 1) stack('auto')
+      }
+      group([...panes, id])
+    } else if (replace && split.includes(replace)) group(split.map((key) => (key === replace ? id : key)))
     else group([])
     activate(id)
     show('terminals')
   }
-  const open = (p: SessionProfile, replace?: string) => {
+  const open = (p: SessionProfile, placement: Placement = {}) => {
     const s = p.session
-    if (s.type === 'local_shell' || s.type === 'serial') start(p, undefined, replace).catch(report)
-    else configure({ initial: p, mode: 'connect', replace })
+    if (s.type === 'local_shell' || s.type === 'serial') start(p, undefined, placement).catch(report)
+    else configure({ initial: p, mode: 'connect', ...placement })
+  }
+  const duplicateSplit = (tab: Connection) => {
+    if (split.includes(tab.id) && split.length >= 8) return notify(paneLimit)
+    open(tab.profile, { beside: targetOf(tab) })
+  }
+  const copyOutput = (tab: Connection) => {
+    const source = tabTitle(tab) + ' · ' + address(tab.profile)
+    ask({
+      title: tr('Copy all output?', 'Gesamte Ausgabe kopieren?'),
+      msg: tr(
+        `The output and scrollback of “${source}” may contain sensitive data. Copy them to the clipboard?`,
+        `Ausgabe und Verlauf von „${source}“ können vertrauliche Daten enthalten. In die Zwischenablage kopieren?`,
+      ),
+      label: tr('Copy', 'Kopieren'),
+      fn: () => {
+        const live = openTabs.current.find((item) => item.id === tab.id)
+        const pane = handles.current.get(tab.id)
+        if (!pane || !live || live.backendId !== tab.backendId || live.state !== tab.state)
+          return notify(tr('Session changed.', 'Sitzung hat sich geändert.'))
+        void pane.copyOutput()
+      },
+    })
+  }
+  const restart = (tab: Connection) => {
+    if (!canRestart(tab)) return
+    const pane = handles.current.get(tab.id)
+    if (pane && !pane.canRestart())
+      return notify(tr('Already reconnecting.', 'Verbindung wird bereits wiederhergestellt.'))
+    const reconnect = () => open(tab.profile, { replace: tab.id })
+    if (!pane?.hasRecording()) return reconnect()
+    ask({
+      title: tr('Discard recording?', 'Aufnahme verwerfen?'),
+      msg: tr(
+        'Save your recording before reconnecting if you want to keep it.',
+        'Speichere die Aufnahme vor dem erneuten Verbinden, wenn du sie behalten möchtest.',
+      ),
+      label: tr('Discard', 'Verwerfen'),
+      fn: reconnect,
+    })
   }
   const status = (tab: Connection, backendId?: string) => {
     if (tab.state === 'opening' && backendId && openTabs.current.some((t) => t.id === tab.id))
@@ -384,13 +495,7 @@ export default function App() {
       .catch(report)
   const toggle = (p: SessionProfile) =>
     setStars((old) => (old.includes(p.id) ? old.filter((id) => id !== p.id) : [...old, p.id]))
-  const splitLocal = () => {
-    if (split.length >= 8) {
-      notify(tr('You can open up to eight panes.', 'Maximal acht Bereiche.'))
-      return
-    }
-    start(local, undefined, undefined, page === 'terminals').catch(report)
-  }
+  const splitLocal = () => start(local, undefined, { addLocal: true }).catch(report)
   const splitOptions = () => {
     pick(split.length ? split : [active])
     orient(layout)
@@ -412,24 +517,36 @@ export default function App() {
         handles.current.get(active)?.paste(text)
     })
   }
+  const numberedTargets = operation?.play?.targets ?? summary?.targets ?? []
   const inTab = page === 'terminals' && !!current
   const activeTerminal = inTab && terminals.some((tab) => tab.id === active)
+  async function sendReviewed(
+    target: Target,
+    data: string,
+    signal: AbortSignal,
+    waitFor?: string,
+    onSent?: () => void,
+  ) {
+    const handle = handles.current.get(target.tab)
+    if (signal.aborted || !handle || !targetsReady([target], openTabs.current))
+      throw Error(tr('Session changed.', 'Sitzung hat sich geändert.'))
+    await handle.write(data, { backend: target.backend, signal, waitFor, onSent })
+  }
   function startMacro(op: Operation) {
-    if (
-      operation ||
-      !terminals.some((tab) => tab.id === op.target.tab && tab.backendId === op.target.backend)
-    ) {
-      notify(tr('Select a connected terminal.', 'Wähle ein verbundenes Terminal.'))
+    const targets = op.play?.targets ?? [op.target]
+    if (operation || targets.length > 8 || !targetsReady(targets, openTabs.current)) {
+      notify(tr('Select connected terminals again.', 'Wähle die verbundenen Terminals erneut aus.'))
       return
     }
-    group([])
+    const ids = targets.map((t) => t.tab)
+    if (!ids.every((id) => visibleIds.includes(id))) group(ids.length > 1 ? ids : [])
+    setSummary(undefined)
     activate(op.target.tab)
     show('terminals')
     operate(op)
   }
   function recordMacro() {
-    if (current?.backendId)
-      startMacro({ target: { tab: current.id, backend: current.backendId, label: labelFor(current) } })
+    if (current && isTerminal(current)) startMacro({ target: targetOf(current) })
   }
   const activeFiles = activeTerminal && ['ssh', 'x11'].includes(current.profile.session.type)
   const cycleTab = (step: number) => {
@@ -469,7 +586,9 @@ export default function App() {
     previous: tabs.length > 1 ? () => cycleTab(-1) : undefined,
     close: inTab ? () => requestClose(active) : undefined,
     rename: inTab ? () => rename(current) : undefined,
-    duplicate: inTab ? () => open(current.profile) : undefined,
+    duplicate: inTab && canDuplicate(current) ? () => open(current.profile) : undefined,
+    duplicateSplit: inTab && canSplit(current) ? () => duplicateSplit(current) : undefined,
+    restart: inTab && canRestart(current) ? () => restart(current) : undefined,
     split: inTab ? splitLocal : undefined,
     arrange: inTab ? splitOptions : undefined,
     find: activeTerminal ? () => handles.current.get(active)?.find() : undefined,
@@ -477,7 +596,7 @@ export default function App() {
     macros: () => show('macros'),
     recordMacro: activeTerminal && !operation ? recordMacro : undefined,
     snippets: activeTerminal ? () => modal('snippets') : undefined,
-    broadcast: terminals.length ? () => modal('broadcast') : undefined,
+    broadcast: terminals.length && !operation ? () => modal('broadcast') : undefined,
     larger: () => zoom(1),
     smaller: () => zoom(-1),
     reset: () => zoom(0),
@@ -492,6 +611,8 @@ export default function App() {
     settings: Settings2,
     broadcast: BroadcastIcon,
     duplicate: CopyPlus,
+    duplicateSplit: Columns2,
+    restart: RefreshCw,
     split: Columns2,
     arrange: Rows2,
     files: Server,
@@ -502,7 +623,8 @@ export default function App() {
     lock: LockKeyhole,
     close: X,
   }
-  useEffect(() => listen(actions))
+  // The first shortcut after paint must see the currently displayed tabs.
+  useLayoutEffect(() => listen(actions))
   const link = ([id, label, Icon]: [Page, string, LucideIcon]) => (
     <button
       key={id}
@@ -522,6 +644,7 @@ export default function App() {
   const library = ['home', 'profiles', 'favorites', 'recent'].includes(page)
   const activateTab = page === 'terminals'
   const shown = activateTab ? (split.length ? split : [active]) : []
+  const paneOrder = shown.length > 1 ? tabs.filter((tab) => shown.includes(tab.id)) : []
   const columns =
     shown.length < 2
       ? 1
@@ -545,6 +668,25 @@ export default function App() {
   return (
     <div
       data-theme={resolved}
+      onKeyDownCapture={(event) => {
+        // The default action can move focus to Stop or back into xterm before
+        // the key is released. Never turn that same press into another action.
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        const held = heldAction.current
+        if (!event.repeat) {
+          const origin = event.target as Element
+          if (
+            origin.closest('.macro-dock button, dialog button') ||
+            (event.key === 'Enter' && origin.closest('.macro-dock, .broadcast'))
+          )
+            held.add(event.key)
+          else held.delete(event.key)
+        } else if (held.has(event.key)) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }}
+      onKeyUpCapture={(event) => heldAction.current.delete(event.key)}
       style={style}
       className={
         'app ' + (light ? 'light ' : '') + (collapsed ? 'collapsed ' : '') + (mac && native ? 'mac' : '')
@@ -689,7 +831,7 @@ export default function App() {
                   <Video />
                 </IconBtn>
               )}
-              {inTab && (
+              {inTab && canDuplicate(current) && (
                 <IconBtn
                   title={shortcuts.duplicate.label() + ' · ' + keyLabel('duplicate', activeTerminal)}
                   onClick={() => open(current.profile)}
@@ -702,7 +844,7 @@ export default function App() {
               </IconBtn>
               <IconBtn
                 title={tr('Send to multiple terminals', 'An mehrere Terminals senden')}
-                disabled={!terminals.length}
+                disabled={!terminals.length || !!operation}
                 onClick={() => modal('broadcast')}
               >
                 <BroadcastIcon />
@@ -725,6 +867,7 @@ export default function App() {
                   : visit,
               )}
               show={show}
+              prepareSplit={prepareSplit}
               open={(p) => open(p)}
               toggle={toggle}
               create={create}
@@ -749,7 +892,14 @@ export default function App() {
             />
           )}
           {page === 'macros' && (
-            <Macros snippets={snippets} tabs={terminals} active={active} notify={notify} start={startMacro} />
+            <Macros
+              visible={visibleIds}
+              snippets={snippets}
+              tabs={terminals}
+              active={active}
+              notify={notify}
+              start={startMacro}
+            />
           )}
           {page === 'snippets' && snip}
           {page === 'playback' && <Playback prefs={prefs} light={light} />}
@@ -782,7 +932,7 @@ export default function App() {
                     tab={t}
                     active={t.id === active}
                     select={() => activate(t.id)}
-                    connect={() => open(t.profile, t.id)}
+                    connect={() => open(t.profile, { replace: t.id })}
                   />
                 )
               ) : ['rdp', 'vnc'].includes(t.profile.session.type) ? (
@@ -793,12 +943,21 @@ export default function App() {
                   visible={shown.includes(t.id)}
                   activate={() => activate(t.id)}
                   close={() => requestClose(t.id)}
-                  retry={() => open(t.profile, t.id)}
+                  retry={() => restart(t)}
                   update={(backendId) => status(t, backendId)}
                 />
               ) : (
                 <TerminalPane
+                  split={paneOrder.includes(t)}
                   key={t.id}
+                  playing={!!operation?.play?.targets.some((target) => target.tab === t.id)}
+                  destination={
+                    numberedTargets.length > 1
+                      ? numberedTargets.findIndex(
+                          (target) => target.tab === t.id && target.backend === t.backendId,
+                        ) + 1
+                      : paneOrder.indexOf(t) + 1
+                  }
                   tab={t}
                   ref={(r) => {
                     if (r) handles.current.set(t.id, r)
@@ -808,19 +967,7 @@ export default function App() {
                   visible={shown.includes(t.id)}
                   activate={() => activate(t.id)}
                   close={() => requestClose(t.id)}
-                  retry={() =>
-                    handles.current.get(t.id)?.hasRecording()
-                      ? ask({
-                          title: tr('Discard recording?', 'Aufnahme verwerfen?'),
-                          msg: tr(
-                            'Save your recording before reconnecting if you want to keep it.',
-                            'Speichere die Aufnahme vor dem erneuten Verbinden, wenn du sie behalten möchtest.',
-                          ),
-                          label: tr('Discard', 'Verwerfen'),
-                          fn: () => open(t.profile, t.id),
-                        })
-                      : open(t.profile, t.id)
-                  }
+                  retry={() => restart(t)}
                   activity={(value) =>
                     setTabs((prev) =>
                       prev.map((tab) => (tab.id === t.id ? { ...tab, activity: value } : tab)),
@@ -844,6 +991,7 @@ export default function App() {
                 activeTerminal &&
                 current?.backendId === operation.target.backend &&
                 active === operation.target.tab &&
+                (!operation.play || targetsReady(operation.play.targets, terminals)) &&
                 !overlay &&
                 !confirm &&
                 !draft &&
@@ -851,23 +999,23 @@ export default function App() {
               )
             }
             focus={() => handles.current.get(operation.target.tab)?.focus()}
-            write={async (data, signal, waitFor) => {
-              const { tab, backend } = operation.target
-              const handle = handles.current.get(tab)
-              if (
-                signal.aborted ||
-                !handle ||
-                !openTabs.current.some(
-                  (item) => item.id === tab && item.backendId === backend && item.state === 'connected',
-                )
-              )
-                throw Error(tr('Session changed.', 'Sitzung hat sich geändert.'))
-              await handle.write(data, signal, waitFor)
-            }}
-            close={(message) => {
+            write={sendReviewed}
+            close={(message, result) => {
               operate(undefined)
+              setSummary(result)
               if (message) notify(message)
-              requestAnimationFrame(() => handles.current.get(operation.target.tab)?.focus())
+              if (!result) requestAnimationFrame(() => handles.current.get(operation.target.tab)?.focus())
+            }}
+          />
+        )}
+        {inTab && summary && !operation && (
+          <PlaybackSummary
+            result={summary}
+            tabs={terminals}
+            select={select}
+            close={() => {
+              setSummary(undefined)
+              requestAnimationFrame(() => handles.current.get(active)?.focus())
             }}
           />
         )}
@@ -897,7 +1045,7 @@ export default function App() {
           saved={profiles}
           info={info}
           save={save}
-          start={(p, c) => start(p, c, draft.replace)}
+          start={(p, c) => start(p, c, draft)}
           close={() => configure(undefined)}
           unlocked={unlocked}
           unlock={unlock}
@@ -963,6 +1111,9 @@ export default function App() {
                 },
               ]
             }),
+            ...(inTab && canCopyOutput(current)
+              ? [{ name: copyOutputLabel(), icon: Copy, action: () => copyOutput(current) }]
+              : []),
             ...tabs.map((t, i) => ({
               name: tabTitle(t),
               hint:
@@ -1005,13 +1156,9 @@ export default function App() {
           tabs={terminals}
           close={close}
           done={() => notify(tr('Input sent.', 'Eingabe gesendet.'))}
-          send={async ({ id, backendId }, data) => {
-            if (!backendId || !openTabs.current.some((t) => t.id === id && t.backendId === backendId))
-              throw Error(tr('Session changed.', 'Sitzung hat sich geändert.'))
-            const handle = handles.current.get(id)
-            if (!handle) throw Error(tr('Session ended.', 'Sitzung beendet.'))
-            await handle.write(data)
-          }}
+          visible={visibleIds}
+          snippets={snippets}
+          send={sendReviewed}
         />
       )}
       {overlay === 'split' && (
@@ -1094,7 +1241,10 @@ export default function App() {
           index={tabs.indexOf(optionTab)}
           close={() => tabMenu(undefined)}
           rename={() => rename(optionTab)}
-          duplicate={() => open(optionTab.profile)}
+          duplicate={canDuplicate(optionTab) ? () => open(optionTab.profile) : undefined}
+          duplicateSplit={canSplit(optionTab) ? () => duplicateSplit(optionTab) : undefined}
+          copyOutput={canCopyOutput(optionTab) ? () => copyOutput(optionTab) : undefined}
+          restart={canRestart(optionTab) ? () => restart(optionTab) : undefined}
           remove={() => requestClose(optionTab.id)}
           move={(delta) =>
             setTabs((prev) => {
@@ -1141,7 +1291,9 @@ export default function App() {
               </button>
               <button
                 className="btn redbtn"
-                onClick={() => {
+                onClick={(e) => {
+                  // A second click on the preceding action can land here.
+                  if (e.detail > 1) return
                   ask(undefined)
                   confirm.fn()
                 }}

@@ -1,5 +1,9 @@
 # Alpine Ty delivery plan
 
+[Multi-terminal commands and macros (German)](docs/Mehrere-Terminals.md) · [Native SSH and SFTP test](docs/NativeSSH.md)
+
+The working tree after 0.7.0 adds reviewed group commands and macro playback, offline folder splits, reusable macro steps, session diagnostics, keyboard navigation in both file panes and confirmed terminal buffer copies. The release matrix below tracks the shipped version. A local loopback run now covers eight concurrent SSH sessions, output waits, an interrupted macro, cancellation during login, stale destination rejection and host key rotation. Sustained multi-hour load and physical USB tests remain separate checks.
+
 The 0.7.0 release targets macOS on Apple Silicon and Intel, and Windows x64. The application runs locally and uses the existing `io.github.hackit90.alpty` data directory. The repository and Homebrew cask retain the name `alpty`.
 
 Each row describes a working path and the remaining acceptance work. A loopback test exercises a local protocol implementation. A browser test exercises the UI with simulated native events. Both have narrower coverage than testing a real deployment.

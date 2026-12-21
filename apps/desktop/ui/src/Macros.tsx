@@ -6,11 +6,13 @@ import {
   ArrowUp,
   Check,
   ChevronRight,
+  Copy,
   CornerDownLeft,
   Download,
   FileUp,
   FolderOpen,
   MousePointerClick,
+  PanelsTopLeft,
   Pencil,
   Play,
   Plus,
@@ -22,7 +24,8 @@ import {
 import { invoke, type Snippet, type Connection } from './api'
 import { Busy, IconBtn, Modal, Notice, PageHead, useTask } from './common'
 import { t, uiError } from './i18n'
-import { address, tabTitle } from './profiles'
+import { TargetPicker } from './TargetPicker'
+import { labelFor, targetOf, targetsReady, type Target } from './targets'
 import {
   parseFile,
   validation,
@@ -33,17 +36,11 @@ import {
   type Definition,
   type Step,
 } from './macroFormat'
-import { jumpHosts, jumpAddress } from './jump'
 import './Macros.css'
 
 const fresh = (): Step => ({ text: '', enter: true, delayMs: 0 })
 export const emptyMacro = (): Macro => ({ name: '', steps: [fresh()], id: crypto.randomUUID() })
-export function labelFor(tab: Connection) {
-  const via = jumpHosts(tab.profile.gateway).map(jumpAddress)
-  return tabTitle(tab) + ' · ' + address(tab.profile) + (via.length ? ' via ' + via.join(' → ') : '')
-}
-export type Target = { tab: string; backend: string; label: string }
-export type Operation = { target: Target; play?: { item: Macro; manual: boolean } }
+export type Operation = { target: Target; play?: { item: Macro; manual: boolean; targets: Target[] } }
 const brief = (value: Definition) =>
   value.steps.length +
   (value.steps.length === 1 ? t(' step', ' Schritt') : t(' steps', ' Schritte')) +
@@ -57,7 +54,19 @@ const storeWarning = () =>
   )
 const commit = (additions: Macro[], previous?: Macro) =>
   invoke<Macro[]>('macro_commit', { additions, previous: previous ?? null })
-const targetOf = (tab: Connection): Target => ({ tab: tab.id, backend: tab.backendId!, label: labelFor(tab) })
+
+function uniqueName(original: string, taken: Set<string>) {
+  let name = original
+  for (let n = 2; taken.has(name.toLowerCase()); n++) {
+    const suffix = ' (' + n + ')'
+    name =
+      Array.from(original)
+        .slice(0, 80 - suffix.length)
+        .join('')
+        .trimEnd() + suffix
+  }
+  return name
+}
 
 function bind(item: Macro, lines: string[]): Macro {
   return { ...item, steps: item.steps.map((s, i) => ({ ...s, text: lines[i] })) }
@@ -65,7 +74,7 @@ function bind(item: Macro, lines: string[]): Macro {
 
 function Preview({ item }: { item: Definition }) {
   return (
-    <ol className="macro-preview">
+    <ol className="macro-preview" tabIndex={0} aria-label={t('Macro steps', 'Makroschritte')}>
       {item.steps.map((s, i) => (
         <li key={i}>
           <span>{i + 1}</span>
@@ -98,18 +107,21 @@ export function MacroEditor({
   close,
   recorded = false,
   snippets = [],
+  templates = [],
 }: {
   initial: Macro
   previous?: Macro
   snippets?: Snippet[]
+  templates?: Macro[]
   recorded?: boolean
   saved: (items: Macro[]) => void
   close: () => void
 }) {
   const [item, setItem] = useState(initial)
   const [discard, confirmDiscard] = useState(false)
-  const { run, error, busy } = useTask()
-  const modified = recorded || JSON.stringify(initial) !== JSON.stringify(item)
+  const { run, error, busy, setError } = useTask()
+  const modified =
+    recorded || (!previous && !!initial.name) || JSON.stringify(initial) !== JSON.stringify(item)
   const issue = validation(item)
   const exit = () => {
     if (busy) return
@@ -117,7 +129,10 @@ export function MacroEditor({
     else if (modified) confirmDiscard(true)
     else close()
   }
-  const change = (steps: Step[]) => setItem({ ...item, steps })
+  const change = (steps: Step[]) => {
+    setError('')
+    setItem({ ...item, steps })
+  }
   const patch = (index: number, p: Partial<Step>) =>
     change(item.steps.map((step, i) => (index === i ? { ...step, ...p } : step)))
   function move(i: number, delta: number) {
@@ -130,19 +145,29 @@ export function MacroEditor({
     (s) =>
       !!s.content && !validation({ name: 'Snippet', steps: [{ text: s.content, enter: false, delayMs: 0 }] }),
   )
-  function add(text?: string) {
-    const step = text ? { ...fresh(), text, enter: false } : fresh()
-    change(
-      text &&
-        item.steps.length === 1 &&
-        !item.steps[0].text &&
-        !item.steps[0].delayMs &&
-        !item.steps[0].waitFor
-        ? [step]
-        : [...item.steps, step],
-    )
+  const sources = templates.filter((source) => source.id !== item.id)
+  function add(incoming?: Step[]) {
+    const first = item.steps[0]
+    const blank =
+      incoming &&
+      !previous &&
+      !recorded &&
+      !initial.name &&
+      item.steps.length === 1 &&
+      !first.text &&
+      !first.delayMs &&
+      first.enter &&
+      first.waitFor === undefined
+    const existing = blank ? [] : item.steps
+    // Copy the steps into the draft. Editing or deleting the source cannot change them later.
+    const steps = [...existing, ...(incoming ? incoming.map((s) => ({ ...s })) : [fresh()])]
+    if (incoming) {
+      const problem = validation({ name: 'Draft', steps })
+      if (problem) return setError(problem)
+    }
+    change(steps)
     requestAnimationFrame(() =>
-      list.current?.querySelector<HTMLInputElement>('.macro-step:last-child .macro-text')?.focus(),
+      list.current?.querySelectorAll<HTMLInputElement>('.macro-text')[existing.length]?.focus(),
     )
   }
   return (
@@ -157,7 +182,7 @@ export function MacroEditor({
       }
       close={exit}
     >
-      <div className="stack" data-macro-draft={modified || undefined}>
+      <div className="stack macro-editor" data-macro-draft={modified || undefined}>
         {discard ? (
           <>
             <p>{t('Discard your unsaved macro changes?', 'Ungespeicherte Änderungen am Makro verwerfen?')}</p>
@@ -281,12 +306,14 @@ export function MacroEditor({
                 </div>
               ))}
             </div>
-            <div className="macro-tools">
-              <button className="textbutton" onClick={() => add()} disabled={item.steps.length >= maxSteps}>
-                <Plus />
-                {t('Add step', 'Schritt hinzufügen')}
-              </button>
-              <div className="grow" />
+            <div className="macro-tools macro-insert">
+              <div className="macro-add">
+                <button className="textbutton" onClick={() => add()} disabled={item.steps.length >= maxSteps}>
+                  <Plus />
+                  {t('Add step', 'Schritt hinzufügen')}
+                </button>
+                <small>{brief(item)}</small>
+              </div>
               {!!choices.length && (
                 <select
                   className="snippet-choice"
@@ -295,7 +322,7 @@ export function MacroEditor({
                   disabled={item.steps.length >= maxSteps}
                   onChange={(e) => {
                     const snippet = choices.find((s) => s.id === e.target.value)
-                    if (snippet) add(snippet.content)
+                    if (snippet) add([{ ...fresh(), text: snippet.content, enter: false }])
                   }}
                 >
                   <option value="">{t('Insert snippet', 'Snippet einfügen')}</option>
@@ -307,7 +334,25 @@ export function MacroEditor({
                   ))}
                 </select>
               )}
-              <small>{brief(item)}</small>
+              {!!sources.length && (
+                <select
+                  className="snippet-choice"
+                  value=""
+                  aria-label={t('Insert macro steps', 'Makroschritte einfügen')}
+                  disabled={item.steps.length >= maxSteps}
+                  onChange={(e) => {
+                    const source = sources.find((m) => m.id === e.target.value)
+                    if (source) add(source.steps)
+                  }}
+                >
+                  <option value="">{t('Insert macro steps', 'Makroschritte einfügen')}</option>
+                  {sources.map((source) => (
+                    <option key={source.id} value={source.id}>
+                      {source.name} · {brief(source)}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <p>{storeWarning()}</p>
             <Notice>{error || (item.name && issue)}</Notice>
@@ -361,10 +406,7 @@ function ImportPreview({
   const taken = new Set(items.map((i) => i.name.toLowerCase()))
   const entries = data.rows.map((r) => {
     if (!r.value) return r
-    let name = r.value.name,
-      n = 1
-    while (taken.has(name.toLowerCase()))
-      name = Array.from(r.value.name).slice(0, 72).join('') + ' (' + ++n + ')'
+    const name = uniqueName(r.value.name, taken)
     taken.add(name.toLowerCase())
     return { ...r, name, value: { ...r.value, name } }
   })
@@ -451,23 +493,172 @@ function ImportPreview({
 type Props = {
   snippets: Snippet[]
   tabs: Connection[]
+  visible: string[]
   active: string
   start: (op: Operation) => void
   notify: (s: string) => void
 }
-export default function Macros({ tabs, active, start, notify, snippets }: Props) {
+
+type RunRequest = { item: Macro; target?: Target }
+const groupAction = () => t('Run on multiple terminals', 'Auf mehreren Terminals starten')
+const terminalCount = (count: number) => count + t(' terminals', ' Terminals')
+
+function MacroRun({
+  request,
+  tabs,
+  visible,
+  start,
+  close,
+}: Pick<Props, 'tabs' | 'visible' | 'start'> & { request: RunRequest; close: () => void }) {
+  const [targets, select] = useState<Target[]>(request.target ? [request.target] : [])
+  const [picking, pick] = useState(!request.target)
+  const [manual, manualMode] = useState(true)
+  const [resolved, resolve] = useState<Macro>()
+  const item = resolved ?? request.item
+  const lines = item.steps.map((step) => step.text)
+  const needsValues = !resolved && parameterNames(lines).length > 0
+  const ready =
+    targetsReady(targets, tabs) && targets.length <= 8 && (!!request.target || targets.length >= 2)
+
+  if (picking)
+    return (
+      <Modal key="targets" wide title={groupAction()} close={close}>
+        <div className="stack">
+          <strong>
+            <bdi>{item.name}</bdi>
+          </strong>
+          <TargetPicker tabs={tabs} visible={visible} selected={targets} onChange={select} limit={8} />
+          <div className="bottom">
+            <button className="btn" onClick={close}>
+              {t('Cancel', 'Abbrechen')}
+            </button>
+            {targets.length < 2 && (
+              <small>{t('Choose at least 2 terminals', 'Wähle mindestens 2 Terminals')}</small>
+            )}
+            <button className="btn primary" disabled={!ready} onClick={() => pick(false)}>
+              {needsValues ? t('Fill parameters', 'Parameter ausfüllen') : t('Review macro', 'Makro prüfen')}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    )
+
+  if (needsValues)
+    return (
+      <Parameters
+        lines={lines}
+        target={request.target?.label ?? item.name + ' · ' + terminalCount(targets.length)}
+        ready={ready}
+        close={close}
+        check={(values) => validation(bind(item, values))}
+        apply={(values) => resolve(bind(item, values))}
+      />
+    )
+
+  return (
+    <Modal key="review" wide title={t('Review macro', 'Makro prüfen')} close={close}>
+      <div className="stack macro-review">
+        <div>
+          <div className="macro-tools">
+            <strong>
+              <bdi>{item.name}</bdi> →{' '}
+              {request.target ? <bdi>{request.target.label}</bdi> : terminalCount(targets.length)}
+            </strong>
+            {!request.target && (
+              <button
+                className="textbutton"
+                onClick={() => {
+                  manualMode(true)
+                  pick(true)
+                }}
+              >
+                {t('Change terminals', 'Terminals ändern')}
+              </button>
+            )}
+          </div>
+          {!request.target && (
+            <ul className="macro-targets" tabIndex={0} aria-label={t('Target terminals', 'Zielterminals')}>
+              {targets.map((target) => (
+                <li key={target.tab}>
+                  <bdi>{target.label}</bdi>
+                  {!targetsReady([target], tabs) && (
+                    <span className="danger"> · {t('Connection changed', 'Verbindung geändert')}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <Preview item={item} />
+        {item.steps.some((s) => s.waitFor) && (
+          <p>
+            {t(
+              'Playback stops if any terminal fails to return the exact text within 30 seconds. Command echoes count.',
+              'Fehlt der genaue Text nach 30 Sekunden auf einem Terminal, stoppt die Wiedergabe. Auch Befehlsechos zählen.',
+            )}
+          </p>
+        )}
+        <label className="check">
+          <input type="checkbox" checked={manual} onChange={(e) => manualMode(e.target.checked)} />
+          <MousePointerClick size={16} />
+          {t('Confirm each step', 'Jeden Schritt bestätigen')}
+        </label>
+        <p>
+          {manual
+            ? t(
+                'Send one step at a time. Delays are skipped.',
+                'Sende jeden Schritt einzeln. Pausen werden übersprungen.',
+              )
+            : t(
+                'Timed playback does not wait for a shell prompt. Commands may execute immediately.',
+                'Zeitgesteuerte Wiedergabe wartet nicht auf die Shell. Befehle können sofort ausgeführt werden.',
+              )}
+        </p>
+        {!ready && (
+          <Notice>
+            {t(
+              'The connection changed. Select the terminal again.',
+              'Die Verbindung hat sich geändert. Wähle das Terminal erneut.',
+            )}
+          </Notice>
+        )}
+        <div className="bottom">
+          <button className="btn" onClick={close}>
+            {t('Cancel', 'Abbrechen')}
+          </button>
+          <button
+            className={'btn ' + (manual ? 'primary' : 'redbtn')}
+            disabled={!ready}
+            onClick={(event) => {
+              // A second click on “Review macro” can land here when the dialog changes size.
+              if (ready && event.detail <= 1) start({ target: targets[0], play: { item, manual, targets } })
+            }}
+          >
+            {manual ? <MousePointerClick /> : <Play />}
+            {manual
+              ? t('Start step by step', 'Schrittweise starten')
+              : t('Run timed macro', 'Zeitgesteuert starten')}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+export default function Macros({ tabs, visible, active, start, notify, snippets }: Props) {
   const [items, setItems] = useState<Macro[]>([])
   const [editing, setEditing] = useState<{ item: Macro; previous?: Macro }>()
   const [remove, setRemove] = useState<Macro>()
-  const [template, fill] = useState<{ item: Macro; target: Target }>()
-  const [review, setReview] = useState<{ item: Macro; target: Target }>()
-  const [manual, manualMode] = useState(true)
+  const [request, prepare] = useState<RunRequest>()
   const [upload, setUpload] = useState<ImportData>()
   const [query, search] = useState('')
   const [drag, dragging] = useState(false)
-  const [chosen, choose] = useState(active)
-  const tab = tabs.find((t) => t.id === chosen)
-  const ready = tab && review && tab.backendId === review.target.backend && tab.id === review.target.tab
+  const destination = (id: string) => {
+    const tab = tabs.find((t) => t.id === id)
+    return tab && targetOf(tab)
+  }
+  const [chosen, choose] = useState(() => destination(active))
+  const target = chosen && targetsReady([chosen], tabs) ? chosen : undefined
   const { busy, run, error, setError } = useTask()
   const file = useRef<HTMLInputElement>(null)
   const load = () => run(async () => setItems((await invoke<Macro[]>('macro_list')) ?? []))
@@ -553,13 +744,15 @@ export default function Macros({ tabs, active, start, notify, snippets }: Props)
           {t('Terminal', 'Terminal')}
           <select
             aria-label={t('Target terminal', 'Zielterminal')}
-            value={tab ? chosen : ''}
-            onChange={(e) => choose(e.target.value)}
+            value={target?.tab ?? ''}
+            onChange={(e) => choose(destination(e.target.value))}
           >
             <option value="">
-              {tabs.length
-                ? t('Choose a terminal', 'Terminal auswählen')
-                : t('Open a terminal to record or run', 'Öffne zum Aufnehmen oder Ausführen ein Terminal')}
+              {chosen && !target
+                ? t('Connection changed. Choose again.', 'Verbindung geändert. Bitte neu auswählen.')
+                : tabs.length
+                  ? t('Choose a terminal', 'Terminal auswählen')
+                  : t('Open a terminal to record or run', 'Öffne zum Aufnehmen oder Ausführen ein Terminal')}
             </option>
             {tabs.map((c) => (
               <option key={c.id} value={c.id}>
@@ -568,7 +761,7 @@ export default function Macros({ tabs, active, start, notify, snippets }: Props)
             ))}
           </select>
         </label>
-        <button className="btn" onClick={() => tab && start({ target: targetOf(tab) })} disabled={!tab}>
+        <button className="btn" onClick={() => target && start({ target })} disabled={!target}>
           <Video />
           {t('Record macro', 'Makro aufnehmen')}
         </button>
@@ -595,16 +788,30 @@ export default function Macros({ tabs, active, start, notify, snippets }: Props)
       <div className="macro-list">
         {filtered.map((item) => (
           <div className="macro-entry" key={item.id}>
-            <button onClick={() => setEditing({ item, previous: item })} className="macro-title">
+            <button
+              onClick={() => setEditing({ item, previous: item })}
+              className="macro-title"
+              title={item.name}
+            >
               <ChevronRight size={15} />
               <span className="truncate">{item.name}</span>
+              <small>{brief(item)}</small>
             </button>
-            <small>{brief(item)}</small>
             <IconBtn
               title={t('Edit macro', 'Makro bearbeiten')}
               onClick={() => setEditing({ item, previous: item })}
             >
               <Pencil />
+            </IconBtn>
+            <IconBtn
+              title={t('Duplicate macro', 'Makro duplizieren')}
+              disabled={busy || items.length >= 256}
+              onClick={() => {
+                const name = uniqueName(item.name, new Set(items.map((i) => i.name.toLowerCase())))
+                setEditing({ item: { ...item, id: crypto.randomUUID(), name } })
+              }}
+            >
+              <Copy />
             </IconBtn>
             <IconBtn
               disabled={busy}
@@ -624,16 +831,16 @@ export default function Macros({ tabs, active, start, notify, snippets }: Props)
             </IconBtn>
             <button
               className="btn"
-              disabled={!tab}
-              onClick={() => {
-                if (tab) {
-                  manualMode(true)
-                  const draft = { item, target: targetOf(tab) }
-                  if (parameterNames(item.steps.map((s) => s.text)).length) fill(draft)
-                  else setReview(draft)
-                }
-              }}
+              disabled={tabs.length < 2}
+              title={
+                tabs.length < 2 ? t('Open at least 2 terminals', 'Öffne mindestens 2 Terminals') : undefined
+              }
+              onClick={() => prepare({ item })}
             >
+              <PanelsTopLeft />
+              {groupAction()}
+            </button>
+            <button className="btn" disabled={!target} onClick={() => target && prepare({ item, target })}>
               <Play />
               {t('Run', 'Starten')}
             </button>
@@ -652,6 +859,7 @@ export default function Macros({ tabs, active, start, notify, snippets }: Props)
       {editing && (
         <MacroEditor
           snippets={snippets}
+          templates={items}
           initial={editing.item}
           previous={editing.previous}
           close={() => setEditing(undefined)}
@@ -686,75 +894,14 @@ export default function Macros({ tabs, active, start, notify, snippets }: Props)
           </div>
         </Modal>
       )}
-      {template && (
-        <Parameters
-          lines={template.item.steps.map((s) => s.text)}
-          target={template.target.label}
-          ready={tab?.id === template.target.tab && tab.backendId === template.target.backend}
-          close={() => fill(undefined)}
-          check={(lines) => validation(bind(template.item, lines))}
-          apply={(lines) => {
-            setReview({ ...template, item: bind(template.item, lines) })
-            fill(undefined)
-          }}
+      {request && (
+        <MacroRun
+          request={request}
+          tabs={tabs}
+          visible={visible}
+          start={start}
+          close={() => prepare(undefined)}
         />
-      )}
-      {review && (
-        <Modal wide title={t('Review macro', 'Makro prüfen')} close={() => setReview(undefined)}>
-          <div className="stack">
-            <strong>
-              {review.item.name} → {review.target.label}
-            </strong>
-            <Preview item={review.item} />
-            {review.item.steps.some((s) => s.waitFor) && (
-              <p>
-                {t(
-                  'Output checks match exact new text, including command echoes. No match in 30 seconds stops playback.',
-                  'Ausgabeprüfungen erkennen exakten neuen Text, auch ein Befehlsecho. Ohne Treffer endet die Wiedergabe nach 30 Sekunden.',
-                )}
-              </p>
-            )}
-            <label className="check">
-              <input type="checkbox" checked={manual} onChange={(e) => manualMode(e.target.checked)} />
-              <MousePointerClick size={16} />
-              {t('Confirm each step', 'Jeden Schritt bestätigen')}
-            </label>
-            <p>
-              {manual
-                ? t(
-                    'Send one step at a time. Delays are skipped.',
-                    'Sende jeden Schritt einzeln. Pausen werden übersprungen.',
-                  )
-                : t(
-                    'Timed playback does not wait for a shell prompt. Commands may execute immediately.',
-                    'Zeitgesteuerte Wiedergabe wartet nicht auf die Shell. Befehle können sofort ausgeführt werden.',
-                  )}
-            </p>
-            {!ready && (
-              <Notice>
-                {t(
-                  'The connection changed. Select the terminal again.',
-                  'Die Verbindung hat sich geändert. Wähle das Terminal erneut.',
-                )}
-              </Notice>
-            )}
-            <div className="bottom">
-              <button className="btn" onClick={() => setReview(undefined)}>
-                {t('Cancel', 'Abbrechen')}
-              </button>
-              <button
-                className={'btn ' + (manual ? 'primary' : 'redbtn')}
-                disabled={!ready}
-                onClick={() => start({ target: review.target, play: { item: review.item, manual } })}
-              >
-                {manual ? <MousePointerClick /> : <Play />}
-                {manual
-                  ? t('Start step by step', 'Schrittweise starten')
-                  : t('Run timed macro', 'Zeitgesteuert starten')}
-              </button>
-            </div>
-          </div>
-        </Modal>
       )}
     </div>
   )

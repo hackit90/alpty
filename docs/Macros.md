@@ -1,6 +1,6 @@
 # Terminal macros
 
-A macro contains text, optional Enter actions and delays. It can send commands to one connected terminal that you choose. The [sample JSON download](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-macros.json) and [sample MobaXterm file](examples/Workspace.mxtmacros) contain the same two examples. One runs `pwd`. The other types a greeting without pressing Enter.
+A macro contains text, optional Enter actions and delays. You can run it on one connected terminal or choose a group of two to eight terminals in the local development build. The [sample JSON download](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-macros.json) and [sample MobaXterm file](examples/Workspace.mxtmacros) contain the same two examples. One runs `pwd`. The other types a greeting without pressing Enter.
 
 ![Macro library with sample entries](images/macros.png)
 
@@ -12,6 +12,19 @@ A macro contains text, optional Enter actions and delays. It can send commands t
 4. **Stop recording** opens the draft. Name it and edit, reorder or remove steps. Clear **Enter** on steps that should type only. Review the text before choosing **Save macro**. An interrupted write can have reached the device even if it was never acknowledged. Check the terminal before retrying.
 
 **Macros** also offers **New macro** for preparing a sequence without sending it anywhere. Saved definitions are unencrypted, outside the vault, in `macros.json` in the application data directory. An explicit export produces a portable JSON file without session identifiers. Use a new filename. The destination must support hard links.
+
+**Duplicate macro** opens an independent draft with a new name. Save the draft to add it to your library. The original stays unchanged.
+
+Use **Insert macro steps** to append an independent copy of another saved sequence. Its delays, Enter flags, parameters and output checks remain editable. If the combined steps exceed a limit, the draft stays unchanged. A later change to the source macro has no effect on the copy.
+
+## Run on several terminals
+
+1. Open **Macros** and choose **Run on multiple terminals** beside a macro. **Visible** selects connected terminals in the current layout. **All** also includes background terminals. File-only sessions, desktops and offline tabs are excluded.
+2. Fill any parameters once. Verify the exact destinations, routes, expanded steps and Enter actions. Each destination should have a fresh, empty shell prompt. A reconnect invalidates the selection.
+3. Keep **Confirm each step** enabled to send one step at a time. Each step goes to all chosen terminals in parallel. The following step waits for every transport acknowledgement and every requested output match. A delay alone does not wait for a prompt.
+4. The numbers beside the terminals match the progress list. An error, disconnect, loss of window focus or **Esc** stops the group. The report shows completed steps and the last step for each destination. A delayed acknowledgement can mean an uncertain delivery. Click a still-connected destination to inspect it before considering another run.
+
+Try [Host and folder](examples/Group-check.macros.json) on disposable shells. Choose the POSIX or PowerShell version for the whole group. The shell constructs the marker from separate pieces so that a plain echo of the command cannot satisfy the output check.
 
 ## Parameters and output checks
 
