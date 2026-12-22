@@ -1,37 +1,41 @@
-# Alpine Ty delivery plan
+# Alpine Ty 0.8.0 delivery plan
 
-[Multi-terminal commands and macros (German)](docs/Mehrere-Terminals.md) · [Native SSH and SFTP test](docs/NativeSSH.md)
+[User guide](docs/Guide.md) · [Deutsche Anleitung](docs/Anleitung.md) · [Packaging](docs/Packaging.md)
 
-The working tree after 0.7.0 adds reviewed group commands and macro playback, offline folder splits, reusable macro steps, session diagnostics, keyboard navigation in both file panes and confirmed terminal buffer copies. The release matrix below tracks the shipped version. A local loopback run now covers eight concurrent SSH sessions, output waits, an interrupted macro, cancellation during login, stale destination rejection and host key rotation. Sustained multi-hour load and physical USB tests remain separate checks.
+## Release requirements
 
-The 0.7.0 release targets macOS on Apple Silicon and Intel, and Windows x64. The application runs locally and uses the existing `io.github.hackit90.alpty` data directory. The repository and Homebrew cask retain the name `alpty`.
+- **macOS** · Sign the universal app and DMG for Apple Silicon and Intel with Developer ID. Obtain Apple notarization and validate the stapled ticket before publishing. Use the final DMG’s SHA-256 for Homebrew.
+- **Windows x64** · [Windows CI](.github/workflows/windows.yml) builds the NSIS installer and tests startup on a fresh runner. Withhold the Windows download until the installer has a verified Authenticode signature.
 
-Each row describes a working path and the remaining acceptance work. A loopback test exercises a local protocol implementation. A browser test exercises the UI with simulated native events. Both have narrower coverage than testing a real deployment.
+The app keeps profiles and vault data in `io.github.hackit90.alpty`. The executable and Homebrew cask retain the name `alpty`.
 
-| Milestone | Available in 0.7.0 | Remaining work or intentional limit |
+## Features and open checks
+
+| Area | Implemented in 0.8.0 | Limits and further checks |
 | --- | --- | --- |
-| M1 · Desktop | MIT, Tauri 2, local settings, English and German, macOS and Windows packaging | Measure cold launch on representative physical computers. |
-| M1S · Security | Host checks, scoped local file access, native idle expiry, import limits, atomic storage, dependency inventory | Independent audit, sustained parser fuzzing, crash and power-loss campaigns. |
-| M2 · SSH | Password, keys, agent, interactive prompts, five jump hosts with individual trust checks, per-profile keepalive and retry delay | Broader agent and MFA combinations, sleep and network changes on both operating systems. Agent forwarding is unavailable. |
-| M3 · Files | [Dual-pane SFTP](docs/Migration.md#moving-files-alongside-ssh), reviewed drag and drop, per-file SHA-256 option, recursive queues, batch operations, permissions, OSC 7, text editor | Interrupted jobs require a fresh destination. SCP fallback, safe resume and a 10 GB interruption test remain open. Concurrent server changes can race the last check. |
-| M4 · Vault | Argon2id, AES-256-GCM, password rotation, native idle lock, key import and six key-generation choices | OS Keychain and Credential Manager integration, protected entry export and independent cryptographic review. |
-| M5 · Tunnels | Saved definitions bound to a profile and verified route. Opt-in restoration of local and remote forwards on same-tab SSH reconnect. Live payload counters. | Fresh sessions start with closed listeners. SOCKS5 needs a fresh password. Benchmark sustained throughput independently. |
-| M6 · Migration | [Import preview](docs/Migration.md), conflict warnings, XML interchange, MobaXterm bookmarks, PuTTY registry exports and literal OpenSSH hosts | No generic proprietary XML compatibility. Includes, conditional SSH configuration, remote commands and automatic credential migration stay excluded. |
-| M7 · RDP | In-tab TLS/NLA with NTLM, vault passwords, certificate checks, reconnect, display controls, layout shortcuts, explicit Unicode text sharing | Kerberos, RD Gateway, file clipboard and drive redirection. Verify performance and compatibility with real Windows Server editions, Windows 11 and xrdp. |
-| M8 · VNC | Embedded noVNC, scaling, view only, direct-connection warning, SSH forward selection, manual text clipboard | Verify ARD, VeNCrypt, clipboard encoding and vendor interoperability on actual servers. |
-| M9 · Serial | Device refresh, configurable speed, framing and flow control, CR/LF/CRLF, confirmed 250 ms Break | Test physical USB adapters. Mark/space parity and 1.5 stop bits are unavailable. |
-| M10 · Diagnostics | Local network tools and resolver UI | Test OS-specific commands and resolver behavior on the target networks. |
-| M11 · Automation | [Snippets, parameter prompts, recorded commands, delays and literal output waits](docs/Macros.md). Import and export. Local asciicast recording and playback. | Macro import accepts a documented subset. No secret expansion or background keystroke capture. |
-| M12 · Workspace | Up to eight panes, three layout presets, tab order and labels, optional offline restore, reviewed multi-terminal sends | Independent windows, arbitrary split trees and sustained eight-pane load testing remain open. Broadcast requires a reviewed submission. |
-| M13 · Appearance | System default, eleven schemes, high contrast, custom ANSI colors, Windows Terminal and iTerm2 palette import, keyboard controls and reduced motion | Full keyboard, assistive technology and contrast audit across all views. |
-| M14 · X11 | One WebAssembly X server per tab over SSH with xauth | Check compatibility with broader X application sets. Use trusted applications within a shared display. |
-| M15 · Mosh | Launches a separately installed Mosh client | Verify roaming and UDP behavior across real networks. |
-| M16 · Distribution | [Universal DMG, Homebrew, Windows NSIS, checksums and CycloneDX inventory](docs/Packaging.md) | Ad-hoc macOS signature only. Developer ID distribution, notarization, Authenticode, MSIX/MSI and signed provenance remain open. |
+| M1 · Desktop | Tauri 2, local settings, English and German | Measure startup on physical Macs and Windows PCs. |
+| M1S · Security | Host key checks, bounded imports and atomic vault saves across app instances | Test power loss during writes. Arrange an independent security review. |
+| M2 · SSH | Up to five jump hosts, interactive login, per-tab logs, login cancellation and retries | Test sleep, network changes and MFA. Agent forwarding is unavailable. |
+| M3 · Files | [Two-pane SFTP](docs/Guide.md#working-with-remote-files), keyboard navigation, folder transfers, optional SHA-256 checks and remote editing | Interrupt a 10 GB transfer. SCP fallback and automatic resume are unavailable. Concurrent edits can still be lost. |
+| M4 · Vault | Password rotation, native idle lock, SSH keys and [encrypted backups with verification](docs/Guide.md#vault-backups) | The vault limit is 32 MiB. Restore only runs when no vault exists and leaves the restored vault locked. |
+| M5 · Tunnels | Saved forwards, optional restoration on the same verified SSH route and traffic counters | Benchmark sustained throughput. New tabs start with listeners closed. SOCKS5 requires a fresh password. |
+| M6 · Migration | [Import preview](docs/Migration.md) for MobaXterm, PuTTY, explicit OpenSSH hosts and session XML | Recreate gateways manually. Imports exclude saved passwords and startup commands. |
+| M7 · RDP | TLS/NLA with NTLM, certificate checks, reconnect, display controls and explicit text sharing | Check Windows Server, Windows 11 and xrdp. RD Gateway, Kerberos-only login and drive redirection are unavailable. |
+| M8 · VNC | Embedded viewer, SSH tunnel selection, view-only mode and manual text clipboard | Check vendor and clipboard compatibility. Classic VNC leaves the connection unencrypted. |
+| M9 · Serial | Device refresh, framing, flow control, line endings and confirmed Break | Test physical USB adapters. Mark/space parity and 1.5 stop bits are unavailable. |
+| M10 · Diagnostics | TCP, DNS, traceroute, Whois and local connection tools | Check system utilities and resolver behavior on both platforms. |
+| M11 · Automation | [Macros for one to eight terminals](docs/Macros.md), shared parameters, reusable steps and per-target results | Output checks wait for every target. A command echo can match even if the command fails. |
+| M12 · Workspace | [Offline folder splits](docs/Guide.md#working-across-terminals), duplicate panes, confirmed output copies and reviewed commands with optional target reuse | Run eight panes under sustained load. Independent windows and arbitrary split trees remain open. |
+| M13 · Appearance | System theme, eleven schemes, custom terminal palettes, keyboard controls and reduced motion | Audit keyboard access, contrast and screen readers across views. |
+| M14 · X11 | One WebAssembly X server per X11 tab | Check more X applications. Only trusted apps should share a display. |
+| M15 · Mosh | Launches an installed Mosh client | Verify roaming and UDP behavior across networks. |
+| M16 · Distribution | macOS and Windows packaging, SHA-256 checksums and a CycloneDX inventory of both lockfiles | Verify each platform against the release requirements above. |
+| M17 · Git | [Read-only local history](docs/Guide.md#local-git-repositories), staged and unstaged changes, commit ID copying | Up to 250 changed paths and 20 commits. Upstream counts reflect the last fetch. |
 
 ## How to check a release
 
-1. Run the [build and test commands](README.md#build-from-source) with both dependency lockfiles. Run Clippy with warnings denied. Check the [Rust tests](apps/desktop/src-tauri/src) and [browser scenarios](apps/desktop/tests) for the relevant protocol.
-2. Verify that changing any SSH host key stops reconnect and tunnel restoration. Lock the vault between RDP attempts and verify that credentials stay unavailable. Interrupt a vault save and check the prior file.
-3. Exercise transfers with a disposable directory. Cancel midway, replace a selected path and simulate a mismatched checksum. Inspect the destination for partial contents before retrying.
-4. Reload with tab restoration on. The app must open no network connection, process or listener. Change and delete a saved profile and check its offline tab. Import a macro and verify that it sends nothing until reviewed.
-5. Check package versions, architectures, notices and the Homebrew hash. Re-download the published asset set and match the SHA-256 files. Verify the Git tag against the merge commit and inspect the Windows build log.
+1. Match the tag, Tauri, npm, Cargo and both lockfiles. Run the [build and test commands](README.md#build-from-source), Clippy and the [browser tests](apps/desktop/tests). The browser tests simulate native IPC.
+2. Run the [native macOS SSH and SFTP test](docs/NativeSSH.md) on loopback. Expect eight SSH sessions, one reconnect and 26 received command lines. Check that disconnects stop group playback and changed host keys block login.
+3. Use disposable vaults to test conflicting saves, interrupted writes, a lock during unlock and backup verification. Check that a restore cannot overwrite a vault and that a locked vault blocks RDP retries.
+4. Restore tabs offline and check that no connection, shell or listener starts. Import a macro without running it. Cancel a transfer and check the destination after a checksum mismatch.
+5. Verify the packaged versions, architectures, licenses, signatures and checksums. Compare the published files with the tested artifacts and check the Homebrew digest against the downloaded DMG.

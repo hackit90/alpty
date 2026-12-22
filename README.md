@@ -4,10 +4,8 @@
 
 Alpine Ty is an open-source SSH and SFTP client for macOS and Windows. Work in up to eight panes, edit remote files and store passwords and SSH keys in an encrypted local vault.
 
-**Download** · **[macOS][mac]** · **[Windows][win]**<br>
-[Deutsch][de] · [Import sessions](#moving-from-putty-or-mobaxterm)
-
-[v0.7.0][release] · The Mac app is ad hoc signed and unnotarized. The Windows installer is unsigned. [Checksums](#install)
+**[Download 0.8.0 for macOS][mac]** · [Homebrew](#install) · [Release notes][release] · [Deutsch][de]<br>
+Windows x64 will follow after Authenticode signing.
 
 ![Alpine Ty showing hostname in two SSH panes. The first server returns build-01 and the second returns build-02.](docs/images/two-terminals.png)
 
@@ -18,33 +16,11 @@ Alpine Ty is an open-source SSH and SFTP client for macOS and Windows. Work in u
 3. Press **⌘⇧M** on macOS or **Ctrl+Shift+M** on Windows. Select both terminals, type `hostname` and enable **Press Enter after sending**.
 4. Choose **Review input**. Check both destinations, then **Send to 2 terminals**. Here the two shells return `build-01` and `build-02`.
 
-For a sequence you run often, [record a macro][macros] with parameters, delays and checks for text in the output. Version 0.7.0 runs a macro on one terminal at a time.
+For a sequence you run often, [record a macro][macros] with parameters, delays and checks for text in the output. Run it on one terminal or [up to eight at once](docs/Macros.md#run-on-several-terminals).
 
 ## Install
 
-[Release notes and all downloads][release]
-
-- **macOS 13 or later** · [Universal DMG][mac] for Apple Silicon and Intel · [SHA-256][mac-sha]. Open the disk image and drag **Alpine Ty** to **Applications**. Gatekeeper may block the app.
-- **Windows x64** · [Setup EXE][win] · [SHA-256][win-sha]. Run the installer. Windows may show an unknown publisher warning. Alpine Ty uses Microsoft Edge WebView2.
-
-<details>
-<summary>Verify a download before opening it</summary>
-
-Run the command for your platform in the download folder. Compare the entire hash with the corresponding SHA-256 link above. If they differ, discard the download.
-
-**macOS**
-
-```sh
-shasum -a 256 Alpty-0.7.0-macos-universal.dmg
-```
-
-**Windows PowerShell**
-
-```powershell
-Get-FileHash .\Alpty-0.7.0-windows-x64-setup.exe -Algorithm SHA256
-```
-
-</details>
+**macOS 13 or later** · Open the [universal DMG][mac] and drag **Alpine Ty** to **Applications**. The app runs on Apple Silicon and Intel. Both the app and disk image are signed with Developer ID and notarized by Apple.
 
 <details>
 <summary>Install or upgrade with Homebrew</summary>
@@ -59,6 +35,19 @@ brew install --cask hackit90/alpty/alpty
 ```
 
 To upgrade, run `brew update` and `brew upgrade --cask hackit90/alpty/alpty`.
+
+</details>
+
+<details>
+<summary>Verify the macOS download</summary>
+
+Save the [SHA-256 file][mac-sha] next to the disk image. In the download folder, run
+
+```sh
+shasum -a 256 -c Alpty-0.8.0-macos-universal.dmg.sha256
+```
+
+Open the image only if the check returns `OK`.
 
 </details>
 
@@ -80,13 +69,11 @@ Open **SFTP files** in the SSH tab. Select the archive and its checksum file to 
 
 [SSH jump hosts][jumps] · [Tunnels and X11][connections] · [RDP and VNC][desktops] · [Keyboard shortcuts][keys] · [Color schemes][colors]
 
-## Unreleased changes
-
-[Build `main` from source](#build-from-source) to try these additions to 0.7.0.
+## New in 0.8.0
 
 - [Run a macro on two to eight terminals](docs/Macros.md#run-on-several-terminals). When a step waits for output, every shell must match before the next step runs.
 - [Back up your vault](docs/Guide.md#vault-backups) and verify the encrypted copy before you need it.
-- [Inspect a local Git repository](docs/Guide.md#local-git-repositories). See staged and unstaged changes, compare branches with their upstream and copy commit IDs.
+- [Inspect a local Git repository](docs/Guide.md#local-git-repositories). See staged and unstaged changes, check how far the current branch is ahead of or behind its last fetched upstream and copy commit IDs.
 - [Open a folder of sessions](docs/Guide.md#working-across-terminals) side by side. Inspect the connection log or cancel an SSH retry.
 - [Navigate SFTP by keyboard](docs/Guide.md#working-with-remote-files) with the arrow keys, **Home**, **End** and **Backspace**.
 
@@ -128,18 +115,16 @@ The React interface lives in `apps/desktop/ui` and the Tauri backend in `apps/de
 
 Alpine Ty is [MIT licensed](LICENSE). Dependencies retain their own licenses. See the [frontend notices](apps/desktop/ui/public/THIRD-PARTY-UI.txt) and [Rust notices](apps/desktop/src-tauri/THIRD-PARTY-RUST.txt).
 
-[release]: https://github.com/hackit90/alpty/releases/tag/v0.7.0
-[mac]: https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpty-0.7.0-macos-universal.dmg
-[mac-sha]: https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpty-0.7.0-macos-universal.dmg.sha256
-[win]: https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpty-0.7.0-windows-x64-setup.exe
-[win-sha]: https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpty-0.7.0-windows-x64-setup.exe.sha256
-[de]: https://github.com/hackit90/alpty/blob/v0.7.0/docs/Anleitung.md
-[macros]: https://github.com/hackit90/alpty/blob/v0.7.0/docs/Macros.md
+[release]: https://github.com/hackit90/alpty/releases/tag/v0.8.0
+[mac]: https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpty-0.8.0-macos-universal.dmg
+[mac-sha]: https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpty-0.8.0-macos-universal.dmg.sha256
+[de]: docs/Anleitung.md
+[macros]: docs/Macros.md
 [migration]: docs/Migration.md
 [macro-import]: docs/Migration.md#bringing-over-macros
 [editor]: docs/Migration.md#editing-remote-files
 [jumps]: docs/Guide.md#ssh-jump-hosts
 [connections]: docs/Guide.md#connections-and-local-storage
 [desktops]: docs/Guide.md#remote-desktops
-[keys]: https://github.com/hackit90/alpty/blob/v0.7.0/README.md#keyboard-shortcuts
+[keys]: docs/Guide.md#keyboard-shortcuts
 [colors]: docs/Guide.md#color-schemes

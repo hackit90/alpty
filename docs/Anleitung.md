@@ -1,20 +1,20 @@
 # Alpine Ty im Alltag
 
-**Du hast die App heruntergeladen?** Die [Anleitung für Version 0.7.0](https://github.com/hackit90/alpty/blob/v0.7.0/docs/Anleitung.md) passt zu den [Installern](../README.md#install). Diese Seite beschreibt den Stand von `main`, einschließlich [Tresorsicherungen](#tresor-sichern-und-prüfen), [Git](#lokale-git-repositorys) und Gruppenmakros.
+[Alpine Ty 0.8.0 installieren](../README.md#install) · [Erste Schritte](#erste-schritte) · [Tastenkürzel](#tastenkürzel)
+
+## Neu in 0.8.0
+
+- [Ein Makro auf zwei bis acht Terminals ausführen](#dasselbe-makro-auf-mehreren-terminals-ausführen). Gib die Parameter einmal ein und prüfe nach dem Lauf den letzten Schritt für jedes Ziel.
+- [Den Tresor sichern und prüfen](#tresor-sichern-und-prüfen). Auf einem neuen Gerät kannst du die Sicherung wiederherstellen, bevor du einen Tresor anlegst.
+- [Ein lokales Git-Repository öffnen](#lokale-git-repositorys). Prüfe den Branch, geänderte Dateien und die letzten Commits.
 
 ## Sprache wählen
 
 Alpine Ty startet standardmäßig auf Englisch. Wähle oben im Sprachmenü **Deutsch** oder öffne **Settings → Language → Deutsch**. Offene Terminals und deine Eingaben bleiben erhalten. Alpine Ty merkt sich die Auswahl auf diesem Gerät. Shell-Ausgaben, Servermeldungen und selbst vergebene Namen bleiben im Original.
 
-## Neuerungen in 0.7.0
-
-- **Tabs** lassen sich per Rechtsklick oder mit **Umschalt+F10** verschieben, benennen, markieren und duplizieren. Aktiviere unter **Einstellungen → Sitzungen und Sicherheit** die Wiederherstellung. Beim nächsten Start öffnet Alpine Ty bis zu 128 lokale Tabs und gespeicherte Profile offline. Jeder Tab benötigt eine neue Verbindung. Reihenfolge, Namen und Aufteilung bleiben gespeichert. Bildschirminhalte und Prozesse werden verworfen.
-- **Seriell** aktualisiert die Geräteliste im Dialog. Wähle CR, LF oder CR+LF als Zeilenende für Enter. **Break senden** fragt vor dem 250-ms-Signal nach.
-- **Importieren** unterstützt zusätzlich ein [XML-Austauschformat](Migration.md#session-xml). Namenskonflikte im gleichen Ordner erfordern eine Einzelbestätigung. Das bestehende Profil bleibt erhalten.
-
 ## Umstieg von Alpty
 
-Ab Version 0.4.0 heißt die App **Alpine Ty**. Die vorhandenen Sitzungen, Einstellungen und der Tresor bleiben erhalten. Bei einer manuellen Installation auf dem Mac ersetzt du `Alpty.app` durch `Alpine Ty.app`. Unter Windows deinstallierst du Alpty zunächst einmalig. Lass dabei **Delete the application data** abgewählt.
+Ab Version 0.4.0 heißt die App **Alpine Ty**. Die vorhandenen Sitzungen, Einstellungen und der Tresor bleiben erhalten. Bei einer manuellen Installation auf dem Mac ersetzt du `Alpty.app` durch `Alpine Ty.app`. Behalte Alpty unter Windows, bis der signierte Installer vorliegt. Deinstalliere Alpty erst unmittelbar vor dem Umstieg. Lass dabei **Delete the application data** abgewählt.
 
 ## Tastenkürzel
 
@@ -45,6 +45,7 @@ Im Windows-Terminal ergänzt du bei einfachen Strg-Kürzeln die Umschalttaste. S
 - Die **Übersicht** zeigt bis zu acht Einträge. Klicke zum Sortieren auf **Name**, **Protokoll** oder **Ordner**. Mit **Alle anzeigen** öffnest du die vollständige Liste.
 - Mit **⌘N** legst du Profile an. Ordner wie `Produktion/Zürich` bilden eine Hierarchie. Die Suche **⌘K** findet Namen, Zieladressen, Ordner, Tags und Befehle. Sterne fügen Profile zum Schnellzugriff hinzu.
 - **Importieren** liest MobaXterm-Lesezeichen aus .mxtsessions, .moba und .ini, PuTTY-Sitzungen aus .reg sowie einfache, explizite Host-Einträge aus einer OpenSSH-Konfiguration. Wähle die gewünschten Profile in der Vorschau. Die Vorschau zeigt erkannte MobaXterm-Optionen, die Alpine Ty auslässt. Dazu zählen Gateways, Proxys, TLS-Tunnel, Startbefehle und Schlüsselpfade. Einträge mit Warnung musst du einzeln auswählen. Nicht unterstützte Protokolle sind gesperrt. Kennwörter, automatisierte Anmeldeskripte und externe Include-Dateien werden nicht übernommen.
+- Der Import unterstützt auch ein [XML-Austauschformat](Migration.md#session-xml). Bei einem Namenskonflikt im selben Ordner bestätigst du jeden Import einzeln. Das bestehende Profil bleibt erhalten.
 - Prüfe die ursprüngliche Route auch bei Einträgen ohne Warnung. Ein aus MobaXterm importiertes Profil spricht den Zielhost direkt an. Richte alle erforderlichen SSH Jump Hosts vor der ersten Verbindung von Hand ein. Lass Einträge abgewählt, wenn du die benötigte Route nicht nachbilden kannst. [Vergleich und Umstieg](Migration.md)
 - Unter **Sitzungen → Exportieren** erstellst du eine JSON-Sicherung ohne Tresorverweise und ohne automatische Wiederverbindung. Der Import fügt neue Profile mit eigenen IDs hinzu. Exakte Duplikate werden übersprungen.
 - Im **Tresor** kannst du Passwörter hinterlegen, Schlüssel aus OpenSSH-, PEM- oder PPK-Dateien übernehmen und Ed25519-, ECDSA- (P-256, P-384, P-521) oder RSA-Schlüssel (3072, 4096 Bit) erzeugen. **Passwort ändern** prüft dein bisheriges Master-Passwort und verschlüsselt den Tresor neu. Die automatische Sperre arbeitet auch bei inaktiver Oberfläche. Im Profil wählst du danach die Anmeldeart „Tresor“. Einmalig eingegebene Passwörter und der Pfad einer separat gewählten privaten Schlüsseldatei werden nicht im Profil gespeichert. Die interaktive Anmeldung verarbeitet mehrere Serverabfragen. Eine kombinierte Anmeldung mit Schlüssel und anschließender zweiter Methode fehlt.
@@ -90,6 +91,8 @@ Zum Ersetzen muss der Server atomisches Umbenennen unterstützen. Alpine Ty prü
 
 ## Mehrere Terminals bedienen
 
+**Tabs** lassen sich per Rechtsklick oder mit **Umschalt+F10** verschieben, benennen, markieren und duplizieren. Aktiviere unter **Einstellungen → Sitzungen und Sicherheit** die Wiederherstellung. Beim nächsten Start öffnet Alpine Ty bis zu 128 lokale Tabs und gespeicherte Profile offline. Jeder Tab benötigt eine neue Verbindung. Reihenfolge, Namen und Aufteilung bleiben gespeichert. Bildschirminhalte und Prozesse werden verworfen.
+
 Unter **Sitzungen** wählst du am Ordner **In geteilter Ansicht öffnen**. Die Auswahl umfasst auch passende Einträge in Unterordnern. Bei mehr als acht Treffern markierst du selbst zwei bis acht Profile. Mit **Offline öffnen** legst du die Bereiche an. Starte anschließend jede gewünschte Sitzung mit **Verbinden**. Beim Öffnen des Ordners werden weder Anmeldungen noch lokale Prozesse gestartet.
 
 Mit **Gesamte Ausgabe kopieren** im Tabmenü oder in der Befehlspalette kopierst du nach Rückfrage den aktiven Terminalpuffer samt Verlauf. Ein Vollbildprogramm kann einen eigenen Puffer verwenden. Prüfe den Inhalt vor der Weitergabe auf vertrauliche Angaben. Die aktuelle Textmarkierung bleibt erhalten.
@@ -125,7 +128,7 @@ Mit `%projekt%` fragst du vor dem Einfügen eines Snippets oder Abspielen eines 
 
 Über das Uhrsymbol wählst du **Auf Ausgabe warten**. Der Schritt wartet bis zu 30 Sekunden auf einen genauen Texttreffer in neuer Ausgabe. Auch ein Befehlsecho kann den Treffer auslösen. Bleibt der Treffer aus, stoppt die Wiedergabe.
 
-[Zwei Beispielmakros herunterladen](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-macros.json)
+[Zwei Beispielmakros herunterladen](https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpine-Ty-0.8.0-macros.json)
 
 1. Öffne das gewünschte Terminal. Wähle **Makros**, kontrolliere die Auswahl unter **Terminal** und klicke auf **Makro aufnehmen**. Mit **⌘⇧G** bzw. **Strg+Umschalt+G** startest du direkt im aktiven Terminal.
 2. Gib im Feld **Makrobefehl** eine Zeile ein. **Senden und aufnehmen** sendet sie sofort mit Enter an das Terminal. Nur Eingaben über dieses Feld werden aufgenommen. Verwende **Pause** für Eingaben direkt im Terminal. Gib im Makrofeld keine Zugangsdaten ein.
@@ -190,7 +193,7 @@ Unter **Einstellungen → Terminal → Farben anpassen** kannst du eine eigene P
 
 ## Logo in der Kopfleiste
 
-**Ascent** ist das App-Symbol und das Standardlogo in der Kopfleiste. Unter **Einstellungen → Logo in der Kopfleiste** kannst du auch **Original** oder ein anderes Motiv wählen. Das App-Symbol bleibt dabei unverändert. [Die fünf Logos für 0.7.0 als ZIP herunterladen](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-logos.zip).
+**Ascent** ist das App-Symbol und das Standardlogo in der Kopfleiste. Unter **Einstellungen → Logo in der Kopfleiste** kannst du auch **Original** oder ein anderes Motiv wählen. Das App-Symbol bleibt dabei unverändert. [Die fünf Logos für 0.8.0 als ZIP herunterladen](https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpine-Ty-0.8.0-logos.zip).
 
 ![Die fünf Motive Ascent, Glacier, Signal, Dusk und Traverse](images/marks.png)
 
@@ -218,5 +221,6 @@ Die öffentliche Ausgabe von Alpine Ty verwendet einen eigenen Datenordner. Wer 
 
 ## Weitere Protokolle
 
+- Unter **Seriell** kannst du die Geräteliste aktualisieren. Wähle CR, LF oder CR+LF als Zeilenende für Enter. **Break senden** fragt vor dem 250-ms-Signal nach.
 - Für Mosh müssen auf beiden Seiten die nötigen Programme installiert sein.
 - Telnet überträgt Zugangsdaten im Klartext. Für vertrauliche Verbindungen steht SSH zur Verfügung.

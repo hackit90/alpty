@@ -1,6 +1,8 @@
 # Terminal macros
 
-A macro contains text, optional Enter actions and delays. You can run it on one connected terminal or choose a group of two to eight terminals in the local development build. The [sample JSON download](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-macros.json) and [sample MobaXterm file](examples/Workspace.mxtmacros) contain the same two examples. One runs `pwd`. The other types a greeting without pressing Enter.
+A macro sends text and optional Enter keystrokes to one terminal or [a group of two to eight](#run-on-several-terminals). Add delays or wait for specific output before sending the next step.
+
+The [sample JSON download](https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpine-Ty-0.8.0-macros.json) and [sample MobaXterm file](examples/Workspace.mxtmacros) contain the same two examples. One runs `pwd`. The other types a greeting without pressing Enter.
 
 ![Macro library with sample entries](images/macros.png)
 

@@ -1,8 +1,6 @@
 # Alpine Ty user guide
 
-[Download and install](../README.md#install) · [Import sessions](../README.md#moving-from-putty-or-mobaxterm) · [Deutsche Anleitung](Anleitung.md)
-
-This guide follows the `main` branch. Sections marked **On main** cover changes since [version 0.7.0](https://github.com/hackit90/alpty/tree/v0.7.0). For the installers, see the [0.7.0 manual](https://github.com/hackit90/alpty/blob/v0.7.0/README.md#connecting).
+[Install Alpine Ty 0.8.0](../README.md#install) · [Import sessions](../README.md#moving-from-putty-or-mobaxterm) · [Deutsche Anleitung](Anleitung.md)
 
 - [Connect over SSH](#connecting) · [Jump hosts](#ssh-jump-hosts) · [Reconnect](#automatic-reconnect)
 - [Transfer and edit files](#working-with-remote-files) · [Arrange terminals](#working-across-terminals) · [Record macros](#terminal-macros)
@@ -32,7 +30,7 @@ Click **SFTP files** in an SSH tab or start an SFTP session. Use **Choose local 
 
 ![Two-pane SFTP view showing two selected example files, their owners, groups and permissions](images/sftp.png)
 
-**On main** · Focus a name in either pane and use **↑**, **↓**, **Home** and **End** to move. **Enter** opens a folder or starts a transfer. **Backspace** returns to the parent folder within the allowed location.
+Focus a name in either pane and use **↑**, **↓**, **Home** and **End** to move. **Enter** opens a folder or starts a transfer. **Backspace** returns to the parent folder within the allowed location.
 
 In the remote pane, **F2** starts rename, **Alt+Enter** opens permissions and **Delete** requests deletion. Select several remote items to rename, delete or change permissions together. Permission changes apply only to the selected entries. Removing owner read or directory search access can prevent subsequent changes from this client.
 
@@ -50,11 +48,11 @@ Replacement needs server support for atomic rename. It creates a new inode and c
 
 ## Working across terminals
 
-**On main** · In **Sessions**, choose **Open in split view** next to a folder. Pick two to eight profiles and select **Open offline**. Each pane waits for you to connect it. The current filter applies to subfolders too.
+In **Sessions**, choose **Open in split view** next to a folder. Pick two to eight profiles and select **Open offline**. Each pane waits for you to connect it. The current filter applies to subfolders too.
 
-**On main** · **Copy all output** in the tab menu or command palette copies the chosen terminal's current screen and scrollback after confirmation. Check for sensitive output before sharing it. **Connection log** in the SSH, SFTP or X11 pane shows up to 100 timed connection events without shell content. Use **Cancel connection** during login or **Reconnect now** during the retry countdown.
+**Copy all output** in the tab menu or command palette copies the chosen terminal's current screen and scrollback after confirmation. Check for sensitive output before sharing it. **Connection log** in the SSH, SFTP or X11 pane shows up to 100 timed connection events without shell content. Use **Cancel connection** during login or **Reconnect now** during the retry countdown.
 
-**On main** · Right-click a connected terminal and choose **Duplicate in split view** to open a second shell with the same profile. SSH prompts for a fresh connection. Use **Restart session** to reconnect a closed tab. Serial devices cannot be duplicated.
+Right-click a connected terminal and choose **Duplicate in split view** to open a second shell with the same profile. SSH prompts for a fresh connection. Use **Restart session** to reconnect a closed tab. Serial devices cannot be duplicated.
 
 Under **Settings → Sessions and security**, turn on **Restore tabs and layout on startup** to keep the order, names, labels and layout of up to 128 local and saved-profile tabs. Restored tabs open offline. Select **Connect** on each tab when ready. Terminal output, running processes and unsaved connections are excluded.
 
@@ -62,16 +60,16 @@ Right-click a tab or press **Shift+F10** on its title to rename, duplicate, colo
 
 - **Duplicate active tab** starts a fresh session from the current profile. A **New output** indicator on a hidden terminal clears when you view it.
 - **Review paste** appears for pasted text and snippets containing line breaks, tabs or hidden control characters. Check the target and the marked characters. A trailing newline can execute a command. A shortened preview still sends the entire text.
-- **Send to multiple terminals** sends a line to the terminals you select. Check the destinations before confirming. [Try it with two terminals](../README.md#one-command-two-servers).
-- **On main** · The input limit is 4 KiB. Choose **Visible**, **All** or individual terminals. **Keep targets for the next command** retains the selection after success and resets both the text and Enter. Review each command and its destinations. An interrupted write may have arrived. Only untouched terminals remain selected after a partial failure.
+- **Send to multiple terminals** sends one line of up to 4 KiB. Choose **Visible**, **All** or individual terminals. Check the command and its destinations before confirming. [Try it with two terminals](../README.md#one-command-two-servers).
+- **Keep targets for the next command** retains the selection after a successful send and clears the text and Enter option. After a partial failure, only untouched terminals remain selected. Check the interrupted terminal before retrying. It may have received the command.
 - Under **Settings → Terminal highlights**, enable **Highlight keywords**. Enter comma-separated words or phrases for errors, warnings and successes. Matching ignores case and applies to the visible normal terminal screen.
 - **Linux status** shows load averages, used and total RAM, and uptime in SSH and X11 tabs. The switch is off by default. While the pane is visible, it reads three files under `/proc` over SFTP every 15 seconds. The server must expose these files to your account.
 
 ## Terminal macros
 
-**On main** · [Run a macro on two to eight terminals](Macros.md#run-on-several-terminals) with one set of parameters. Per-step output checks must succeed on each terminal before the group advances. Try the [POSIX and PowerShell examples](examples/Group-check.macros.json) on shells of the same type.
+[Run a macro on two to eight terminals](Macros.md#run-on-several-terminals) with one set of parameters. Per-step output checks must succeed on each terminal before the group advances. Try the [POSIX and PowerShell examples](examples/Group-check.macros.json) on shells of the same type.
 
-[Download two sample macros](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-macros.json) · [Preview the macro library](images/macros.png)
+[Download two sample macros](https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpine-Ty-0.8.0-macros.json) · [Preview the macro library](images/macros.png)
 
 1. Open a terminal and choose **Macros → Record macro** with that terminal selected. Submit one command at a time in **Macro command**. Each submission sends Enter to the live terminal immediately. The draft captures only commands submitted from that field. Keep passwords and tokens out of it.
 2. Choose **Stop recording**. Review the draft, adjust text, Enter and delays, then choose **Save macro**. The local library and exported JSON are outside the vault.
@@ -94,8 +92,8 @@ Open the keyboard icon or press **⌘⇧H** on macOS or **Ctrl+Shift+H** on Wind
 | Switch to a numbered tab | ⌘1–9 | Ctrl+1–9 |
 | Rename tab | ⌘⇧R | Ctrl+Shift+R |
 | Duplicate active tab | ⌘⇧U | Ctrl+Shift+U |
-| Duplicate in split view (main) | ⌘⇧P | Ctrl+Shift+P |
-| Restart a closed session (main) | ⌘⇧Enter | Ctrl+Shift+Enter |
+| Duplicate in split view | ⌘⇧P | Ctrl+Shift+P |
+| Restart a closed session | ⌘⇧Enter | Ctrl+Shift+Enter |
 | Split with a local terminal | ⌘D | Ctrl+D |
 | Arrange split view | ⌘⇧S | Ctrl+Shift+S |
 | Find in terminal | ⌘F | Ctrl+F |
@@ -120,7 +118,7 @@ Use **Settings → Terminal → Customize colors** to edit the terminal palette 
 
 ## Header logos
 
-**Ascent** is the app icon and default header logo. Choose **Settings → Header logo** to switch to **Original** or another design. A header change leaves the installed icon in place. [Download all five logos for 0.7.0](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-logos.zip).
+**Ascent** is the app icon and default header logo. Choose **Settings → Header logo** to switch to **Original** or another design. A header change leaves the installed icon in place. [Download all five logos for 0.8.0](https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpine-Ty-0.8.0-logos.zip).
 
 ![The five header designs, from left to right Ascent, Glacier, Signal, Dusk and Traverse](images/marks.png)
 
@@ -135,7 +133,7 @@ Use **Settings → Terminal → Customize colors** to edit the terminal palette 
 
 ## Vault backups
 
-**On main** · A session export contains connection profiles. Back up the vault separately to keep passwords and private keys.
+A session export contains connection profiles. Back up the vault separately to keep passwords and private keys.
 
 1. Unlock the vault, then choose **Backups → Back up vault**. Save the encrypted `.alptyvault` file outside the app data folder under a new name. Use a filesystem that supports hard links.
 2. Under **Verify backup**, enter the master password in use when the copy was made. Select the file with **Choose and verify**. Alpine Ty authenticates the backup and reports its entry count. Your current vault stays in place. You can also verify a copy from the lock screen.
@@ -147,7 +145,7 @@ Backups use the encrypted v2 format. Older vaults upgrade on their next successf
 
 ## Local Git repositories
 
-**On main** · Open **Git → Choose repository** and pick the working directory that contains `.git`. **Refresh** reads the branch, status and history from disk. Ahead and behind counts use the local upstream reference from your last fetch. Click a short commit ID to copy its full value.
+Open **Git → Choose repository** and pick the working directory that contains `.git`. **Refresh** reads the branch, status and history from disk. Ahead and behind counts use the local upstream reference from your last fetch. Click a short commit ID to copy its full value.
 
 The view lists up to 250 changed paths and 20 commits. Staged and unstaged edits can appear on the same row. Untracked directories are grouped. Ignored paths and submodule contents are excluded. The app uses [git2-rs](https://github.com/rust-lang/git2-rs) with [libgit2](https://github.com/libgit2/libgit2) locally. It does not fetch, stage or commit. **Close repository** clears the folder selection. It also clears when Alpine Ty quits.
 
@@ -173,7 +171,7 @@ Use **VNC clipboard** to send or copy text manually. The limit is 16 KiB per mes
 
 ## Automatic reconnect
 
-**On main** · A reconnecting SSH tab stays active until you cancel or the retry ends. Use **Reconnect now** to skip the countdown. The app asks before closing a window with an active retry.
+A reconnecting SSH tab stays active until you cancel or the retry ends. Use **Reconnect now** to skip the countdown. The app asks before closing a window with an active retry.
 
 Enable **Reconnect automatically** to retry a dropped connection after delays of 2, 4 and 8 seconds by default. For SSH, SFTP and X11, set **SSH timing** to change the initial delay (1–60 seconds) and keepalive (0–300 seconds, 0 disables it). The retry delay doubles each time. Authentication and host identity errors stop retries.
 

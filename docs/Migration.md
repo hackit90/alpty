@@ -31,15 +31,15 @@ Supported protocols are SSH, SFTP, RDP, VNC, Telnet and serial. Use attributes o
 
 ## Workflow comparison
 
-The table maps everyday tasks from the [MobaXterm feature list](https://mobaxterm.mobatek.net/features.html) and [user guide](https://mobaxterm.mobatek.net/documentation.html) to Alpine Ty 0.7.0. Start with a test session and a disposable file.
+Compare your [MobaXterm features](https://mobaxterm.mobatek.net/features.html) and [settings](https://mobaxterm.mobatek.net/documentation.html) before switching. Try transfers with a disposable file.
 
-| MobaXterm workflow | In Alpine Ty 0.7.0 | What to check |
+| MobaXterm workflow | In Alpine Ty 0.8.0 | What to check |
 | --- | --- | --- |
 | SSH tabs and local shell | Search, split up to eight panes, duplicate a tab with ⌘⇧U or Ctrl+Shift+U | A duplicate starts a fresh session from the same profile. Local commands depend on the tools installed on your computer. |
 | Graphical SSH browser | Upload and download files or nested folders, filter, rename, create folders and delete entries | Drop individual files or use the native picker for folders. No SCP fallback or automatic resume. |
 | MobaTextEditor | Choose **Edit file** beside a remote filename | Regular UTF-8 files up to 1 MiB. See [replacement limits](#editing-remote-files). |
 | MultiExec | **Send to multiple terminals** sends a single reviewed message to selected sessions | Each send requires confirmation. There is no live keystroke mirroring. |
-| Macros | Record commands in a dedicated field, edit steps and delays, import and export macros, review one target and run | Printable input, Enter and waits only. Mouse and desktop actions are unsupported. Terminal output recordings are for local playback. |
+| Macros | Record, edit and run a macro on one terminal or [up to eight at once](Macros.md#run-on-several-terminals) | Imported MobaXterm macros support printable input, Enter and delays. In Alpine Ty you can add parameters and output checks. |
 | Terminal coloring | Enable **Settings → Terminal highlights → Highlight keywords** | Use comma-separated words and phrases. Matching ignores case. Highlighting skips alternate screens and has no custom syntax definitions. |
 | Remote monitoring | Optional Linux status strip in SSH and X11 tabs | Load, memory and uptime require SFTP access to Linux procfs. Polling pauses when hidden and stops after an error. |
 | RDP | Embedded IronRDP with TLS and NLA using NTLM, per-connection keyboard layout, remote shortcuts, manual Unicode clipboard and dynamic display settings | Server policies and channels determine available tools. RD Gateway, Kerberos-only servers, audio and drive or file redirection are unsupported. |
@@ -47,14 +47,14 @@ The table maps everyday tasks from the [MobaXterm feature list](https://mobaxter
 | Remote graphical applications | Sandboxed WebAssembly X server per X11 tab, over SSH only | The SSH server needs X11 forwarding and `xauth`. No XQuartz or local X11 port is required. |
 | SSH gateway and port forwarding | Up to five jump hosts, local and remote forwarding, authenticated SOCKS5 | Recreate the SSH route manually for MobaXterm bookmarks. Saved local and remote forwards support opt-in restoration after automatic reconnect in the same tab. |
 | Other connections | Serial, Telnet and Mosh | Telnet uses plaintext. Mosh requires installed tools on both ends. FTP and XDMCP are unavailable. |
-| Credentials and history | Local encrypted vault, optional history, output recordings | Profiles, snippets, macros and recordings are outside the vault. Recordings start only after confirmation and may contain sensitive output. |
+| Credentials and history | Local encrypted vault with [separate backups](Guide.md#vault-backups), optional history, output recordings | Profiles, snippets, macros and recordings are outside the vault. Recordings start only after confirmation and may contain sensitive output. |
 
 ## Bringing over macros
 
 1. Keep a copy of the original file. Choose **Macros → Import macros** or drop one file in **Macros**. Alpine Ty accepts its own macro JSON and the `[Macros]` section in `.mxtmacros` and `.ini` files. Use UTF-8 or UTF-16 with a byte order mark. The MobaXterm reader supports a subset of printable character events, Enter and delays. An unknown action excludes that macro.
 2. Expand each entry in **Review macro import**. Check the text, Enter actions and timing, then use **Import selected**. Import does not run commands. Duplicate names receive a numeric suffix. Export one macro or use **Export all** to save Alpine Ty JSON. Both the library and exported commands are outside the encrypted vault.
 3. To recreate a macro, use **New macro**, or select a connected terminal and choose **Record macro**. Each submission from **Macro command** sends Enter immediately. Other terminal input is excluded. Avoid secrets. Choose **Stop recording**, inspect the draft, adjust delays and choose **Save macro**.
-4. Select the intended terminal and choose **Run**. Verify the target and all steps before confirming. **Confirm each step** skips delays and lets you send steps individually. Timed playback follows delays without waiting for a prompt. **Esc** stops further sends. Check what already ran before retrying.
+4. Choose **Run** for one terminal or **Run on multiple terminals** for two to eight. Verify the destinations and steps. **Confirm each step** skips delays and lets you send steps individually. Timed playback follows the delays. Both modes wait for any [output checks](Macros.md#parameters-and-output-checks) you added. **Esc** stops further sends. Check what already ran before retrying.
 
 See [macro formats and examples](Macros.md) for compatibility details.
 
@@ -122,6 +122,6 @@ With automatic reconnect enabled, embedded RDP retains manually entered password
 
 ## Choosing a header logo
 
-**Ascent** is the packaged app icon and default header logo. **Settings → Header logo** also offers **Original** and four other designs. [Download the five 0.7.0 designs](https://github.com/hackit90/alpty/releases/download/v0.7.0/Alpine-Ty-0.7.0-logos.zip).
+**Ascent** is the packaged app icon and default header logo. **Settings → Header logo** also offers **Original** and four other designs. [Download the five 0.8.0 designs](https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpine-Ty-0.8.0-logos.zip).
 
 ![Header logos Ascent, Glacier, Signal, Dusk and Traverse](images/marks.png)
