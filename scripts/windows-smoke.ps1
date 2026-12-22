@@ -9,7 +9,22 @@ if (-not $IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
 $setup = (Get-Item -LiteralPath $Installer).FullName
 $destination = Join-Path $env:RUNNER_TEMP "Alpine Ty $([guid]::NewGuid())"
 $release = Join-Path $PSScriptRoot '../apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/alpty.exe'
-$expected = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash
+# Tauri 2.13 patches the first bundle marker for NSIS, then restores the
+# original build output. Only that marker may differ in the installed file.
+$expected = @'
+from hashlib import sha256
+from pathlib import Path
+import sys
+
+data = Path(sys.argv[1]).read_bytes()
+marker = b'__TAURI_BUNDLE_TYPE_VAR_UNK'
+if marker not in data:
+    raise SystemExit('Tauri bundle marker missing from release executable')
+print(sha256(data.replace(marker, b'__TAURI_BUNDLE_TYPE_VAR_NSS', 1)).hexdigest())
+'@ | python - $release
+if ($LASTEXITCODE -ne 0 -or $expected -notmatch '^[a-f0-9]{64}$') {
+    throw 'Could not verify the expected NSIS payload.'
+}
 Write-Host "Installer Authenticode status: $((Get-AuthenticodeSignature -FilePath $setup).Status)"
 
 # NSIS requires the unquoted /D= destination to be the last argument.
