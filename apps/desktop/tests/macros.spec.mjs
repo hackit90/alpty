@@ -47,7 +47,7 @@ test.beforeEach(async ({ page }) => {
               home: '/Users/alice',
             }
           case 'app_version':
-            return '0.7.0'
+            return '0.8.0'
           case 'pty_spawn':
             window.channels.push(args.onEvent)
             return 'shell-' + window.channels.length
@@ -85,7 +85,7 @@ test.beforeEach(async ({ page }) => {
     }
   })
   await page.goto('/')
-  await expect(page.locator('footer')).toContainText('v0.7.0')
+  await expect(page.locator('footer')).toContainText('v0.8.0')
 })
 async function terminal(page) {
   await page.keyboard.press('Meta+t')
