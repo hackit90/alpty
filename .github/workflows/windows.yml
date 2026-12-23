@@ -1,14 +1,19 @@
 name: Windows installer checks
 
 on:
-  # Test only. Keep all binaries on the disposable runner pending Authenticode signing.
+  # A push only builds and tests. Signing requires a manual run on main.
   push:
     branches: ['codex/release-*']
     paths:
       - 'apps/desktop/**'
-      - 'scripts/windows-smoke.ps1'
+      - 'scripts/windows*smoke.ps1'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
+    inputs:
+      sign_and_publish:
+        description: Request SignPath approval and publish the signed Windows MSI
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -20,6 +25,9 @@ jobs:
   build:
     runs-on: windows-2025
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     permissions:
       contents: read
     defaults:
@@ -29,7 +37,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check signing configuration before staging any files
+        if: inputs.sign_and_publish
+        shell: pwsh
+        env:
+          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+          HAS_PROJECT: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_SIGNING_POLICY_SLUG != '' && vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG != '' }}
+        run: |
+          if ($env:GITHUB_REPOSITORY -ne 'hackit90/alpty' -or $env:GITHUB_REF -ne 'refs/heads/main' -or
+              $env:HAS_TOKEN -ne 'true' -or $env:HAS_PROJECT -ne 'true') {
+            throw 'Signing requires main and a configured SignPath project.'
+          }
       - name: Check release tag and package versions
+        id: version
         shell: python
         run: |
           import json, os, re, tomllib
@@ -54,6 +74,8 @@ jobs:
               raise SystemExit("Release tag does not match package versions")
           if ref.startswith("refs/heads/codex/release-") and ref != f"refs/heads/codex/release-{version}":
               raise SystemExit("Release branch does not match package versions")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"version={version}", file=output)
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -61,14 +83,117 @@ jobs:
       - run: rustup default stable-x86_64-pc-windows-msvc
       - run: npm ci
       - run: npm test
-      - name: Build NSIS installer
+      - name: Build Windows installers
         env:
           AWS_LC_SYS_PREBUILT_NASM: '1'
-        run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
-      - name: Install and start the packaged Windows app
+        run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles msi,nsis -- --locked
+      - name: Verify MSI contents, launch and uninstall
+        shell: pwsh
+        timeout-minutes: 7
+        run: |
+          $files = @(Get-ChildItem -File -Path 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi')
+          if ($files.Count -ne 1) { throw 'Expected one MSI installer' }
+          $msi = Join-Path $env:RUNNER_TEMP 'Alpine-Ty-x64.msi'
+          Copy-Item -LiteralPath $files[0].FullName -Destination $msi
+          ../../scripts/windows-msi-smoke.ps1 -Installer $msi
+      - name: Test NSIS installation and launch
         shell: pwsh
         timeout-minutes: 5
         run: |
           $files = @(Get-ChildItem -File -Path 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe')
           if ($files.Count -ne 1) { throw 'Expected one NSIS installer' }
           ../../scripts/windows-smoke.ps1 -Installer ($files[0].FullName)
+      - name: Stage MSI for the SignPath GitHub connector
+        if: inputs.sign_and_publish && github.ref == 'refs/heads/main' && github.repository == 'hackit90/alpty'
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-signpath-input
+          path: ${{ runner.temp }}/Alpine-Ty-x64.msi
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    if: inputs.sign_and_publish && github.ref == 'refs/heads/main' && github.repository == 'hackit90/alpty'
+    runs-on: windows-2025
+    timeout-minutes: 100
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      signed: ${{ steps.verified.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Request approval for the nested executable and MSI
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact }}
+          parameters: |
+            version: "${{ needs.build.outputs.version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 4500
+          output-artifact-directory: signed
+      - name: Verify both Authenticode signatures, install, launch and uninstall
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $msi = 'signed/Alpine-Ty-x64.msi'
+          ./scripts/windows-msi-smoke.ps1 -Installer $msi -ExpectedPublisher 'SignPath Foundation'
+          $name = "Alpty-$env:VERSION-windows-x64.msi"
+          New-Item -ItemType Directory -Path verified | Out-Null
+          Copy-Item -LiteralPath $msi -Destination "verified/$name"
+          $hash = (Get-FileHash -LiteralPath "verified/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii -LiteralPath "verified/$name.sha256"
+      - id: verified
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-windows-msi
+          path: verified/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [build, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.signed }}
+          merge-multiple: true
+      - name: Add the verified MSI and checksum to the existing release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          file="Alpty-$VERSION-windows-x64.msi"
+          tag="v$VERSION"
+          digest=$(sha256sum "$file" | cut -d' ' -f1)
+          test "$(tr -d '\r' < "$file.sha256")" = "$digest  $file"
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          release=$(gh api "repos/$GH_REPO/releases/tags/$tag")
+          jq -e --arg name "$file" '
+            (.draft == false and .prerelease == false) and
+            all(.assets[]; .name != $name and .name != ($name + ".sha256"))
+          ' <<<"$release" >/dev/null
+          gh release upload "$tag" "$file.sha256" "$file"
+          mkdir readback
+          gh release download "$tag" -p "$file" -p "$file.sha256" -D readback
+          cmp "$file" "readback/$file"
+          cmp "$file.sha256" "readback/$file.sha256"
