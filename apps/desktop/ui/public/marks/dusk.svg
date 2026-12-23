@@ -1,6 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
   <title>Alpine Ty · Dusk</title>
-  <circle cx="64" cy="64" r="61" fill="#261b43"/>
-  <path fill="#ffad55" d="M15 71A49 49 0 1 1 113 71L89 47 75 61 53 36Z"/>
-  <path fill="#ffc4d9" d="M23 73 53 48 83 79 51 106 42 96 63 78 52 66 34 81ZM79 92H103L94 104H65Z"/>
+  <rect x="4" y="4" width="120" height="120" rx="27" fill="#291d46"/>
+  <path fill="#92538d" d="M12 79 38 43 61 72 80 56 95 40 116 75V93H12Z"/>
+  <path fill="#ffb868" d="M11 95 41 58 52 52 65 25 76 20 86 59 114 94Z"/>
+  <path fill="#cc5d66" d="M76 20 86 59 114 94H53L72 68 67 68 77 48 72 50Z"/>
+  <path fill="#ffe7d5" d="M41 58 52 52 65 25 76 20 86 59 78 49 73 35 58 61 59 52Z"/>
+  <path fill="#291d46" d="M10 79 40 86 56 79 69 85 100 70 118 81V102H10Z"/>
+  <path fill="#ed9acc" d="M21 97 56 87 70 92 100 80 111 84 72 102 56 96Z"/>
 </svg>

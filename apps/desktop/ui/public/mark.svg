@@ -7,7 +7,6 @@
   </defs>
   <g clip-path="url(#tile)">
     <path fill="#102035" d="M6 6H122V122H6Z"/>
-    <circle cx="90" cy="40" r="16" fill="#c2ff59"/>
     <path fill="#24557b" d="M6 66 26 45 34 51 47 39 77 68 102 46 122 65V94H6Z"/>
     <path fill="#6ad5e9" d="M6 69 26 45 22 56 28 53 36 61 24 73Z"/>
     <path fill="#83f4e0" d="M13 79 55 25 62 20 77 46 86 49 109 77Z"/>
