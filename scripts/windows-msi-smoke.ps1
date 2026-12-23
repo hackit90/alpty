@@ -17,7 +17,8 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 function Assert-TrustedSignature([string]$Path, [string]$Label) {
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
-    if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or
+    if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or
+        $null -eq $signature.SignerCertificate -or
         $null -eq $signature.TimeStamperCertificate) {
         throw "$Label must have a valid, timestamped Authenticode signature."
     }

@@ -7,6 +7,7 @@ on:
     paths:
       - 'apps/desktop/**'
       - 'scripts/windows*smoke.ps1'
+      - '.github/signpath/**'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
     inputs:
@@ -37,6 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Check signing configuration before staging any files
         if: inputs.sign_and_publish
         shell: pwsh
@@ -76,6 +78,25 @@ jobs:
               raise SystemExit("Release branch does not match package versions")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print(f"version={version}", file=output)
+      - name: Match the approved Windows sources and the existing release
+        if: inputs.sign_and_publish
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          source_commit=$(tr -d '\r\n' < "../../.github/signpath/$tag.source")
+          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$tag" "$source_commit"
+          git merge-base --is-ancestor "$source_commit" HEAD
+          git diff --exit-code "$source_commit" HEAD -- . ../../LICENSE
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" |
+            jq -e --arg name "Alpty-$VERSION-windows-x64.msi" '
+              (.draft == false and .prerelease == false and .immutable != true) and
+              all(.assets[]; .name != $name and .name != ($name + ".sha256"))
+            ' >/dev/null
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -197,3 +218,10 @@ jobs:
           gh release download "$tag" -p "$file" -p "$file.sha256" -D readback
           cmp "$file" "readback/$file"
           cmp "$file.sha256" "readback/$file.sha256"
+          gh api "repos/$GH_REPO/releases/tags/$tag" --jq .body > notes.md
+          sed -i 's/ The Windows x64 installer will follow after Authenticode signing\.//g' notes.md
+          url="https://github.com/$GH_REPO"
+          printf '\n**[Windows x64](%s/releases/download/%s/%s)** · [SHA-256](%s/releases/download/%s/%s.sha256) · [Windows source](%s/tree/%s) · [Build](%s/actions/runs/%s)\n' \
+            "$url" "$tag" "$file" "$url" "$tag" "$file" "$url" "$GITHUB_SHA" "$url" "$GITHUB_RUN_ID" >> notes.md
+          printf '\nFree code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org/).\n' >> notes.md
+          gh release edit "$tag" --notes-file notes.md
