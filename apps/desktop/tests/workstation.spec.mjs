@@ -774,6 +774,8 @@ test.describe('Workspace protection and identity', () => {
     for (const name of ['Ascent', 'Glacier', 'Signal', 'Dusk', 'Traverse']) {
       await marks.getByText(name, { exact: true }).click()
       await expect(marks.getByRole('radio', { name })).toBeChecked()
+      await expect(marks.locator('label svg')).toHaveCount(1)
+      await expect(marks.locator('label:has(:checked) svg')).toBeVisible()
       await expect(page.locator('.logo img')).toHaveAttribute('src', '/marks/' + name.toLowerCase() + '.svg')
       await page.locator('.logo img').evaluate((el) => el.decode())
     }

@@ -204,6 +204,12 @@
   border-color: var(--brand);
   color: var(--brand);
 }
+.marks label svg {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 3px;
+  pointer-events: none;
+}
 .marks label:has(:focus-visible) {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
