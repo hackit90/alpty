@@ -193,7 +193,7 @@ Unter **Einstellungen → Terminal → Farben anpassen** kannst du eine eigene P
 
 ## Logo in der Kopfleiste
 
-**Ascent** ist das App-Symbol und das Standardlogo in der Kopfleiste. Unter **Einstellungen → Logo in der Kopfleiste** kannst du auch **Original** oder ein anderes Motiv wählen. Das App-Symbol bleibt dabei unverändert. [Die fünf Logos für 0.8.0 als ZIP herunterladen](https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpine-Ty-0.8.0-logos.zip).
+**Ascent** ist das App-Symbol und das Standardlogo in der Kopfleiste. Unter **Einstellungen → Logo in der Kopfleiste** kannst du auch **Original** oder ein anderes Motiv wählen. Das App-Symbol bleibt dabei unverändert. [Die fünf Bergmotive als SVG](../apps/desktop/ui/public/marks).
 
 ![Die fünf Motive Ascent, Glacier, Signal, Dusk und Traverse](images/marks.png)
 

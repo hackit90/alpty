@@ -5,7 +5,7 @@
 Alpine Ty is an open-source SSH and SFTP client for macOS and Windows. Work in up to eight panes, edit remote files and store passwords and SSH keys in an encrypted local vault.
 
 **[Download 0.8.0 for macOS][mac]** · [Homebrew](#install) · [Release notes][release] · [Deutsch][de]<br>
-Windows x64 will follow after Authenticode signing.
+Windows x64 is awaiting Authenticode signing. [Code signing policy](docs/CodeSigning.md)
 
 ![Alpine Ty showing hostname in two SSH panes. The first server returns build-01 and the second returns build-02.](docs/images/two-terminals.png)
 

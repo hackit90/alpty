@@ -37,12 +37,23 @@ Commit the cask with the release changes. Tag the verified commit and attach tha
 From the Visual Studio developer shell on Windows with the Rust MSVC toolchain, run the following in `apps/desktop`.
 
 ```powershell
-npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+npm run tauri -- build --target x86_64-pc-windows-msvc --bundles msi,nsis -- --locked
 ```
 
-The resulting installer is under `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`. The [Windows workflow](../.github/workflows/windows.yml) tests installation and launch on a disposable Windows runner. It builds on release branches when the desktop code or workflow changes and can also run manually. It never uploads the installer.
+The [Windows workflow](../.github/workflows/windows.yml) builds both packages on a disposable Windows runner. A push tests MSI installation, startup and removal, then checks the NSIS installer. Those tests keep binaries on the runner.
 
-Only distribute Windows builds after verifying valid Authenticode signatures on both the installed executable and the installer. Version 0.8.0 ships for macOS first.
+### Sign an MSI with SignPath
+
+The [code signing policy](CodeSigning.md) covers the publisher, approvals and data handling. The 0.8.0 Windows sources include the new mountain icons. The macOS tag and its files remain unchanged.
+
+1. After [Foundation approval](https://signpath.org/apply), configure the [GitHub connector](https://docs.signpath.io/trusted-build-systems/github) for this repository and restrict production requests to the reviewed workflow on `main`. Require manual approval. Register [windows-msi.xml](../.github/signpath/windows-msi.xml) and confirm that the MSI metadata and extracted file paths match SignPath's artifact preview. The service signs the embedded program before signing the MSI.
+2. Store the submitter token as the GitHub Actions secret `SIGNPATH_API_TOKEN`. Set repository variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG` and `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` from the approved project. Never put signing credentials in the repository.
+3. Review the Windows source revision in [v0.8.0.source](../.github/signpath/v0.8.0.source). Each release needs its own pin. The workflow checks the desktop tree and license against the pin and requires an existing public GitHub release. For later versions use a matching version tag and source file.
+4. On GitHub, open **Actions → Windows installer checks → Run workflow**, choose `main` and enable signing. The connector requires the unsigned MSI as a GitHub Actions artifact. It is accessible to signed-in readers of the public repository for up to a day. Ordinary test runs skip this upload.
+5. Confirm the source and product details in SignPath before approving. The workflow verifies both embedded signatures, publisher, timestamps and Windows trust chains on a clean runner. It then installs, launches and uninstalls the app. Only after those checks does it attach the signed MSI and SHA-256, compare both downloads and link the source commit in the release notes.
+6. Check the public release and replace the pending status in the [README](../README.md) with the verified Windows download. Keep the code signing policy link beside the download.
+
+If a request times out, check its state in SignPath and the existing GitHub assets before starting another run. The workflow refuses to overwrite an existing Windows download.
 
 ## Header logo archive
 

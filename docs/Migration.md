@@ -122,6 +122,6 @@ With automatic reconnect enabled, embedded RDP retains manually entered password
 
 ## Choosing a header logo
 
-**Ascent** is the packaged app icon and default header logo. **Settings → Header logo** also offers **Original** and four other designs. [Download the five 0.8.0 designs](https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpine-Ty-0.8.0-logos.zip).
+**Ascent** is the packaged app icon and default header logo. **Settings → Header logo** also offers **Original** and four other designs. [View the five SVG designs](../apps/desktop/ui/public/marks).
 
 ![Header logos Ascent, Glacier, Signal, Dusk and Traverse](images/marks.png)

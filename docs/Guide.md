@@ -118,7 +118,7 @@ Use **Settings → Terminal → Customize colors** to edit the terminal palette 
 
 ## Header logos
 
-**Ascent** is the app icon and default header logo. Choose **Settings → Header logo** to switch to **Original** or another design. A header change leaves the installed icon in place. [Download all five logos for 0.8.0](https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpine-Ty-0.8.0-logos.zip).
+**Ascent** is the app icon and default header logo. Choose **Settings → Header logo** to switch to **Original** or another design. A header change leaves the installed icon in place. [View the five SVG designs](../apps/desktop/ui/public/marks).
 
 ![The five header designs, from left to right Ascent, Glacier, Signal, Dusk and Traverse](images/marks.png)
 
