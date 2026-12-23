@@ -5,7 +5,7 @@
 ## Release requirements
 
 - **macOS** · Sign the universal app and DMG for Apple Silicon and Intel with Developer ID. Obtain Apple notarization and validate the stapled ticket before publishing. Use the final DMG’s SHA-256 for Homebrew.
-- **Windows x64** · [Windows CI](.github/workflows/windows.yml) builds the NSIS installer and tests startup on a fresh runner. Withhold the Windows download until the installer has a verified Authenticode signature.
+- **Windows x64** · [Windows CI](.github/workflows/windows.yml) tests MSI and NSIS installation and startup on a fresh runner. Publish only the MSI after verifying timestamped Authenticode signatures on both the installer and the installed executable. See the [code signing policy](docs/CodeSigning.md).
 
 The app keeps profiles and vault data in `io.github.hackit90.alpty`. The executable and Homebrew cask retain the name `alpty`.
 

@@ -6,8 +6,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+# Check Windows itself. The image label changes with the Visual Studio release.
 if (-not $IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
-    -not [Environment]::Is64BitProcess -or $env:ImageOS -ne 'win25') {
+    [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64' -or
+    (Get-CimInstance Win32_OperatingSystem).Caption -notmatch 'Windows Server 2025') {
     throw 'The MSI test requires a fresh GitHub-hosted Windows-2025 x64 runner.'
 }
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -52,6 +54,9 @@ function Assert-TrustedSignature([string]$Path, [string]$Label) {
 
 $setup = (Get-Item -LiteralPath $Installer).FullName
 if ([IO.Path]::GetExtension($setup) -ne '.msi') { throw 'Expected one MSI installer.' }
+if ($PSBoundParameters.ContainsKey('ExpectedPublisher')) {
+    Assert-TrustedSignature $setup 'Installer'
+}
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../apps/desktop/src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json
 $version = [version]$config.version
 $engine = New-Object -ComObject WindowsInstaller.Installer
@@ -103,7 +108,7 @@ $protectedPaths = @($destination) + $registryKeys + $shortcuts + @(
     (Join-Path $env:APPDATA $config.identifier),
     (Join-Path $env:LOCALAPPDATA $config.identifier)
 )
-if (@($engine.RelatedProducts($properties['UpgradeCode'])).Count -gt 0 -or
+if ($engine.RelatedProducts($properties['UpgradeCode']).Count -gt 0 -or
     $engine.ProductState($productCode) -ne -1 -or
     @($protectedPaths | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0 -or
     @(Get-Process -Name alpty -ErrorAction SilentlyContinue).Count -gt 0) {
@@ -111,9 +116,7 @@ if (@($engine.RelatedProducts($properties['UpgradeCode'])).Count -gt 0 -or
 }
 
 $expected = $null
-if ($PSBoundParameters.ContainsKey('ExpectedPublisher')) {
-    Assert-TrustedSignature $setup 'Installer'
-} else {
+if (-not $PSBoundParameters.ContainsKey('ExpectedPublisher')) {
     $release = Join-Path $PSScriptRoot '../apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/alpty.exe'
     # Tauri patches the FIRST marker, then restores the release build output:
     # https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.1/crates/tauri-bundler/src/bundle.rs
@@ -148,8 +151,9 @@ try {
         throw 'MSI registered an unexpected installation directory.'
     }
     $file = Get-Item -LiteralPath $binary
-    if ($file.Length -eq 0 -or [version]$file.VersionInfo.ProductVersion -ne $version) {
-        throw 'Installed executable is empty or has an unexpected product version.'
+    if ($file.Length -eq 0 -or $file.VersionInfo.ProductName -ne $config.productName -or
+        [version]$file.VersionInfo.ProductVersion -ne $version) {
+        throw 'Installed executable is empty or has an unexpected product name or version.'
     }
     if ($PSBoundParameters.ContainsKey('ExpectedPublisher')) {
         Assert-TrustedSignature $binary 'Installed app'

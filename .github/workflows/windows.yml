@@ -116,6 +116,13 @@ jobs:
           if ($files.Count -ne 1) { throw 'Expected one MSI installer' }
           $msi = Join-Path $env:RUNNER_TEMP 'Alpine-Ty-x64.msi'
           Copy-Item -LiteralPath $files[0].FullName -Destination $msi
+          try {
+            ../../scripts/windows-msi-smoke.ps1 -Installer $msi -ExpectedPublisher 'SignPath Foundation'
+            throw 'The signing check accepted an unsigned installer.'
+          } catch {
+            if ($_.Exception.Message -ne 'Installer must have a valid, timestamped Authenticode signature.') { throw }
+            Write-Host 'Verified that the release check rejects this unsigned MSI.'
+          }
           ../../scripts/windows-msi-smoke.ps1 -Installer $msi
       - name: Test NSIS installation and launch
         shell: pwsh
@@ -221,6 +228,8 @@ jobs:
           gh api "repos/$GH_REPO/releases/tags/$tag" --jq .body > notes.md
           sed -i 's/ The Windows x64 installer will follow after Authenticode signing\.//g' notes.md
           url="https://github.com/$GH_REPO"
+          policy="[Code signing policy]($url/blob/main/docs/CodeSigning.md)"
+          grep -Fq "$policy" notes.md || printf '\n%s\n' "$policy" >> notes.md
           printf '\n**[Windows x64](%s/releases/download/%s/%s)** · [SHA-256](%s/releases/download/%s/%s.sha256) · [Windows source](%s/tree/%s) · [Build](%s/actions/runs/%s)\n' \
             "$url" "$tag" "$file" "$url" "$tag" "$file" "$url" "$GITHUB_SHA" "$url" "$GITHUB_RUN_ID" >> notes.md
           printf '\nFree code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org/).\n' >> notes.md
