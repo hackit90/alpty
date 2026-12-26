@@ -4,8 +4,8 @@
 
 Alpine Ty is an open-source SSH and SFTP client for macOS and Windows. Work in up to eight panes, edit remote files and store passwords and SSH keys in an encrypted local vault.
 
-**[Download 0.8.0 for macOS][mac]** · [Homebrew](#install) · [Release notes][release] · [Deutsch][de]<br>
-Windows x64 is awaiting Authenticode signing. [Code signing policy](docs/CodeSigning.md)
+**[Download 0.8.1 for macOS][mac]** · [Homebrew](#install) · [Release notes][release] · [Deutsch][de]<br>
+The Windows x64 installer is pending [Authenticode signing](docs/CodeSigning.md).
 
 ![Alpine Ty showing hostname in two SSH panes. The first server returns build-01 and the second returns build-02.](docs/images/two-terminals.png)
 
@@ -44,7 +44,7 @@ To upgrade, run `brew update` and `brew upgrade --cask hackit90/alpty/alpty`.
 Save the [SHA-256 file][mac-sha] next to the disk image. In the download folder, run
 
 ```sh
-shasum -a 256 -c Alpty-0.8.0-macos-universal.dmg.sha256
+shasum -a 256 -c Alpty-0.8.1-macos-universal.dmg.sha256
 ```
 
 Open the image only if the check returns `OK`.
@@ -69,15 +69,15 @@ Open **SFTP files** in the SSH tab. Select the archive and its checksum file to 
 
 [SSH jump hosts][jumps] · [Tunnels and X11][connections] · [RDP and VNC][desktops] · [Keyboard shortcuts][keys] · [Color schemes][colors]
 
-## New in 0.8.0
+## New in 0.8.1
 
-- [Run a macro on two to eight terminals](docs/Macros.md#run-on-several-terminals). When a step waits for output, every shell must match before the next step runs.
-- [Back up your vault](docs/Guide.md#vault-backups) and verify the encrypted copy before you need it.
-- [Inspect a local Git repository](docs/Guide.md#local-git-repositories). See staged and unstaged changes, check how far the current branch is ahead of or behind its last fetched upstream and copy commit IDs.
-- [Open a folder of sessions](docs/Guide.md#working-across-terminals) side by side. Inspect the connection log or cancel an SSH retry.
-- [Navigate SFTP by keyboard](docs/Guide.md#working-with-remote-files) with the arrow keys, **Home**, **End** and **Backspace**.
+- [Transfer selected passwords and SSH keys](docs/Guide.md#transfer-vault-entries) in an encrypted file with its own password. You can also import individual entries from a [vault backup](docs/Guide.md#vault-backups) without overwriting existing entries.
+- [Review session imports](docs/Migration.md#alpine-ty-session-backups) before saving. Select profiles with jump hosts, local shells or name conflicts individually.
+- Changing the host, port or username clears the credentials in the connection dialog.
+- If a connection changes while [sending to multiple terminals](docs/Guide.md#working-across-terminals), Alpine Ty stops and shows which terminals may already have received input.
+- The [SFTP queue](docs/Guide.md#working-with-remote-files) counts successful, failed and cancelled transfers separately.
 
-[English guide](docs/Guide.md) · [Deutsches Handbuch](docs/Anleitung.md) · [Roadmap](MASTERPLAN.md)
+[English guide](docs/Guide.md) · [Deutsches Handbuch](docs/Anleitung.md) · [Local Git repositories](docs/Guide.md#local-git-repositories)
 
 ## Build from source
 
@@ -109,15 +109,15 @@ The React interface lives in `apps/desktop/ui` and the Tauri backend in `apps/de
 
 </details>
 
-[Native macOS SSH and SFTP test](docs/NativeSSH.md) · [Build installers](docs/Packaging.md)
+[Native macOS SSH and SFTP test](docs/NativeSSH.md) · [Build installers](docs/Packaging.md) · [Development plan](MASTERPLAN.md)
 
 ## License
 
 Alpine Ty is [MIT licensed](LICENSE). Dependencies retain their own licenses. See the [frontend notices](apps/desktop/ui/public/THIRD-PARTY-UI.txt) and [Rust notices](apps/desktop/src-tauri/THIRD-PARTY-RUST.txt).
 
-[release]: https://github.com/hackit90/alpty/releases/tag/v0.8.0
-[mac]: https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpty-0.8.0-macos-universal.dmg
-[mac-sha]: https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpty-0.8.0-macos-universal.dmg.sha256
+[release]: https://github.com/hackit90/alpty/releases/tag/v0.8.1
+[mac]: https://github.com/hackit90/alpty/releases/download/v0.8.1/Alpty-0.8.1-macos-universal.dmg
+[mac-sha]: https://github.com/hackit90/alpty/releases/download/v0.8.1/Alpty-0.8.1-macos-universal.dmg.sha256
 [de]: docs/Anleitung.md
 [macros]: docs/Macros.md
 [migration]: docs/Migration.md

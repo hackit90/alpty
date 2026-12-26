@@ -1,6 +1,6 @@
 # Alpine Ty user guide
 
-[Install Alpine Ty 0.8.0](../README.md#install) · [Import sessions](../README.md#moving-from-putty-or-mobaxterm) · [Deutsche Anleitung](Anleitung.md)
+[Install Alpine Ty 0.8.1](../README.md#install) · [Import sessions](../README.md#moving-from-putty-or-mobaxterm) · [Deutsche Anleitung](Anleitung.md)
 
 - [Connect over SSH](#connecting) · [Jump hosts](#ssh-jump-hosts) · [Reconnect](#automatic-reconnect)
 - [Transfer and edit files](#working-with-remote-files) · [Arrange terminals](#working-across-terminals) · [Record macros](#terminal-macros)
@@ -13,6 +13,8 @@ Alpine Ty opens in English. Select **Deutsch** in the top bar or under **Setting
 ## Connecting
 
 Press **⌘L** on macOS or **Ctrl+L** outside the terminal on Windows to focus **Quick connect**. Choose SSH, enter `alice@host.example.org:2222` and press Enter. Select password, private key, SSH agent, keyboard-interactive authentication or a vault entry. Confirm a new host fingerprint against a trusted source. Alpine Ty blocks changed keys.
+
+If you change the host, port or username in the connection dialog, enter the password again or reselect the key file or vault entry. The entry remains in your vault.
 
 The home view shows up to eight entries. Click **Name**, **Protocol** or **Folder** to sort them. **Show all** opens the full list.
 
@@ -36,7 +38,7 @@ In the remote pane, **F2** starts rename, **Alt+Enter** opens permissions and **
 
 - **Upload** lets you pick several local files. You can also drop files into the SFTP pane and confirm the host, folder and filenames.
 - **Upload folder** opens the native folder picker. **Download folder** copies a remote folder. To mix files and folders, check the items and use **Download selected**. Review the destination and names before confirming. Folder copies include hidden files and empty subfolders.
-- **Transfers** shows progress per item. Cancel an item or the queue. Existing destinations are never merged or overwritten. Check for partial remote contents before retrying an interrupted upload. Automatic resume is unavailable.
+- **Transfers** shows progress per item and counts completed, failed and cancelled transfers separately. Cancel an item or the queue. Existing destinations are never merged or overwritten. Check for partial remote contents before retrying an interrupted upload. Automatic resume is unavailable.
 
 The limits per folder are 10,000 entries, 64 levels and 1 TiB in total. Links and special files stop that folder. Individual file downloads require a filesystem with hard links. See [folder limits and recovery](Migration.md#folder-transfers).
 
@@ -61,7 +63,7 @@ Right-click a tab or press **Shift+F10** on its title to rename, duplicate, colo
 - **Duplicate active tab** starts a fresh session from the current profile. A **New output** indicator on a hidden terminal clears when you view it.
 - **Review paste** appears for pasted text and snippets containing line breaks, tabs or hidden control characters. Check the target and the marked characters. A trailing newline can execute a command. A shortened preview still sends the entire text.
 - **Send to multiple terminals** sends one line of up to 4 KiB. Choose **Visible**, **All** or individual terminals. Check the command and its destinations before confirming. [Try it with two terminals](../README.md#one-command-two-servers).
-- **Keep targets for the next command** retains the selection after a successful send and clears the text and Enter option. After a partial failure, only untouched terminals remain selected. Check the interrupted terminal before retrying. It may have received the command.
+- **Keep targets for the next command** retains the selection after a successful send and clears the text and Enter option. A connection change stops further sends. After a partial failure, only untouched terminals remain selected. Check any terminal marked **Unconfirmed** before retrying. It may have received the command.
 - Under **Settings → Terminal highlights**, enable **Highlight keywords**. Enter comma-separated words or phrases for errors, warnings and successes. Matching ignores case and applies to the visible normal terminal screen.
 - **Linux status** shows load averages, used and total RAM, and uptime in SSH and X11 tabs. The switch is off by default. While the pane is visible, it reads three files under `/proc` over SFTP every 15 seconds. The server must expose these files to your account.
 
@@ -69,7 +71,7 @@ Right-click a tab or press **Shift+F10** on its title to rename, duplicate, colo
 
 [Run a macro on two to eight terminals](Macros.md#run-on-several-terminals) with one set of parameters. Per-step output checks must succeed on each terminal before the group advances. Try the [POSIX and PowerShell examples](examples/Group-check.macros.json) on shells of the same type.
 
-[Download two sample macros](https://github.com/hackit90/alpty/releases/download/v0.8.0/Alpine-Ty-0.8.0-macros.json) · [Preview the macro library](images/macros.png)
+[Download two sample macros](https://github.com/hackit90/alpty/releases/download/v0.8.1/Alpine-Ty-0.8.1-macros.json) · [Preview the macro library](images/macros.png)
 
 1. Open a terminal and choose **Macros → Record macro** with that terminal selected. Submit one command at a time in **Macro command**. Each submission sends Enter to the live terminal immediately. The draft captures only commands submitted from that field. Keep passwords and tokens out of it.
 2. Choose **Stop recording**. Review the draft, adjust text, Enter and delays, then choose **Save macro**. The local library and exported JSON are outside the vault.
@@ -125,7 +127,7 @@ Use **Settings → Terminal → Customize colors** to edit the terminal palette 
 ## Connections and local storage
 
 - **Sessions** support folders, tags, favorites and an optional history. Import MobaXterm bookmarks, PuTTY registry exports, [session XML](Migration.md#session-xml) and explicit OpenSSH host entries. Review the preview warnings. MobaXterm gateways require manual setup before connecting.
-- **Sessions → Export** writes hostnames, usernames and jump hosts to a plain-text JSON file. Passwords, private keys, vault references and automatic reconnect settings are excluded. Import skips exact duplicates and assigns new IDs to imported profiles. Review authentication for each destination and hop.
+- **Sessions → Export** writes hostnames, usernames and jump hosts to a plain-text JSON file. Passwords, private keys, vault references and automatic reconnect settings are excluded. [Review the profiles before importing](Migration.md#alpine-ty-session-backups) and check authentication for each destination and hop.
 - **SSH tunnels** support local forwarding, remote forwarding between loopback addresses and a local SOCKS5 proxy with password authentication (TCP only). Use **Save tunnel** on an active connection to a saved profile. Local and remote forwards can reopen after automatic SSH reconnect in the same tab if the verified route still matches. New tabs start with listeners closed. SOCKS5 requires a fresh password. The traffic counters measure payload bytes since the listener opened.
 - **X11** runs a sandboxed WebAssembly X server in each X11 tab. Enable X11 forwarding and install `xauth` on the SSH server. Alpine Ty opens no local X11 port and needs no XQuartz. Use only trusted apps because windows in a tab share a display.
 - **Vault** stores passwords and keys using Argon2id and AES-256-GCM. Generate Ed25519, ECDSA P-256/P-384/P-521 or RSA 3072/4096 keys, or import OpenSSH, PEM and PuTTY PPK files. The native backend enforces idle lock. **Vault → Change password** re-encrypts the collection after checking the current password. Profiles, snippets, macros and recordings are outside the encrypted vault.
@@ -134,7 +136,7 @@ Use **Settings → Terminal → Customize colors** to edit the terminal palette 
 
 ## Transfer vault entries
 
-The preview following 0.8.0 can add selected passwords and SSH keys to an existing vault. To move the entire collection to a new device, use a [vault backup](#vault-backups).
+Use **Import / Export** to add selected passwords and SSH keys to an existing vault. To move the entire collection to a new device, use a [vault backup](#vault-backups).
 
 1. Unlock **Vault** and choose **Import / Export → Export entries**. Select the entries to transfer. Filtering keeps hidden rows selected. Check the full list under **Review selection**.
 2. Re-enter your master password. Choose and confirm a different file password of at least 12 characters. Save the encrypted file with a new `.alptytransfer` name outside the app data folder. Share its password separately.

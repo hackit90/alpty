@@ -21,7 +21,7 @@ In **Properties → Digital Signatures**, select the signature and open **Detail
 
 ## macOS
 
-The universal app and disk image for 0.8.0 are signed with Apple Developer ID and notarized by Apple. Keep Gatekeeper enabled when installing.
+The universal app and disk image for 0.8.1 are signed with Apple Developer ID and notarized by Apple. Keep Gatekeeper enabled when installing.
 
 ## Privacy policy
 

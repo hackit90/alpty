@@ -8,13 +8,15 @@
 4. Check the original route. Imported bookmarks connect directly by default. Leave entries unchecked if you cannot reproduce a required proxy, gateway or TLS tunnel.
 5. If the bookmark needs SSH jump hosts, recreate its route before connecting. For SSH, SFTP or X11 select **Use an SSH jump host** and enter the first address, port and username. Use **Add jump host** for each subsequent hop in travel order, up to five. The arrows reorder the route. Each hop needs separate password, SSH agent or vault settings. Verify every fingerprint, including the destination, against an independent source.
 
-Existing single-hop Alpine Ty profiles continue to work. Alpine Ty JSON session backups include hostnames and usernames along the route. They omit vault references, secrets and automatic reconnect settings. Recheck authentication after restoring a backup.
+Check your original profile even if the preview shows no warnings, particularly if you use routing, startup scripts, key paths or forwarding. Session import excludes passwords and saved commands. Use [macro import](#bringing-over-macros) separately.
 
-In the preview following 0.8.0, review JSON profiles before import. Select local shells, jump routes and names that already appear in the same folder individually. Session files are limited to 16 MiB and 4,096 profiles. To move passwords or SSH keys, use [Transfer vault entries](Guide.md#transfer-vault-entries) separately.
+![Import preview with two omitted routes and one unsupported session](images/import.png)
 
-The parser recognizes some export layouts. Absence of a warning does not guarantee equivalent settings. Check your original profile if you rely on routing, startup scripts, key paths or forwarding. Session import excludes passwords and saved commands. Use [macro import](#bringing-over-macros) separately. Repeated imports skip exact duplicates. Keep backup files private.
+## Alpine Ty session backups
 
-![Import preview with example profiles showing two omitted routes and one unsupported session](images/import.png)
+**Sessions → Export** saves the connection profiles to a new JSON file. Keep it private. It lists hostnames and usernames for each destination and jump host in plain text. [Transfer passwords and SSH keys](Guide.md#transfer-vault-entries) separately.
+
+Open the JSON file in **Import**. Review local shells, routes with jump hosts and name conflicts in the same folder individually. Alpine Ty skips exact duplicates and assigns new IDs to the imported sessions. Choose credentials for each destination and hop before connecting. Automatic reconnect stays off. A session file can contain up to 4,096 profiles and occupy up to 16 MiB.
 
 ## Session XML
 
@@ -35,7 +37,7 @@ Supported protocols are SSH, SFTP, RDP, VNC, Telnet and serial. Use attributes o
 
 Compare your [MobaXterm features](https://mobaxterm.mobatek.net/features.html) and [settings](https://mobaxterm.mobatek.net/documentation.html) before switching. Try transfers with a disposable file.
 
-| MobaXterm workflow | In Alpine Ty 0.8.0 | What to check |
+| MobaXterm workflow | In Alpine Ty 0.8.1 | What to check |
 | --- | --- | --- |
 | SSH tabs and local shell | Search, split up to eight panes, duplicate a tab with ⌘⇧U or Ctrl+Shift+U | A duplicate starts a fresh session from the same profile. Local commands depend on the tools installed on your computer. |
 | Graphical SSH browser | Upload and download files or nested folders, filter, rename, create folders and delete entries | Drop individual files or use the native picker for folders. No SCP fallback or automatic resume. |
