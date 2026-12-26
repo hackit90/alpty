@@ -1290,6 +1290,9 @@ dialog.wide {
   border-bottom: 1px solid var(--line);
   color: var(--body);
 }
+.key-row kbd + kbd {
+  margin-inline-start: 6px;
+}
 .key-guide small {
   line-height: 1.45;
 }

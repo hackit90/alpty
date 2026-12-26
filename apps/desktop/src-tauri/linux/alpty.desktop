@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+GenericName=SSH Client
+GenericName[de]=SSH-Client
+Comment={{comment}}
+Comment[de]=Lokale Terminals und SSH-Sitzungen öffnen und Dateien mit SFTP übertragen
+Exec={{exec}}{{exec_arg}}
+Icon={{icon}}
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=SSH;SFTP;Shell;Terminal;Serial;RDP;VNC;

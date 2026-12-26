@@ -1,0 +1,170 @@
+name: Linux desktop
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/desktop/**'
+      - 'scripts/*linux*.sh'
+      - 'docs/examples/**'
+      - '.github/workflows/linux.yml'
+  push:
+    branches: [main, 'feature/linux-desktop']
+    paths:
+      - 'apps/desktop/**'
+      - 'scripts/*linux*.sh'
+      - 'docs/examples/**'
+      - '.github/workflows/linux.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config file \
+            libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libudev-dev libdbus-1-dev libgtk-3-dev libxcb1-dev libclang-dev \
+            patchelf rpm libarchive-tools desktop-file-utils xdg-utils python3-venv openssh-client \
+            openssh-sftp-server dbus-x11 xvfb weston xauth xdotool fonts-dejavu-core libgl1-mesa-dri
+          rustup default stable
+          rustup component add clippy
+      - name: Check the UI and native code
+        working-directory: apps/desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+          cargo test --locked --manifest-path src-tauri/Cargo.toml -- --test-threads=3
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Run native WebKitGTK with loopback SSH and SFTP
+        working-directory: apps/desktop
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ssh"
+          "$RUNNER_TEMP/ssh/bin/pip" install asyncssh==2.25.0
+          export ALPTY_TEST_TARGET_DIR="$PWD/src-tauri/target"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x900x24' "$RUNNER_TEMP/ssh/bin/python" tests/native/ssh.py
+          dbus-run-session -- bash ../../scripts/test-linux-wayland.sh "$RUNNER_TEMP/ssh/bin/python"
+      - name: Build and inspect DEB and RPM
+        run: bash scripts/package-linux.sh
+      - name: Install DEB and exercise two local terminals
+        run: |
+          sudo apt-get install --no-install-recommends -y ./release/Linux-*/*.deb
+          bash scripts/test-linux-package.sh
+          sudo apt-get remove -y alpine-ty
+          test ! -e /usr/bin/alpty
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hackit90/alpty'
+    needs: test
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config file \
+            libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libudev-dev libdbus-1-dev libgtk-3-dev libxcb1-dev libclang-dev \
+            patchelf rpm libarchive-tools desktop-file-utils xdg-utils \
+            dbus-x11 xvfb xauth xdotool fonts-dejavu-core libgl1-mesa-dri
+          rustup default stable
+          (cd apps/desktop && npm ci --no-audit --no-fund)
+      - name: Build and inspect DEB and RPM
+        run: bash scripts/package-linux.sh
+      - name: Install DEB and exercise two local terminals
+        run: |
+          sudo apt-get install --no-install-recommends -y ./release/Linux-*/*.deb
+          bash scripts/test-linux-package.sh
+          sudo apt-get remove -y alpine-ty
+          test ! -e /usr/bin/alpty
+      - name: Attest DEB
+        id: attest-deb
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: release/Linux-*/*.deb
+      - name: Attest RPM
+        id: attest-rpm
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: release/Linux-*/*.rpm
+      - name: Verify and package attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEB_BUNDLE: ${{ steps.attest-deb.outputs.bundle-path }}
+          RPM_BUNDLE: ${{ steps.attest-rpm.outputs.bundle-path }}
+          BUILD_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          folder=(release/Linux-*)
+          test "${#folder[@]}" -eq 1
+          deb=("${folder[0]}"/*.deb)
+          rpm=("${folder[0]}"/*.rpm)
+          test "${#deb[@]}" -eq 1 && test -f "${deb[0]}"
+          test "${#rpm[@]}" -eq 1 && test -f "${rpm[0]}"
+          gh attestation verify "${deb[0]}" --repo "$GITHUB_REPOSITORY" --bundle "$DEB_BUNDLE" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/linux.yml" --source-ref refs/heads/main \
+            --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          gh attestation verify "${rpm[0]}" --repo "$GITHUB_REPOSITORY" --bundle "$RPM_BUNDLE" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/linux.yml" --source-ref refs/heads/main \
+            --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          cp "$DEB_BUNDLE" "${folder[0]}/alpine-ty-${BUILD_ARCH}-deb.intoto.jsonl"
+          cp "$RPM_BUNDLE" "${folder[0]}/alpine-ty-${BUILD_ARCH}-rpm.intoto.jsonl"
+      - name: Upload checked packages and signed attestations
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-${{ matrix.arch }}-${{ github.sha }}
+          path: |
+            release/Linux-*/*.deb
+            release/Linux-*/*.rpm
+            release/Linux-*/*.sha256
+            release/Linux-*/*.intoto.jsonl
+          if-no-files-found: error
+          retention-days: 7

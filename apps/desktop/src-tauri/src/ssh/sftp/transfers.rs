@@ -380,6 +380,12 @@ impl Job {
         let remote = format!("{dir}/{name}");
         if let Local::Folder(folder) = &self.local {
             ensure!(valid_local_name(name), INVALID);
+            #[cfg(target_os = "linux")]
+            let folder = if self.bound.is_some() {
+                folder.clone()
+            } else {
+                fs::canonicalize(folder).await?
+            };
             let part = format!(".alpty-{}.part", Uuid::new_v4());
             return download(
                 sftp,
@@ -477,17 +483,9 @@ async fn download(
     let mut source = sftp.open(remote).await?;
     let meta = source.metadata().await?;
     ensure!(regular(meta.permissions), FILES_ONLY);
-    let mut options = fs::OpenOptions::new();
-    options.create_new(true).write(true).read(job.verify);
-    #[cfg(unix)]
-    options.mode(0o600);
-    #[cfg(target_os = "macos")]
-    if job.bound.is_some() {
-        options.custom_flags(0x20000000); // O_NOFOLLOW_ANY for the canonical picked directory
-    }
     job.check_scope().await?;
-    let mut output = options.open(temp).await?;
-    let owned = if job.bound.is_some() {
+    let mut output = tree::create_local_file(temp, job.verify, job.bound.is_some()).await?;
+    let owned = if job.bound.is_some() || cfg!(target_os = "linux") {
         Some(tree::staging::identity(&output).await?)
     } else {
         None
@@ -531,11 +529,17 @@ async fn download(
         };
         verify().await?;
         ensure!(cancelled.try_recv()==Err(oneshot::error::TryRecvError::Empty),INCOMPLETE);
-        // Hard-link publication is atomic and cannot replace a file created
-        // during the copy. A rename would overwrite it on macOS and Windows.
-        match fs::hard_link(temp, destination).await {
+        // Linux can also publish atomically on volumes without hard links.
+        #[cfg(target_os = "linux")]
+        let publication = tree::publish_local(temp, destination).await;
+        #[cfg(not(target_os = "linux"))]
+        let publication = fs::hard_link(temp, destination).await;
+        match publication {
             Ok(()) => (),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => bail!(EXISTS),
+            #[cfg(target_os = "linux")]
+            Err(e) => return Err(e.into()),
+            #[cfg(not(target_os = "linux"))]
             Err(e) => return Err(e).context(ui_text(
                 "Could not finish the download. Choose a writable folder on a drive that supports hard links.",
                 "Download fehlgeschlagen. Wähle einen beschreibbaren Ordner auf einem Laufwerk mit Hardlink-Unterstützung.",
@@ -544,8 +548,8 @@ async fn download(
         Ok(bytes)
     }
     .await;
-    if verify().await.is_ok() {
-        let _ = fs::remove_file(temp).await;
+    if (!cfg!(target_os = "linux") || result.is_err()) && verify().await.is_ok() {
+        let _ = tree::unlink(temp, false).await;
     }
     result
 }
@@ -715,24 +719,17 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[tokio::test]
     async fn transfer_with_local_openssh_sftp_server() -> Result<()> {
         // No sshd, credentials or network access. The system SFTP subsystem
         // speaks directly to the client over a pair of pipes.
-        use std::process::Stdio;
         let dir = std::env::temp_dir().join(format!("alpty-sftp-{}", Uuid::new_v4()));
         let remote = dir.join("remote");
         let saved = dir.join("saved");
         fs::create_dir_all(&remote).await?;
         fs::create_dir(&saved).await?;
-        let mut server = tokio::process::Command::new("/usr/libexec/sftp-server")
-            .current_dir(&remote)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
-        let pipes = tokio::io::join(server.stdout.take().unwrap(), server.stdin.take().unwrap());
+        let (_server, pipes) = crate::ssh::sftp::test_server(&remote, &[])?;
         let sftp = SftpSession::new(pipes).await?;
         let name = "Grüße 1.bin";
         let file = dir.join(name);

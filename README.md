@@ -2,9 +2,9 @@
 
 **Run one command on several servers. Compare the output side by side.**
 
-Alpine Ty is an open-source SSH and SFTP client for macOS and Windows. Work in up to eight panes, edit remote files and store passwords and SSH keys in an encrypted local vault.
+Alpine Ty is an open-source SSH and SFTP client for macOS, Windows and Linux. Work in up to eight panes, edit remote files and store passwords and SSH keys in an encrypted local vault.
 
-**[Download 0.8.1 for macOS][mac]** · [Homebrew](#install) · [Release notes][release] · [Deutsch][de]<br>
+**[Download 0.8.1 for macOS][mac]** · [Homebrew](#install) · [Linux preview](docs/Linux.md) · [Release notes][release] · [Deutsch][de]<br>
 The Windows x64 installer is pending [Authenticode signing](docs/CodeSigning.md).
 
 ![Alpine Ty showing hostname in two SSH panes. The first server returns build-01 and the second returns build-02.](docs/images/two-terminals.png)
@@ -13,7 +13,7 @@ The Windows x64 installer is pending [Authenticode signing](docs/CodeSigning.md)
 
 1. Enter `user@host` in **Quick connect** and verify the host fingerprint. Return to **Overview** to connect to the second server.
 2. Choose **Split view → Side by side**, select both tabs and click **Apply**.
-3. Press **⌘⇧M** on macOS or **Ctrl+Shift+M** on Windows. Select both terminals, type `hostname` and enable **Press Enter after sending**.
+3. Press **⌘⇧M** on macOS or **Ctrl+Shift+M** on Windows or Linux. Select both terminals, type `hostname` and enable **Press Enter after sending**.
 4. Choose **Review input**. Check both destinations, then **Send to 2 terminals**. Here the two shells return `build-01` and `build-02`.
 
 For a sequence you run often, [record a macro][macros] with parameters, delays and checks for text in the output. Run it on one terminal or [up to eight at once](docs/Macros.md#run-on-several-terminals).
@@ -50,6 +50,8 @@ shasum -a 256 -c Alpty-0.8.1-macos-universal.dmg.sha256
 Open the image only if the check returns `OK`.
 
 </details>
+
+**Linux** · [Download the Linux preview](https://github.com/hackit90/alpty/releases/tag/v0.8.1-linux.1) for x86-64 or ARM64. The [Linux guide](docs/Linux.md) covers installation, signatures and building from source.
 
 Alpty became **Alpine Ty** in 0.4.0. [Keep your sessions and vault when upgrading from Alpty](docs/Packaging.md#upgrading-from-alpty).
 

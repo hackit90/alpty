@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
-import { useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import type { Gateway, SessionProfile, VaultEntry } from './api'
 import { IconBtn } from './common'
 import { t } from './i18n'
@@ -91,19 +91,25 @@ type Props = {
 
 export default function JumpEditor({ route, change, username, edit, entries, unlocked }: Props) {
   const list = useRef<HTMLDivElement>(null)
+  const focusHop = useRef<number | null>(null)
+  // Focus at commit time. A later animation frame can steal input from the
+  // username or password field if the user has already moved on.
+  useLayoutEffect(() => {
+    const index = focusHop.current
+    focusHop.current = null
+    if (index !== null) list.current?.querySelectorAll<HTMLInputElement>('.jump-host')[index]?.focus()
+  }, [route])
   function add() {
     if (route.length >= maxJumpHosts) return
+    focusHop.current = route.length
     change([...route, hop({ host: '', port: 22, username, auth_kind: 'agent' })])
-    requestAnimationFrame(() =>
-      list.current?.querySelectorAll<HTMLInputElement>('.jump-host')[route.length]?.focus(),
-    )
   }
   function move(i: number, offset: number) {
     const next = route.slice()
     const dest = i + offset
     ;[next[i], next[dest]] = [next[dest], next[i]]
+    focusHop.current = dest
     change(next)
-    requestAnimationFrame(() => list.current?.querySelectorAll<HTMLInputElement>('.jump-host')[dest]?.focus())
   }
   return (
     <>

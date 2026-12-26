@@ -80,12 +80,62 @@ fn shell_command() -> CommandBuilder {
             .unwrap_or_else(|_| "cmd.exe".into());
         CommandBuilder::new(shell)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let mut command = CommandBuilder::new_default_prog();
+        linux_shell(&mut command);
+        command
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         // portable-pty looks up the login shell if Finder omitted $SHELL,
         // then prefixes argv[0] with '-' so .zprofile and friends run.
         CommandBuilder::new_default_prog()
     }
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn linux_shell(command: &mut CommandBuilder) {
+    let executable = |name: &str| {
+        let path = Path::new(name);
+        path.is_absolute() && path.is_file() && which::which(path).is_ok()
+    };
+    // A desktop launcher may omit SHELL or inherit a stale path. With it
+    // unset, portable-pty looks up the login shell in the user's account.
+    if command
+        .get_env("SHELL")
+        .and_then(|s| s.to_str())
+        .is_some_and(executable)
+    {
+        return;
+    }
+    command.env_remove("SHELL");
+    let shell = command.get_shell();
+    command.env(
+        "SHELL",
+        if executable(&shell) {
+            &shell
+        } else {
+            "/bin/sh"
+        },
+    );
+}
+
+#[cfg(unix)]
+fn unix_hostname() -> Option<String> {
+    // Minimal distributions can lack the separate hostname package.
+    #[cfg(target_os = "linux")]
+    if let Ok(hostname) = std::fs::read_to_string("/proc/sys/kernel/hostname") {
+        if let Some(short) = hostname.trim().split('.').next().filter(|s| !s.is_empty()) {
+            return Some(short.to_owned());
+        }
+    }
+    std::process::Command::new("/bin/hostname")
+        .arg("-s")
+        .output()
+        .ok()
+        .filter(|r| r.status.success())
+        .map(|r| String::from_utf8_lossy(&r.stdout).trim().to_owned())
 }
 
 #[tauri::command]
@@ -95,12 +145,7 @@ pub fn local_info() -> LocalInfo {
     #[cfg(not(windows))]
     let shell = shell_command().get_shell();
     #[cfg(unix)]
-    let hostname = std::process::Command::new("/bin/hostname")
-        .arg("-s")
-        .output()
-        .ok()
-        .filter(|r| r.status.success())
-        .map(|r| String::from_utf8_lossy(&r.stdout).trim().to_owned());
+    let hostname = unix_hostname();
     #[cfg(not(unix))]
     let hostname = std::env::var("COMPUTERNAME").ok();
     LocalInfo {
@@ -172,7 +217,14 @@ pub(crate) fn spawn_command(
     command.env("COLORTERM", "truecolor");
     command.env("TERM_PROGRAM", "Alpine Ty");
     if command.get_env("LANG").is_none() {
-        command.env("LANG", "en_US.UTF-8");
+        command.env(
+            "LANG",
+            if cfg!(target_os = "linux") {
+                "C.UTF-8"
+            } else {
+                "en_US.UTF-8"
+            },
+        );
     }
     if command.get_cwd().is_none() {
         if let Some(home) = dirs::home_dir() {
@@ -303,6 +355,27 @@ pub(crate) fn test_channel() -> (Channel<PtyEvent>, mpsc::Receiver<PtyEvent>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn linux_shell_uses_an_executable_login_shell_and_keeps_the_environment_in_sync() {
+        let mut cmd = CommandBuilder::new_default_prog();
+        cmd.env("SHELL", "/bin/sh");
+        linux_shell(&mut cmd);
+        assert_eq!(cmd.get_shell(), "/bin/sh");
+
+        cmd.env_remove("SHELL");
+        linux_shell(&mut cmd);
+        let account_shell = cmd.get_shell();
+        assert!(Path::new(&account_shell).is_absolute());
+        assert!(Path::new(&account_shell).is_file());
+        for invalid in ["", "sh", "/bin", "/no-such-alpty-shell"] {
+            cmd.env("SHELL", invalid);
+            linux_shell(&mut cmd);
+            assert_eq!(cmd.get_env("SHELL").unwrap(), account_shell.as_str());
+            assert_eq!(cmd.get_shell(), account_shell);
+        }
+    }
 
     #[test]
     fn handles_incomplete_and_invalid_utf8() {

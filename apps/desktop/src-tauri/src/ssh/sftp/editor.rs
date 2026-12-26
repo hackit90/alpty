@@ -363,24 +363,14 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[tokio::test]
     async fn edit_with_openssh() -> Result<()> {
-        use std::{os::unix::fs::PermissionsExt, process::Stdio};
-        use tokio::{fs, io, process::Command};
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::fs;
         let dir = std::env::temp_dir().join(format!("alpty-edit-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).await?;
-        let server = |args: &[&str]| -> Result<_> {
-            let mut server = Command::new("/usr/libexec/sftp-server")
-                .args(args)
-                .current_dir(&dir)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()?;
-            let pipes = io::join(server.stdout.take().unwrap(), server.stdin.take().unwrap());
-            Ok((server, pipes))
-        };
+        let server = |args: &[&str]| crate::ssh::sftp::test_server(&dir, args);
         let (_child, pipes) = server(&[])?;
         let sftp = SftpSession::new(pipes).await?;
         let target = dir.join("Grüße");

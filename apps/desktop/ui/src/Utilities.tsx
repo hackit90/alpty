@@ -4,7 +4,7 @@ import { MarkPicker } from './Marks'
 import { HighlightSettings, defaultHighlights } from './Highlights'
 import { useEffect, useState } from 'react'
 import { t } from './i18n'
-import { commands, shortcuts, keyLabel } from './shortcuts'
+import { commands, shortcuts, shortcutLabels } from './shortcuts'
 import {
   Braces,
   ClipboardPaste,
@@ -401,10 +401,12 @@ export function Shortcuts({ close, inShell }: { close: () => void; inShell: bool
       .replace(/⌃|control|strg/g, 'ctrl')
       .replace(/⇧|umschalt/g, 'shift')
       .replace(/−/g, '-')
+      .replace(/(?:arrow)?right|rechts/g, '→')
+      .replace(/(?:arrow)?left|links/g, '←')
       .replace(/\+(?=.)|\s/g, '')
   const q = normalize(query)
   const list = commands.filter((id) =>
-    normalize(shortcuts[id].label() + ' ' + keyLabel(id, terminal)).includes(q),
+    normalize([shortcuts[id].label(), ...shortcutLabels(id, terminal)].join(' ')).includes(q),
   )
   return (
     <Modal title={t('Keyboard shortcuts', 'Tastenkürzel')} icon={Keyboard} close={close} wide>
@@ -441,7 +443,11 @@ export function Shortcuts({ close, inShell }: { close: () => void; inShell: bool
                 {items.map((id) => (
                   <div key={id} className="key-row">
                     <span>{shortcuts[id].label()}</span>
-                    <kbd>{keyLabel(id, terminal)}</kbd>
+                    <span>
+                      {shortcutLabels(id, terminal).map((label) => (
+                        <kbd key={label}>{label}</kbd>
+                      ))}
+                    </span>
                   </div>
                 ))}
               </section>

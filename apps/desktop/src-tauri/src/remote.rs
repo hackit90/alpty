@@ -138,12 +138,11 @@ pub async fn remote_pty_spawn(
     pty::spawn_command(command, size, on_event, sessions)
 }
 
-/// Microsoft Remote Desktop URI scheme for macOS. Restrict the username
-/// characters too, as an extra '&' would change connection attributes.
-#[cfg(any(target_os = "macos", test))]
-fn rdp_url(dest: &str, user: Option<&str>) -> Result<String, String> {
-    let mut uri = format!("rdp://full%20address=s:{dest}");
-    if let Some(user) = user.filter(|s| !s.is_empty()) {
+/// Permit domain accounts and UPNs without allowing extra URI attributes.
+#[cfg(any(not(windows), test))]
+fn rdp_user(user: Option<&str>) -> Result<Option<&str>, String> {
+    let user = user.filter(|s| !s.is_empty());
+    if let Some(user) = user {
         if user.len() > 255
             || !user
                 .chars()
@@ -151,16 +150,61 @@ fn rdp_url(dest: &str, user: Option<&str>) -> Result<String, String> {
         {
             return Err("Ungültiger RDP-Benutzername".into());
         }
-        uri.push_str("&username=s:");
-        for b in user.bytes() {
-            if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_') {
-                uri.push(b as char);
-            } else {
-                uri.push_str(&format!("%{b:02X}"));
-            }
+    }
+    Ok(user)
+}
+
+#[cfg(any(not(windows), test))]
+fn encode_rdp_user(user: &str) -> String {
+    let mut encoded = String::new();
+    for b in user.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_') {
+            encoded.push(b as char);
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
         }
     }
+    encoded
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn rdp_url(dest: &str, user: Option<&str>) -> Result<String, String> {
+    let mut uri = format!("rdp://full%20address=s:{dest}");
+    if let Some(user) = rdp_user(user)? {
+        uri.push_str("&username=s:");
+        uri.push_str(&encode_rdp_user(user));
+    }
     Ok(uri)
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+enum RdpClient {
+    FreeRdp,
+    Remmina,
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+impl RdpClient {
+    fn args(&self, dest: &str, user: Option<&str>) -> Result<Vec<String>, String> {
+        let user = rdp_user(user)?;
+        let mut args = Vec::new();
+        match self {
+            Self::FreeRdp => {
+                if let Some(user) = user {
+                    args.push(format!("/u:{user}"));
+                }
+                args.push(format!("/v:{dest}"));
+            }
+            Self::Remmina => {
+                let account = user
+                    .map(|u| format!("{}@", encode_rdp_user(u)))
+                    .unwrap_or_default();
+                args.push("-c".into());
+                args.push(format!("rdp://{account}{dest}"));
+            }
+        }
+        Ok(args)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -204,23 +248,32 @@ pub async fn remote_desktop_open(session: SessionKind) -> Result<(), String> {
                 let mut client = {
                     let _ = username; // Windows prompts for the account in mstsc.
                     let dir = std::env::var_os("SystemRoot").ok_or("SystemRoot fehlt")?;
-                    tokio::process::Command::new(
+                    let mut cmd = tokio::process::Command::new(
                         PathBuf::from(dir).join("System32").join("mstsc.exe"),
-                    )
+                    );
+                    cmd.arg(format!("/v:{dest}"));
+                    cmd
                 };
                 #[cfg(not(windows))]
                 let mut client = {
-                    let path = executable("xfreerdp3").or_else(|_| executable("xfreerdp"))?;
+                    let (path, client) = [
+                        ("xfreerdp3", RdpClient::FreeRdp),
+                        ("xfreerdp", RdpClient::FreeRdp),
+                        ("remmina", RdpClient::Remmina),
+                    ]
+                    .into_iter()
+                    .find_map(|(name, client)| executable(name).ok().map(|path| (path, client)))
+                    .ok_or_else(|| {
+                        crate::ui_text(
+                            "Install FreeRDP or Remmina with the RDP plugin.",
+                            "Installiere FreeRDP oder Remmina mit dem RDP-Plugin.",
+                        )
+                    })?;
                     let mut cmd = tokio::process::Command::new(path);
-                    if let Some(user) = username.filter(|s| !s.is_empty()) {
-                        cmd.arg(format!("/u:{}", login(&user)?));
-                    }
+                    cmd.args(client.args(&dest, username.as_deref())?);
                     cmd
                 };
-                let mut child = client
-                    .arg(format!("/v:{dest}"))
-                    .spawn()
-                    .map_err(|e| e.to_string())?;
+                let mut child = client.spawn().map_err(|e| e.to_string())?;
                 tokio::spawn(async move {
                     let _ = child.wait().await;
                 });
@@ -255,6 +308,39 @@ mod tests {
         assert!(login("-o").is_err());
         assert!(login("joe@other").is_err());
         assert!(rdp_url("pc:3389", Some("user&alternate%20shell=s:bad")).is_err());
+    }
+
+    #[test]
+    fn linux_rdp_uses_validated_argv() {
+        let dest = address("[::1]", 3390).unwrap();
+        let user = Some("OFFICE\\Joe B");
+        assert_eq!(
+            RdpClient::FreeRdp.args(&dest, user).unwrap(),
+            ["/u:OFFICE\\Joe B", "/v:[::1]:3390"]
+        );
+        assert_eq!(
+            RdpClient::FreeRdp.args(&dest, None).unwrap(),
+            ["/v:[::1]:3390"]
+        );
+        assert_eq!(
+            RdpClient::Remmina.args(&dest, user).unwrap(),
+            ["-c", "rdp://OFFICE%5CJoe%20B@[::1]:3390"]
+        );
+        assert_eq!(
+            RdpClient::Remmina
+                .args(&dest, Some("joe@dept.example"))
+                .unwrap(),
+            ["-c", "rdp://joe%40dept.example@[::1]:3390"]
+        );
+        assert_eq!(
+            RdpClient::Remmina.args(&dest, Some("")).unwrap(),
+            ["-c", "rdp://[::1]:3390"]
+        );
+        for client in [RdpClient::FreeRdp, RdpClient::Remmina] {
+            for invalid in ["user&cmd", "joe /cert:ignore", "user\n", "user:secret"] {
+                assert!(client.args(&dest, Some(invalid)).is_err());
+            }
+        }
     }
 
     #[test]

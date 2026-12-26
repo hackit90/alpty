@@ -12,7 +12,7 @@ Alpine Ty opens in English. Select **Deutsch** in the top bar or under **Setting
 
 ## Connecting
 
-Press **⌘L** on macOS or **Ctrl+L** outside the terminal on Windows to focus **Quick connect**. Choose SSH, enter `alice@host.example.org:2222` and press Enter. Select password, private key, SSH agent, keyboard-interactive authentication or a vault entry. Confirm a new host fingerprint against a trusted source. Alpine Ty blocks changed keys.
+Press **⌘L** on macOS or **Ctrl+L** outside the terminal on Windows or Linux to focus **Quick connect**. Choose SSH, enter `alice@host.example.org:2222` and press Enter. Select password, private key, SSH agent, keyboard-interactive authentication or a vault entry. Confirm a new host fingerprint against a trusted source. Alpine Ty blocks changed keys.
 
 If you change the host, port or username in the connection dialog, enter the password again or reselect the key file or vault entry. The entry remains in your vault.
 
@@ -40,7 +40,7 @@ In the remote pane, **F2** starts rename, **Alt+Enter** opens permissions and **
 - **Upload folder** opens the native folder picker. **Download folder** copies a remote folder. To mix files and folders, check the items and use **Download selected**. Review the destination and names before confirming. Folder copies include hidden files and empty subfolders.
 - **Transfers** shows progress per item and counts completed, failed and cancelled transfers separately. Cancel an item or the queue. Existing destinations are never merged or overwritten. Check for partial remote contents before retrying an interrupted upload. Automatic resume is unavailable.
 
-The limits per folder are 10,000 entries, 64 levels and 1 TiB in total. Links and special files stop that folder. Individual file downloads require a filesystem with hard links. See [folder limits and recovery](Migration.md#folder-transfers).
+The limits per folder are 10,000 entries, 64 levels and 1 TiB in total. Links and special files stop that folder. On macOS and Windows, individual downloads require hard links. On [Linux](Linux.md#desktop-integration), choose a filesystem with creation timestamps and atomic rename without replacement. See [folder limits and recovery](Migration.md#folder-transfers).
 
 If your shell reports its working directory via OSC 7, the terminal icon jumps there once. Enable **Follow terminal folder** to keep the listing in sync. Browsing to another folder turns following off.
 
@@ -81,9 +81,9 @@ Right-click a tab or press **Shift+F10** on its title to rename, duplicate, colo
 
 ## Keyboard shortcuts
 
-Open the keyboard icon or press **⌘⇧H** on macOS or **Ctrl+Shift+H** on Windows. Search by command or chord, such as `Cmd+Shift+J`. In the command palette, use ↑ and ↓ to select an action and Enter to run it.
+Open the keyboard icon or press **⌘⇧H** on macOS or **Ctrl+Shift+H** on Windows or Linux. Search by command or chord, such as `Cmd+Shift+J`. In the command palette, use ↑ and ↓ to select an action and Enter to run it.
 
-| Action | macOS | Windows |
+| Action | macOS | Windows and Linux |
 | --- | --- | --- |
 | Sessions and commands | ⌘K | Ctrl+K |
 | Quick connect | ⌘L | Ctrl+L |
@@ -108,7 +108,9 @@ Open the keyboard icon or press **⌘⇧H** on macOS or **Ctrl+Shift+H** on Wind
 | Toggle sidebar | ⌘B | Ctrl+B |
 | Reset terminal font size | ⌘0 | Ctrl+0 |
 
-When typing in a Windows shell, add **Shift** to unshifted Ctrl combinations except Ctrl+Tab. This preserves shell controls such as Ctrl+D. In remote desktops, the remote computer receives the keystrokes. Session menus support Shift+F10, arrow keys, Home, End and Escape. Shortcut matching uses the MIT-licensed [tinykeys](https://github.com/jamiebuilds/tinykeys) library.
+On Linux, **Ctrl+Shift+←** and **Ctrl+Shift+→** also switch tabs. In text fields they select words.
+
+When typing in a Windows or Linux shell, add **Shift** to unshifted Ctrl combinations except Ctrl+Tab. This preserves shell controls such as Ctrl+D. In remote desktops, the remote computer receives the keystrokes. Session menus support Shift+F10, arrow keys, Home, End and Escape. Shortcut matching uses the MIT-licensed [tinykeys](https://github.com/jamiebuilds/tinykeys) library.
 
 ![Searchable shortcut reference](images/shortcuts.png)
 

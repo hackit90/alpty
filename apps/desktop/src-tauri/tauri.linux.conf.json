@@ -1,0 +1,23 @@
+{
+  "bundle": {
+    "targets": ["deb", "rpm"],
+    "homepage": "https://github.com/hackit90/alpty",
+    "category": "Utility",
+    "shortDescription": "Terminal and SSH client with SFTP",
+    "longDescription": "Open local shells and SSH sessions side by side, transfer files over SFTP and run commands on selected terminals.",
+    "linux": {
+      "deb": {
+        "section": "net",
+        "priority": "optional",
+        "desktopTemplate": "linux/alpty.desktop",
+        "depends": ["libc6 (>= 2.39)", "libudev1", "libwayland-client0", "libdbus-1-3", "xdg-utils"],
+        "recommends": ["openssh-client", "iproute2", "iputils-ping", "xdg-desktop-portal"]
+      },
+      "rpm": {
+        "desktopTemplate": "linux/alpty.desktop",
+        "depends": ["libc.so.6(GLIBC_2.39)(64bit)", "systemd-libs", "libwayland-client", "dbus-libs", "xdg-utils"],
+        "recommends": ["openssh-clients", "iproute", "iputils", "xdg-desktop-portal"]
+      }
+    }
+  }
+}

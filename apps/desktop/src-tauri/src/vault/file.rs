@@ -57,7 +57,11 @@ fn open_regular(path: &Path, lock_file: bool) -> Result<File, VaultError> {
         #[cfg(target_os = "macos")]
         options.custom_flags(0x100 | 0x4); // O_NOFOLLOW | O_NONBLOCK
         #[cfg(target_os = "linux")]
-        options.custom_flags(0o400000 | 0o4000); // O_NOFOLLOW | O_NONBLOCK
+        {
+            use rustix::fs::OFlags;
+            // Linux assigns different flag bits on arm64 and x86_64.
+            options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+        }
     }
     #[cfg(windows)]
     {
@@ -115,6 +119,17 @@ pub(super) fn lock_vault(path: &Path) -> Result<File, VaultError> {
 mod tests {
     use super::*;
     use crate::vault::{tests::tmp_path, Vault};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn vault_uses_native_no_follow_and_nonblocking_flags() {
+        use rustix::fs::{fcntl_getfl, OFlags};
+        let path = tmp_path();
+        let file = open_regular(&path, true).unwrap();
+        let flags = fcntl_getfl(&file).unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(flags.contains(OFlags::NOFOLLOW | OFlags::NONBLOCK));
+    }
 
     #[test]
     fn reject_directories_and_oversize_files_before_parsing() {

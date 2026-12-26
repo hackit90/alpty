@@ -17,6 +17,36 @@ use tokio::time::timeout;
 
 use super::{session, AppState, CONNECT_TIMEOUT};
 
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+fn test_server(
+    dir: &std::path::Path,
+    args: &[&str],
+) -> Result<(
+    tokio::process::Child,
+    impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+)> {
+    use std::process::Stdio;
+    let executable = [
+        "/usr/libexec/sftp-server",
+        "/usr/lib/openssh/sftp-server",
+        "/usr/libexec/openssh/sftp-server",
+        "/usr/lib/ssh/sftp-server",
+        "/usr/lib/misc/sftp-server",
+    ]
+    .into_iter()
+    .find(|path| std::path::Path::new(path).is_file())
+    .expect("Install the OpenSSH SFTP server to run the SFTP tests");
+    let mut child = tokio::process::Command::new(executable)
+        .current_dir(dir)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let pipes = tokio::io::join(child.stdout.take().unwrap(), child.stdin.take().unwrap());
+    Ok((child, pipes))
+}
+
 #[derive(Serialize)]
 pub struct SftpEntry {
     name: String,

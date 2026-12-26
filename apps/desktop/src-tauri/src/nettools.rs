@@ -304,12 +304,50 @@ pub struct NetstatEntry {
 }
 
 pub async fn netstat_list() -> Result<Vec<NetstatEntry>, String> {
+    // Most Linux desktops install iproute2 instead of the old net-tools.
+    #[cfg(target_os = "linux")]
+    {
+        if which::which("ss").is_ok() {
+            let text = system_output("ss", &["-H", "-n", "-a", "-t"], 15).await?;
+            return Ok(parse_ss_output(&text));
+        }
+        if which::which("netstat").is_err() {
+            return Err(crate::ui_text(
+                "Install ss (iproute2) or netstat to list TCP connections.",
+                "Installiere ss (iproute2) oder netstat, um TCP-Verbindungen anzuzeigen.",
+            )
+            .into());
+        }
+    }
     #[cfg(any(target_os = "macos", windows))]
     let args = ["-an", "-p", "tcp"].as_slice();
     #[cfg(not(any(target_os = "macos", windows)))]
     let args = ["-ant"].as_slice();
     let text = system_output("netstat", args, 15).await?;
     Ok(parse_netstat_output(&text))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_ss_output(output: &str) -> Vec<NetstatEntry> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            // With a TCP-only query ss normally omits the Netid column.
+            let state = match fields.next()? {
+                "tcp" => fields.next()?,
+                state => state,
+            };
+            fields.next()?.parse::<u64>().ok()?; // Recv-Q
+            fields.next()?.parse::<u64>().ok()?; // Send-Q
+            Some(NetstatEntry {
+                proto: "tcp".into(),
+                local_addr: fields.next()?.to_owned(),
+                foreign_addr: fields.next()?.to_owned(),
+                state: Some(state.to_owned()),
+            })
+        })
+        .collect()
 }
 
 fn parse_netstat_output(output: &str) -> Vec<NetstatEntry> {
@@ -339,6 +377,22 @@ fn parse_netstat_output(output: &str) -> Vec<NetstatEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_ss_keeps_ipv6_endpoints_and_skips_incomplete_rows() {
+        let rows = parse_ss_output(
+            "State Recv-Q Send-Q Local Address:Port Peer Address:Port\n\
+             LISTEN 0 128 127.0.0.1:22 0.0.0.0:*\n\
+             tcp ESTAB 15 0 [::1]:3389 [::1]:30214\n\
+             TIME-WAIT 0 0 127.0.0.1:80\n",
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].state.as_deref(), Some("LISTEN"));
+        assert_eq!(rows[0].foreign_addr, "0.0.0.0:*");
+        assert_eq!(rows[1].local_addr, "[::1]:3389");
+        assert_eq!(rows[1].foreign_addr, "[::1]:30214");
+        assert_eq!(rows[1].state.as_deref(), Some("ESTAB"));
+    }
 
     // N1: parse_port_spec single port
     #[test]

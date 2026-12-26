@@ -1,7 +1,8 @@
-"""macOS native smoke test. Run after npm run build with asyncssh in a venv."""
+"""Native SSH and SFTP test on macOS or Linux. See docs/NativeSSH.md."""
 
 import asyncio
 import json
+import mmap
 import os
 import shutil
 import subprocess
@@ -25,6 +26,43 @@ READY = "printf 'READY%s\\n' 42"
 FINAL = "echo finished"
 DROP = "echo interrupt"
 USERS = [f"node{i}" for i in range(8)]
+
+
+def test_environment(root, home):
+    # Never inherit the user's home, keys, agent or login shell.
+    env = {
+        "HOME": str(home),
+        "TMPDIR": str(root) + "/",
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "SHELL": "/bin/sh",
+        "SSH_AUTH_SOCK": str(root / "auth"),
+    }
+    if sys.platform == "darwin":
+        env.update(CFFIXED_USER_HOME=str(home), LANG="en_US.UTF-8")
+    else:
+        # WebKitGTK uses XDG directories separately from HOME. Keep the
+        # test display and session bus, but no desktop settings.
+        wayland = os.environ.get("ALPTY_TEST_WAYLAND_SOCKET")
+        if wayland:
+            # XDG_RUNTIME_DIR is deliberately different inside the test.
+            if not Path(wayland).is_absolute() or not Path(wayland).is_socket():
+                raise ValueError("Expected an absolute path to a Wayland socket")
+            env["WAYLAND_DISPLAY"] = wayland
+        display_keys = () if wayland else ("DISPLAY", "XAUTHORITY")
+        for key in (*display_keys, "DBUS_SESSION_BUS_ADDRESS"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        for name in ("DATA_HOME", "CONFIG_HOME", "CACHE_HOME", "STATE_HOME", "RUNTIME_DIR"):
+            directory = home / name.lower()
+            directory.mkdir(mode=0o700)
+            env["XDG_" + name] = str(directory)
+        env.update(
+            LANG="C.UTF-8",
+            GDK_BACKEND="wayland" if wayland else "x11",
+            LIBGL_ALWAYS_SOFTWARE="1",
+            WEBKIT_DISABLE_DMABUF_RENDERER="1",
+        )
+    return env
 
 
 def stop(proc):
@@ -187,7 +225,7 @@ async def run(root, stack):
     origin = f"http://{HOST}:{server.server_port}"
     override = {"productName": "Alpine Ty SSH Test", "identifier": APP, "build": {"devUrl": origin}}
     tauri = DESKTOP / "src-tauri"
-    target = tauri / "target" / "native-ssh-test"
+    target = Path(os.environ.get("ALPTY_TEST_TARGET_DIR", tauri / "target" / "native-ssh-test")).resolve()
     await asyncio.to_thread(
         subprocess.run,
         ["cargo", "build", "--locked", "--bin", "alpty"],
@@ -197,20 +235,11 @@ async def run(root, stack):
     )
     binary = root / "ssh-test"
     shutil.copy2(target / "debug/alpty", binary)
-    if not all(value.encode() in binary.read_bytes() for value in (APP, origin)):
-        raise RuntimeError("Missing isolated app identifier")
-
-    # No user profiles, environment, keys, login shell or existing agent.
-    sock = str(root / "auth")
-    env = {
-        "HOME": str(home),
-        "CFFIXED_USER_HOME": str(home),
-        "TMPDIR": str(root) + "/",
-        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-        "SHELL": "/bin/sh",
-        "LANG": "en_US.UTF-8",
-        "SSH_AUTH_SOCK": sock,
-    }
+    with binary.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        if any(image.find(value.encode()) < 0 for value in (APP, origin)):
+            raise RuntimeError("Missing isolated app identifier or test origin")
+    env = test_environment(root, home)
+    sock = env["SSH_AUTH_SOCK"]
 
     def launch(*args):
         proc = subprocess.Popen(
@@ -254,12 +283,21 @@ async def run(root, stack):
     proc = launch(str(binary))
     try:
         while True:
-            step = await asyncio.wait_for(events.get(), 25)
+            try:
+                step = await asyncio.wait_for(events.get(), 45)
+            except TimeoutError:
+                if proc.poll() is not None:
+                    raise RuntimeError(f"Native app exited with code {proc.returncode}") from None
+                raise RuntimeError("Timed out waiting for the native WebView") from None
             if not all(c.isascii() and (c.isalnum() or c in " -") for c in step):
                 raise RuntimeError("Unexpected progress event")
             print(step, flush=True)
             if step.startswith("failed") or proc.poll() is not None:
                 raise RuntimeError("Native SSH scenario did not finish")
+            if step == "vault verified" and sys.platform == "linux":
+                vault = Path(env["XDG_DATA_HOME"]) / APP / "vault.json"
+                assert vault.is_file() and not vault.is_symlink()
+                assert vault.stat().st_mode & 0o777 == 0o600
             if step == "disconnect":
                 connections[USERS[0]].abort()
             if step == "rotate":
@@ -290,7 +328,9 @@ async def run(root, stack):
 
 
 if __name__ == "__main__":
-    if sys.platform != "darwin" or not __debug__:
-        sys.exit("Run with Python on macOS, assertions enabled")
+    if sys.platform not in ("darwin", "linux") or not __debug__:
+        sys.exit("Run with Python on macOS or Linux, assertions enabled")
+    if sys.platform == "linux" and not (os.environ.get("DISPLAY") or os.environ.get("ALPTY_TEST_WAYLAND_SOCKET")):
+        sys.exit("Start an isolated X11 or Wayland display as in docs/NativeSSH.md")
     with TemporaryDirectory(prefix="alpty-", dir="/tmp") as tmp, ExitStack() as stack:
         asyncio.run(run(Path(tmp), stack))

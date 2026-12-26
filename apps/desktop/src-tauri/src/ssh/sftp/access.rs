@@ -200,10 +200,10 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[tokio::test]
     async fn chmod_on_openssh_scopes_files_folders_and_reports_stale_targets() -> Result<()> {
-        use std::{os::unix::fs::PermissionsExt, process::Stdio};
+        use std::os::unix::fs::PermissionsExt;
         use tokio::fs;
         let dir = std::env::temp_dir().join(format!("alpty-mode-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(dir.join("folder")).await?;
@@ -212,12 +212,7 @@ mod tests {
             fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o640)).await?;
         }
         fs::symlink(dir.join("folder/nested"), dir.join("link")).await?;
-        let mut server = tokio::process::Command::new("/usr/libexec/sftp-server")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
-        let pipes = tokio::io::join(server.stdout.take().unwrap(), server.stdin.take().unwrap());
+        let (_server, pipes) = crate::ssh::sftp::test_server(&dir, &[])?;
         let sftp = SftpSession::new(pipes).await?;
         let current = sftp
             .symlink_metadata(dir.join("file").to_str().unwrap())

@@ -70,7 +70,22 @@ export function keyLabel(id: Command, inShell = false) {
   )
 }
 
-// All dispatch goes through one capture listener. In a shell on Windows the
+const linuxTabKeys = navigator.platform.toLowerCase().startsWith('linux')
+  ? ([
+      ['next', 'ArrowRight'],
+      ['previous', 'ArrowLeft'],
+    ] as const)
+  : []
+
+export function shortcutLabels(id: Command, inShell: boolean) {
+  const labels = [keyLabel(id, inShell)]
+  for (const [command, arrow] of linuxTabKeys) {
+    if (command === id) labels.push('Ctrl+Shift+' + (arrow === 'ArrowRight' ? '→' : '←'))
+  }
+  return labels
+}
+
+// All dispatch goes through one capture listener. In a shell on Windows and Linux the
 // unshifted Control chords belong to the PTY. RDP/VNC and X11 own their keys.
 export function listen(actions: Actions) {
   const bindings: KeybindingsMap = {}
@@ -109,6 +124,18 @@ export function listen(actions: Actions) {
           if (!e.repeat || b.repeat) run?.(id === 'tab' ? i + 1 : undefined)
         }
       }
+  }
+  // Keep word selection in Quick connect, terminal search and other editors.
+  for (const [id, arrow] of linuxTabKeys) {
+    bindings['Control+Shift+' + arrow] = (e) => {
+      const target = e.target instanceof Element ? e.target : null
+      if (target?.closest('input,textarea:not(.xterm-helper-textarea),select')) return
+      // With only one tab, keep this shortcut from becoming an escape sequence.
+      if (!actions[id] && !target?.closest('.xterm')) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) actions[id]?.()
+    }
   }
   return tinykeys(window, bindings, {
     capture: true,

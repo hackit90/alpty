@@ -405,7 +405,7 @@ async fn vault_login_respects_lock_and_uses_native_keys() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
 async fn test_only_openssh_agent_can_sign() -> Result<()> {
     use std::{os::unix::fs::DirBuilderExt, process::Stdio};

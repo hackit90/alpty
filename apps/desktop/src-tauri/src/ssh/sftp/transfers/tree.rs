@@ -17,6 +17,12 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tauri::ipc::Channel;
 use tokio::{fs, io::AsyncWriteExt, sync::oneshot, time::timeout};
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::publish;
+#[cfg(target_os = "linux")]
+pub(super) use linux::unlink;
 pub(super) mod staging;
 use staging::Staging;
 
@@ -198,17 +204,23 @@ pub(super) async fn local_dir(path: &Path) -> Result<PathBuf> {
 pub(super) async fn open_local(path: &Path) -> Result<fs::File> {
     let meta = fs::symlink_metadata(path).await?;
     ensure!(meta.is_file() && !is_link(&meta), FILES_ONLY);
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
     // Prevent a link swap between the metadata check and OPEN. Nonblocking
     // also keeps a substituted Unix FIFO from hanging the transfer.
-    #[cfg(target_os = "macos")]
-    options.custom_flags(0x20000000 | 0x00000004); // O_NOFOLLOW_ANY | O_NONBLOCK
     #[cfg(target_os = "linux")]
-    options.custom_flags(0o400000 | 0o4000);
-    #[cfg(windows)]
-    options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
-    let file = options.open(path).await?;
+    let file = {
+        use rustix::fs::OFlags;
+        linux::open(path, OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY).await?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let file = {
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "macos")]
+        options.custom_flags(0x20000000 | 0x00000004); // O_NOFOLLOW_ANY | O_NONBLOCK
+        #[cfg(windows)]
+        options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+        options.open(path).await?
+    };
     let actual = file.metadata().await?;
     ensure!(actual.is_file() && !is_link(&actual), FILES_ONLY);
     #[cfg(unix)]
@@ -579,9 +591,7 @@ impl Tree<'_> {
                 cancel.try_recv() == Err(oneshot::error::TryRecvError::Empty),
                 INCOMPLETE
             );
-            let from = stage.root.clone();
-            let to = self.local.to_owned();
-            tokio::task::spawn_blocking(move || publish(&from, &to)).await??;
+            publish_local(&stage.root, self.local).await?;
             Ok::<_, anyhow::Error>(bytes)
         }
         .await;
@@ -639,13 +649,7 @@ impl Tree<'_> {
             let mut source = self.sftp.open(&remote).await?;
             let actual = source.metadata().await?;
             ensure!(actual.is_regular() && actual.size == Some(size), changed());
-            let mut options = fs::OpenOptions::new();
-            options.create_new(true).write(true).read(report.verify);
-            #[cfg(unix)]
-            options.mode(0o600);
-            #[cfg(target_os = "macos")]
-            options.custom_flags(0x20000000); // O_NOFOLLOW_ANY
-            let mut output = options.open(&local).await?;
+            let mut output = create_local_file(&local, report.verify, true).await?;
             stage.register(&local, &output).await?;
             let copying = async {
                 let mut hash = report.verify.then(Sha256::new);
@@ -677,12 +681,54 @@ impl Tree<'_> {
     }
 }
 
+pub(super) async fn create_local_file(
+    path: &Path,
+    verify: bool,
+    _canonical: bool,
+) -> io::Result<fs::File> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::OFlags;
+        let access = if verify { OFlags::RDWR } else { OFlags::WRONLY };
+        linux::open(path, access | OFlags::CREATE | OFlags::EXCL).await
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true).read(verify);
+        #[cfg(unix)]
+        options.mode(0o600);
+        #[cfg(target_os = "macos")]
+        if _canonical {
+            options.custom_flags(0x20000000); // O_NOFOLLOW_ANY
+        }
+        options.open(path).await
+    }
+}
+
 async fn create_local_dir(path: &Path) -> Result<()> {
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
+    linux::mkdir(path).await?;
+    #[cfg(all(unix, not(target_os = "linux")))]
     fs::DirBuilder::new().mode(0o700).create(path).await?;
     #[cfg(not(unix))]
     fs::create_dir(path).await?;
     Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) async fn unlink(path: &Path, directory: bool) -> io::Result<()> {
+    if directory {
+        fs::remove_dir(path).await
+    } else {
+        fs::remove_file(path).await
+    }
+}
+
+pub(super) async fn publish_local(from: &Path, to: &Path) -> io::Result<()> {
+    let from = from.to_owned();
+    let to = to.to_owned();
+    tokio::task::spawn_blocking(move || publish(&from, &to)).await?
 }
 
 // std::fs::rename can silently replace an existing empty directory. Use
@@ -731,7 +777,7 @@ fn publish(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn publish(_from: &Path, _to: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }

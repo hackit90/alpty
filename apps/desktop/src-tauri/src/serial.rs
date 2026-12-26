@@ -141,6 +141,17 @@ impl SerialConfig {
     }
 }
 
+fn serial_open_error(error: serialport::Error) -> String {
+    #[cfg(target_os = "linux")]
+    if error.kind == serialport::ErrorKind::Io(ErrorKind::PermissionDenied) {
+        return crate::ui_text(
+            "Access denied. Check your account's permissions for this serial device (often the dialout or uucp group).",
+            "Zugriff verweigert. Prüfe die Berechtigungen für den seriellen Anschluss (oft die Gruppe dialout oder uucp).",
+        ).into();
+    }
+    format!("Anschluss nicht verfügbar: {error}")
+}
+
 #[tauri::command]
 pub async fn serial_open(
     state: State<'_, AppState>,
@@ -159,10 +170,7 @@ pub async fn serial_open(
             );
         }
         let eol = config.eol;
-        let port = config
-            .builder()?
-            .open()
-            .map_err(|e| format!("Anschluss nicht verfügbar: {e}"))?;
+        let port = config.builder()?.open().map_err(serial_open_error)?;
         register(port, &devices, on_event, eol)
     })
     .await
@@ -318,6 +326,18 @@ mod tests {
             let config: SerialConfig = serde_json::from_str(invalid).unwrap();
             assert!(config.builder().is_err());
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn access_errors_explain_linux_serial_permissions_only_when_relevant() {
+        let permission = serialport::Error::new(
+            serialport::ErrorKind::Io(ErrorKind::PermissionDenied),
+            "denied",
+        );
+        assert!(serial_open_error(permission).contains("dialout"));
+        let missing = serialport::Error::new(serialport::ErrorKind::NoDevice, "missing");
+        assert!(!serial_open_error(missing).contains("dialout"));
     }
 
     #[cfg(unix)]

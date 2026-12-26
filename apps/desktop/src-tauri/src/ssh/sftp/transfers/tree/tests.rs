@@ -31,14 +31,14 @@ fn folder_plan_rejects_paths_devices_and_excessive_growth() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-mod mac {
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod openssh {
     use super::*;
-    use std::{os::unix::fs::symlink, process::Stdio};
+    use std::os::unix::fs::symlink;
     use tauri::ipc::InvokeResponseBody;
     use tokio::{
         io::{AsyncRead, AsyncWrite},
-        process::{Child, Command},
+        process::Child,
     };
     use uuid::Uuid;
 
@@ -50,14 +50,7 @@ mod mac {
             Ok(Self(fs::canonicalize(dir).await?))
         }
         fn server(&self) -> Result<(Child, impl AsyncRead + AsyncWrite + Unpin + Send + 'static)> {
-            let mut child = Command::new("/usr/libexec/sftp-server")
-                .current_dir(&self.0)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()?;
-            let pipes = tokio::io::join(child.stdout.take().unwrap(), child.stdin.take().unwrap());
-            Ok((child, pipes))
+            crate::ssh::sftp::test_server(&self.0, &[])
         }
     }
     impl Drop for Fixture {
@@ -72,6 +65,39 @@ mod mac {
             channel,
             last: None,
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn linux_rejects_links_in_any_component_and_special_files() -> Result<()> {
+        use rustix::fs::{mkfifoat, Mode, CWD};
+        use std::os::unix::fs::PermissionsExt;
+        let f = Fixture::new().await?;
+        let real = f.0.join("original");
+        let alias = f.0.join("alias");
+        create_local_dir(&real).await?;
+        symlink(&real, &alias)?;
+        let source = real.join("source");
+        let file = create_local_file(&source, false, true).await?;
+        assert_eq!(file.metadata().await?.permissions().mode() & 0o077, 0);
+        assert_eq!(fs::metadata(&real).await?.permissions().mode() & 0o077, 0);
+        symlink(&source, real.join("link"))?;
+        assert!(staging::identify(&real.join("link")).await.is_err());
+        assert!(staging::identify(&alias.join("source")).await.is_err());
+        assert!(open_local(&alias.join("source")).await.is_err());
+        assert!(create_local_file(&alias.join("extra"), false, true)
+            .await
+            .is_err());
+        assert!(create_local_dir(&alias.join("extra-dir")).await.is_err());
+        assert!(publish(&alias.join("source"), &alias.join("published")).is_err());
+        assert!(unlink(&alias.join("source"), false).await.is_err());
+        assert!(source.exists());
+        assert_eq!(std::fs::read_dir(&real)?.count(), 2);
+        let fifo = real.join("fifo");
+        mkfifoat(CWD, &fifo, Mode::RUSR | Mode::WUSR)?;
+        assert!(staging::identify(&fifo).await.is_err());
+        assert!(open_local(&fifo).await.is_err());
+        Ok(())
     }
 
     #[tokio::test]
@@ -395,8 +421,7 @@ mod mac {
     }
 
     #[tokio::test]
-    async fn exclusive_creates_refuse_case_and_normalization_collisions_on_insensitive_volumes(
-    ) -> Result<()> {
+    async fn exclusive_creates_preserve_distinct_names_and_refuse_collisions() -> Result<()> {
         let f = Fixture::new().await?;
         let source = f.0.join("source");
         create_local_dir(&source).await?;
@@ -406,8 +431,9 @@ mod mac {
         let events = Channel::new(|_| Ok(()));
         for (first, second) in [("A", "a"), ("é", "e\u{301}")] {
             fs::write(source.join(first), "same").await?;
-            if !source.join(second).exists() {
-                continue;
+            let collision = source.join(second).exists();
+            if !collision {
+                fs::write(source.join(second), "more").await?;
             }
             let mut plan = Plan::default();
             plan.push("", first, Some(4))?;
@@ -419,11 +445,16 @@ mod mac {
                 sftp: &sftp,
                 plan: &plan,
             };
-            assert!(copy
-                .download(&mut reporter(&events), &mut cancel)
-                .await
-                .is_err());
-            assert!(!dest.exists());
+            let result = copy.download(&mut reporter(&events), &mut cancel).await;
+            if collision {
+                assert!(result.is_err());
+                assert!(!dest.exists());
+            } else {
+                assert_eq!(result?, 8);
+                assert_eq!(fs::read(dest.join(first)).await?, b"same");
+                assert_eq!(fs::read(dest.join(second)).await?, b"more");
+                fs::remove_dir_all(&dest).await?;
+            }
             assert_eq!(std::fs::read_dir(&f.0)?.count(), 1);
         }
         Ok(())

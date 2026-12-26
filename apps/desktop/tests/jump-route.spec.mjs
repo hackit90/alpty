@@ -75,6 +75,24 @@ async function setup(page, protocol = 'ssh') {
   await hop(page, 2).getByLabel('Jump Host', { exact: true }).fill('inner.example')
   return form
 }
+test('a new hop does not reclaim focus after the user moves to its username', async ({ page }) => {
+  const form = await setup(page)
+  const focused = await form.getByText('Add jump host').evaluate(async (button) => {
+    button.click()
+    await Promise.resolve()
+    const row = document.querySelectorAll('.gateway')[2]
+    const onHost = document.activeElement === row.querySelector('.jump-host')
+    const username = row.querySelector('input:not([type]):not(.jump-host)')
+    username.focus()
+    username.select()
+    await new Promise(requestAnimationFrame)
+    return onHost && document.activeElement === username
+  })
+  expect(focused).toBe(true)
+  await page.keyboard.type('bob')
+  await expect(hop(page, 3).getByLabel('Jump username')).toHaveValue('bob')
+  await expect(hop(page, 3).getByLabel('Jump Host', { exact: true })).toHaveValue('')
+})
 test('reordering moves each password with its host and confirms fingerprints in route order', async ({
   page,
 }) => {

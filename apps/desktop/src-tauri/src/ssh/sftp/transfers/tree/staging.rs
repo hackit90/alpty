@@ -10,7 +10,7 @@ use anyhow::{ensure, Result};
 use tokio::fs;
 use uuid::Uuid;
 
-use super::{changed, create_local_dir, is_link, local_dir, publish};
+use super::{changed, create_local_dir, is_link, local_dir, publish_local, unlink};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Identity {
@@ -21,7 +21,10 @@ pub(crate) struct Identity {
 
 pub(crate) async fn identity(file: &fs::File) -> Result<Identity> {
     let meta = file.metadata().await?;
-    ensure!(!is_link(&meta), changed());
+    ensure!(
+        !is_link(&meta) && (meta.is_file() || meta.is_dir()),
+        changed()
+    );
     #[cfg(unix)]
     let (volume, id) = {
         use std::os::unix::fs::MetadataExt;
@@ -70,13 +73,20 @@ fn windows_id(file: &fs::File) -> std::io::Result<(u64, u64)> {
 }
 
 pub(crate) async fn identify(path: &Path) -> Result<Identity> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(target_os = "macos")]
-    options.custom_flags(0x20000000 | 4); // O_NOFOLLOW_ANY | O_NONBLOCK
-    #[cfg(windows)]
-    options.custom_flags(0x02000000 | 0x00200000); // directory and reparse point handles
-    identity(&options.open(path).await?).await
+    // O_PATH permits metadata checks without opening devices or blocking on a FIFO.
+    #[cfg(target_os = "linux")]
+    let file = super::linux::open(path, rustix::fs::OFlags::PATH).await?;
+    #[cfg(not(target_os = "linux"))]
+    let file = {
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "macos")]
+        options.custom_flags(0x20000000 | 4); // O_NOFOLLOW_ANY | O_NONBLOCK
+        #[cfg(windows)]
+        options.custom_flags(0x02000000 | 0x00200000); // directory and reparse point handles
+        options.open(path).await?
+    };
+    identity(&file).await
 }
 
 pub(super) struct Staging {
@@ -134,23 +144,18 @@ impl Staging {
             // a fresh private name and check the handle identity again before
             // unlink. Restore an unexpected object without replacing anything.
             let temp = path.with_file_name(format!(".alpty-{}.part", Uuid::new_v4()));
-            let old = path.clone();
-            let new = temp.clone();
-            tokio::task::spawn_blocking(move || publish(&old, &new)).await??;
+            publish_local(path, &temp).await?;
             if !identify(&temp)
                 .await
                 .is_ok_and(|id| self.owned.get(path) == Some(&id))
             {
-                let _ = publish(&temp, path);
+                let _ = publish_local(&temp, path).await;
                 anyhow::bail!(changed());
             }
-            if fs::symlink_metadata(&temp).await?.is_dir() {
-                if let Err(error) = fs::remove_dir(&temp).await {
-                    let _ = publish(&temp, path);
-                    return Err(error.into());
-                }
-            } else {
-                fs::remove_file(&temp).await?;
+            let directory = fs::symlink_metadata(&temp).await?.is_dir();
+            if let Err(error) = unlink(&temp, directory).await {
+                let _ = publish_local(&temp, path).await;
+                return Err(error.into());
             }
         }
         Ok(())

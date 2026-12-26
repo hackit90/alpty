@@ -722,8 +722,16 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     if (visible) fit.current?.fit()
   }, [prefs.font, prefs.fontSize, prefs.lineHeight, prefs.scrollback, prefs.cursor, visible])
   useEffect(() => {
-    if (active) focusPane()
-  }, [active, finding, tab.state, attempt, hostKey, challenge, files])
+    if (!active || !visible) return
+    focusPane()
+    if (tab.state !== 'connected') return
+    // Closing the login dialog or hiding files in a narrow split can drop
+    // focus during layout. Never take it back from a control the user chose.
+    const frame = requestAnimationFrame(() => {
+      if (current.current.visible && document.activeElement === document.body) focusPane()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [active, visible, finding, tab.state, attempt, hostKey, challenge, files])
   const find = (text: string, back = false) => {
     setQuery(text)
     if (!text) {

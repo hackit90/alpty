@@ -407,15 +407,12 @@ mod tests {
         fs::remove_dir_all(root).await?;
         Ok(())
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[tokio::test]
     async fn reviewed_jobs_use_the_picked_folder_and_refuse_replacements() -> Result<()> {
         use super::super::{Job, Progress};
         use russh_sftp::client::SftpSession;
-        use std::{
-            process::Stdio,
-            sync::atomic::{AtomicBool, Ordering},
-        };
+        use std::sync::atomic::{AtomicBool, Ordering};
         use tauri::ipc::Channel;
         use tokio::sync::{mpsc, oneshot};
         let path = std::env::temp_dir().join(format!("alpty-review-{}", Uuid::new_v4()));
@@ -426,13 +423,7 @@ mod tests {
         fs::create_dir(&remote).await?;
         fs::write(local.join("one"), b"first").await?;
         fs::write(local.join("two"), b"second").await?;
-        let mut server = tokio::process::Command::new("/usr/libexec/sftp-server")
-            .current_dir(&remote)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
-        let pipes = tokio::io::join(server.stdout.take().unwrap(), server.stdin.take().unwrap());
+        let (_server, pipes) = crate::ssh::sftp::test_server(&remote, &[])?;
         let sftp = SftpSession::new(pipes).await?;
         let current = Directory::open(local.clone()).await?;
         let (view, _) = View::list(vec![], Arc::new(current)).await?;

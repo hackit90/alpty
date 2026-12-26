@@ -55,6 +55,10 @@ The [code signing policy](CodeSigning.md) covers the publisher, approvals and da
 
 If a request times out, check its state in SignPath and the existing GitHub assets before starting another run. The workflow refuses to overwrite an existing Windows download.
 
+## Linux preview
+
+[Build, install and test the DEB and RPM packages](Linux.md) on a Linux desktop. The package name is `alpine-ty` and the executable is `alpty`. The Linux workflow keeps the packages on the test runner.
+
 ## Header logo archive
 
 Run `bash scripts/package-logos.sh` on macOS to export the five marks from `apps/desktop/ui/public/marks`. The archive `release/Alpine-Ty-0.8.1-logos.zip` contains each original SVG, a 1024 px PNG, ICNS and ICO files, and the preview sheet. Attach it with its SHA-256 file to the release.

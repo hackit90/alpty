@@ -16,15 +16,27 @@ from urllib.request import urlopen
 APP = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "src-tauri"
 OUTPUT = APP / "THIRD-PARTY-RUST.txt"
 TARGETS = (
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",
     "x86_64-pc-windows-msvc",
     "x86_64-pc-windows-gnu",
 )
 NOTICE = re.compile(r"(?:licen[cs]es?|copying|copyright|notices?|unlicense)(?:[._-].*)?", re.I)
-EXTENSIONS = {"", ".md", ".txt", ".spdx", ".mit", ".0", ".1", ".2", ".bsd-3-clause", ".info-zip", ".gpl", ".lgpl"}
+EXTENSIONS = {
+    "", ".md", ".txt", ".spdx", ".mit", ".0", ".1", ".2", ".bsd-3-clause",
+    ".info-zip", ".gpl", ".lgpl", ".0_with_llvm-exception",
+}
+# The two 0.10.0 manifests omit the repository. Their .cargo_vcs_info.json
+# files identify the same commit, with libappindicator-sys in its sys/ folder.
+INDICATOR_SOURCE = "https://github.com/tauri-apps/libappindicator-rs/tree/d9cfa26a20f9f1f91869d0253acd7d5adeda9999"
 # The same workspace licenses are missing from several crates with identical terms.
 UPSTREAM = {
+    "https://github.com/OpenByteDev/dlopen2": (
+        "cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE",
+        "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2",
+    ),
     "https://github.com/kobzol/rust-delegate": (
         "b129d4cbf4cc499eff7743365dcb0fe5d8d2e820/LICENSE-MIT",
         "be7ee8aa49dc586023669a0c600a0536fce6a9f61264a53a67cdd842564ed899",
@@ -87,12 +99,18 @@ def main():
     for (name, version), (info, targets) in data.items():
         crate = Path(info["manifest_path"]).parent
         repo = info["repository"]
+        if name in ("libappindicator", "libappindicator-sys") and version == "0.10.0":
+            repo = INDICATOR_SOURCE
         if not info["license"] or not re.fullmatch(r"https?://[^@\s?#]+", repo or ""):
             raise ValueError(f"Review license and upstream metadata for {name}")
         files = sorted(p for p in crate.rglob("*") if p.is_file() and p.suffix != ".rs" and NOTICE.fullmatch(p.name))
         notices = [read_notice(p) for p in files]
         if not notices:
-            if name in fallback:
+            if name == "libappindicator-sys" and repo == INDICATOR_SOURCE:
+                # The workspace root crate contains both license alternatives.
+                parent = Path(data["libappindicator", version][0]["manifest_path"]).parent
+                notices.extend(read_notice(parent / f"LICENSE-{kind}") for kind in ("APACHE", "MIT"))
+            elif name in fallback:
                 notices.append(fallback[name])
             elif info["license"] == "Apache-2.0":
                 notices.append(apache)

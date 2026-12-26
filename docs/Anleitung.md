@@ -1,6 +1,6 @@
 # Alpine Ty im Alltag
 
-[Alpine Ty 0.8.1 installieren](../README.md#install) · [Erste Schritte](#erste-schritte) · [Tastenkürzel](#tastenkürzel)
+[Alpine Ty 0.8.1 installieren](../README.md#install) · [Linux-Vorschau](Linux.md) · [Erste Schritte](#erste-schritte) · [Tastenkürzel](#tastenkürzel)
 
 ## Neu in 0.8.1
 
@@ -20,9 +20,9 @@ Ab Version 0.4.0 heißt die App **Alpine Ty**. Die vorhandenen Sitzungen, Einste
 
 ## Tastenkürzel
 
-Mit **⌘⇧H** auf dem Mac oder **Strg+Umschalt+H** auf Windows öffnest du die durchsuchbare Tastaturhilfe. Suche nach der Aktion oder einer Tastenkombination wie `Cmd+Shift+J`. **⌘K** öffnet die Befehlspalette. Wähle mit den Pfeiltasten eine Sitzung oder Aktion und bestätige mit der Eingabetaste.
+Mit **⌘⇧H** auf dem Mac oder **Strg+Umschalt+H** unter Windows und Linux öffnest du die durchsuchbare Tastaturhilfe. Suche nach der Aktion oder einer Tastenkombination wie `Cmd+Shift+J`. **⌘K** öffnet die Befehlspalette. Wähle mit den Pfeiltasten eine Sitzung oder Aktion und bestätige mit der Eingabetaste.
 
-| Aktion | Mac | Windows |
+| Aktion | Mac | Windows und Linux |
 | --- | --- | --- |
 | Neue SSH-Sitzung | ⌘⇧J | Strg+Umschalt+J |
 | Nächster oder vorheriger Tab | ⌃Tab / ⌃⇧Tab | Strg+Tab / Strg+Umschalt+Tab |
@@ -38,12 +38,14 @@ Mit **⌘⇧H** auf dem Mac oder **Strg+Umschalt+H** auf Windows öffnest du die
 | Mehrere Terminals für eine Eingabe auswählen | ⌘⇧M | Strg+Umschalt+M |
 | Tresor sperren | ⌘⇧X | Strg+Umschalt+X |
 
-Im Windows-Terminal ergänzt du bei einfachen Strg-Kürzeln die Umschalttaste. Strg+Tab wechselt weiterhin die Tabs. Dadurch bleiben Befehle wie Strg+D in der Shell verfügbar. In Remote-Desktops gehen die Eingaben an den entfernten Rechner. Über Umschalt+F10 öffnest du das Menü einer Sitzung. Pfeiltasten wechseln die Auswahl und Esc schließt das Menü.
+Unter Linux wechselst du auch mit **Strg+Umschalt+←** und **Strg+Umschalt+→** zwischen den Tabs. In Eingabefeldern markieren diese Kürzel Wörter.
+
+Im Terminal unter Windows und Linux ergänzt du bei einfachen Strg-Kürzeln die Umschalttaste. Strg+Tab wechselt weiterhin die Tabs. Dadurch bleiben Befehle wie Strg+D in der Shell verfügbar. In Remote-Desktops gehen die Eingaben an den entfernten Rechner. Über Umschalt+F10 öffnest du das Menü einer Sitzung. Pfeiltasten wechseln die Auswahl und Esc schließt das Menü.
 
 ## Erste Schritte
 
 - Mit **⌘T** öffnest du die lokale Login-Shell im Home-Verzeichnis. **⌘D** teilt die Ansicht und startet ein weiteres Terminal. Über das Spaltensymbol kannst du auch bereits geöffnete Tabs in einem Raster anordnen. Doppelklick auf den Tab benennt ihn um.
-- Mit **⌘L** springst du ins Adressfeld der **Schnellverbindung**. Unter Windows verwendest du außerhalb des Terminals **Strg+L**. Wähle SSH, gib etwa `alice@server.example.org:2222` oder `alice@[2001:db8::1]` ein und drücke die Eingabetaste. Bei einem neuen SSH-Ziel prüfst du den angezeigten Fingerabdruck gegen einen unabhängig bezogenen Wert. Geänderte Hostschlüssel blockieren die Verbindung.
+- Mit **⌘L** springst du ins Adressfeld der **Schnellverbindung**. Unter Windows und Linux verwendest du außerhalb des Terminals **Strg+L**. Wähle SSH, gib etwa `alice@server.example.org:2222` oder `alice@[2001:db8::1]` ein und drücke die Eingabetaste. Bei einem neuen SSH-Ziel prüfst du den angezeigten Fingerabdruck gegen einen unabhängig bezogenen Wert. Geänderte Hostschlüssel blockieren die Verbindung.
 - Die **Übersicht** zeigt bis zu acht Einträge. Klicke zum Sortieren auf **Name**, **Protokoll** oder **Ordner**. Mit **Alle anzeigen** öffnest du die vollständige Liste.
 - Mit **⌘N** legst du Profile an. Ordner wie `Produktion/Zürich` bilden eine Hierarchie. Die Suche **⌘K** findet Namen, Zieladressen, Ordner, Tags und Befehle. Sterne fügen Profile zum Schnellzugriff hinzu.
 - **Importieren** liest MobaXterm-Lesezeichen aus .mxtsessions, .moba und .ini, PuTTY-Sitzungen aus .reg sowie einfache, explizite Host-Einträge aus einer OpenSSH-Konfiguration. Wähle die gewünschten Profile in der Vorschau. Die Vorschau zeigt erkannte MobaXterm-Optionen, die Alpine Ty auslässt. Dazu zählen Gateways, Proxys, TLS-Tunnel, Startbefehle und Schlüsselpfade. Einträge mit Warnung musst du einzeln auswählen. Nicht unterstützte Protokolle sind gesperrt. Kennwörter, automatisierte Anmeldeskripte und externe Include-Dateien werden nicht übernommen.
@@ -77,7 +79,7 @@ Klicke im SSH-Tab auf das Ordnersymbol **SFTP-Dateien** oder starte eine eigene 
 3. Beim Klick auf einen Dateinamen öffnet sich die Auswahl des lokalen Zielordners. Für eine gemischte Auswahl markierst du Dateien und Ordner und klickst auf **Auswahl herunterladen**. Prüfe die angezeigten Namen und den Zielort. Ein Ordner enthält auch versteckte Dateien und leere Unterordner.
 4. Unter **Übertragungen** kannst du den Fortschritt verfolgen und einzelne Einträge oder die ganze Warteschlange abbrechen. Ein vorhandener Zielordner bleibt unverändert. Alpine Ty führt Ordner nicht zusammen.
 
-Pro Ordner gelten maximal 10 000 Einträge, 64 Ebenen, 4096 UTF-8-Bytes pro relativem Pfad und 1 TiB. Links, Sonderdateien oder ungültige Namen stoppen den betroffenen Ordner. Rechte, Zeitstempel und Zugriffslisten werden nicht übernommen. Für einzelne Dateidownloads muss das lokale Dateisystem Hardlinks unterstützen.
+Pro Ordner gelten maximal 10 000 Einträge, 64 Ebenen, 4096 UTF-8-Bytes pro relativem Pfad und 1 TiB. Links, Sonderdateien oder ungültige Namen stoppen den betroffenen Ordner. Rechte, Zeitstempel und Zugriffslisten werden nicht übernommen. Unter macOS und Windows erfordern einzelne Downloads Hardlinks. Unter [Linux](Linux.md#desktop-integration) muss das Dateisystem Erstellungszeiten und atomisches Umbenennen ohne Überschreiben unterstützen.
 
 Ein abgebrochener Upload kann auf dem Server bereits Dateien und einen unvollständigen Ordner hinterlassen. Bei einem Download kann zum Schutz fremder Änderungen ein temporärer Ordner `.alpty-….part` zurückbleiben. Prüfe beide Seiten und wähle für einen neuen Versuch ein freies Ziel. Es gibt keine automatische Fortsetzung.
 
@@ -228,7 +230,7 @@ Die Ansicht zeigt bis zu 250 Pfade und 20 Commits. Neue Verzeichnisse erscheinen
 
 ## Daten und Datenschutz
 
-Alpine Ty speichert den Tresor, Sitzungen, Snippets, Makros und bekannte SSH-Hosts im Datenordner mit der Kennung `io.github.hackit90.alpty`. Auf macOS liegt er unter `~/Library/Application Support/io.github.hackit90.alpty/`, auf Windows unter `%APPDATA%\io.github.hackit90.alpty\`. Favoriten, Einstellungen und der abschaltbare Verlauf befinden sich im lokalen WebView-Speicher.
+Alpine Ty speichert den Tresor, Sitzungen, Snippets, Makros und bekannte SSH-Hosts im Datenordner mit der Kennung `io.github.hackit90.alpty`. Auf macOS liegt er unter `~/Library/Application Support/io.github.hackit90.alpty/`, auf Windows unter `%APPDATA%\io.github.hackit90.alpty\`. Unter Linux ist der Standardordner `~/.local/share/io.github.hackit90.alpty/`. Favoriten, Einstellungen und der abschaltbare Verlauf befinden sich im lokalen WebView-Speicher.
 
 Der Tresor verwendet Argon2id und AES-256-GCM. Ohne das Master-Passwort gibt es keine Wiederherstellung. Die anderen Dateien sind nicht verschlüsselt. Lege keine Passwörter in Snippets oder Makros ab. Die automatische Sperre ist konfigurierbar.
 
