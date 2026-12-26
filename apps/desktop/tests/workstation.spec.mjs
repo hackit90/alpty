@@ -40,7 +40,7 @@ test.beforeEach(async ({ page, seedGerman }) => {
               home: '/Users/alice',
             }
           case 'app_version':
-            return '0.8.0'
+            return '0.8.1'
           case 'serial_open':
             return 'port-1'
           case 'snippet_list':
@@ -612,7 +612,7 @@ test.describe('Alpine Ty keyboard workflows', () => {
     await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Win32' }))
     await page.reload()
     // The load event can precede React's mount effects (including keyboard bindings).
-    await expect(page.locator('footer')).toContainText('v0.8.0')
+    await expect(page.locator('footer')).toContainText('v0.8.1')
     await page.keyboard.press('Control+t')
     const shell = page.locator('.xterm-helper-textarea')
     await expect(shell).toBeFocused()
@@ -944,7 +944,7 @@ test('Snippet parameters use the reviewed text once without persistence', async 
     ),
   )
   await page.reload()
-  await expect(page.locator('footer')).toContainText('v0.8.0')
+  await expect(page.locator('footer')).toContainText('v0.8.1')
   await page.keyboard.press('Meta+t')
   await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
   await page.keyboard.press('Meta+Shift+o')
@@ -969,7 +969,7 @@ test.describe('Reviewed broadcast', () => {
   test.use({ seedGerman: false, viewport: { width: 900, height: 610 } })
   test.beforeEach(async ({ page }) => {
     // The first render precedes the effect that installs keyboard shortcuts.
-    await expect(page.locator('footer')).toContainText('v0.8.0')
+    await expect(page.locator('footer')).toContainText('v0.8.1')
   })
   const writes = (page) =>
     page.evaluate(() =>
