@@ -37,7 +37,7 @@ test.beforeEach(async ({ page }) => {
           case 'vault_change_password':
             window.attempts++
             if (args.currentPassword !== 'example-current') throw 'Das aktuelle Master-Passwort stimmt nicht.'
-            if (args.newPassword !== 'example-next') throw 'Master-Passwort fehlt.'
+            if (args.newPassword !== 'example-next-valid') throw 'Master-Passwort fehlt.'
             return
           case 'plugin:event|listen':
             return 1
@@ -62,18 +62,18 @@ test('master password form validates locally, clears rejected input, and keeps t
   const confirm = dialog.getByLabel('Confirm new master password')
   await expect(current).toBeFocused()
   await current.fill('wrong')
-  await next.fill('example-next')
+  await next.fill('example-next-valid')
   await confirm.fill('mismatch')
   await confirm.press('Enter')
   await expect(dialog.getByText('Passwords do not match.')).toBeVisible()
   expect(await page.evaluate(() => window.attempts)).toBe(0)
-  await confirm.fill('example-next')
+  await confirm.fill('example-next-valid')
   await confirm.press('Enter')
   await expect(dialog.getByText('The current master password is incorrect.')).toBeVisible()
   for (const field of [current, next, confirm]) await expect(field).toHaveValue('')
   await current.fill('example-current')
-  await next.fill('example-next')
-  await confirm.fill('example-next')
+  await next.fill('example-next-valid')
+  await confirm.fill('example-next-valid')
   await confirm.press('Enter')
   await expect(dialog).toHaveCount(0)
   await expect(page.getByText('Master password changed.')).toBeVisible()

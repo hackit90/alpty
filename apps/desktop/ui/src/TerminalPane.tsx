@@ -47,6 +47,7 @@ export type PaneHandle = {
   toggleFiles: () => void
   find: () => void
   focus: () => void
+  hasBackend: (backend: string) => boolean
   write: (data: string, request: ReviewedInput) => Promise<void>
 }
 type ReviewedInput = {
@@ -170,6 +171,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
   }
   const trust = useRef<(yes: boolean) => void>()
   const recording = useRef<Recording>()
+  const liveBackend = useRef<string>()
   const [recordingState, setRecordingState] = useState<'off' | 'record' | 'saving' | 'pending'>('off')
   const [breakId, confirmBreak] = useState<string>()
   const [recordPrompt, promptRecord] = useState(false)
@@ -258,6 +260,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       })
     },
     focus: focusPane,
+    hasBackend: (backend) => liveBackend.current === backend,
     write: (text, request) => write.current(text, request),
   }))
 
@@ -357,6 +360,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
     function end(message: string | (() => string), transport = false, reason?: SshEvent, code?: number) {
       if (disposed || ended) return
       ended = true
+      liveBackend.current = undefined
       log(reason ?? (transport ? 'lost' : id ? 'io' : 'failed'), code)
       abortLogin.current = undefined
       setReview(undefined)
@@ -649,6 +653,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
         stable = setTimeout(() => {
           retries.current = 0
         }, 60000)
+      liveBackend.current = id
       current.current.update(id)
       if (ssh) {
         abortLogin.current = undefined
@@ -682,6 +687,7 @@ const TerminalPane = forwardRef<PaneHandle, Props>((props, ref) => {
       })
     return () => {
       disposed = true
+      liveBackend.current = undefined
       abortLogin.current = undefined
       if (loginTicket) void cancelLogin(loginTicket)
       clearTimeout(stable)

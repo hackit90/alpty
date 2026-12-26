@@ -5,6 +5,7 @@ import { type Step, type Macro, validation, maxSteps } from './macroFormat'
 import { t } from './i18n'
 import { Notice } from './common'
 import { macroRun, type Progress, type Phase, type Write } from './macroRun'
+import { guardLineTransfer } from './PasteReview'
 import { targetsReady, type Target } from './targets'
 import type { Connection } from './api'
 import './MacroDock.css'
@@ -20,6 +21,11 @@ const stopped = () =>
   t(
     'Macro stopped. Check the terminal before continuing.',
     'Makro gestoppt. Prüfe das Terminal, bevor du fortfährst.',
+  )
+const unconfirmed = () =>
+  t(
+    'Delivery of the last command is uncertain. Check the terminal before resending.',
+    'Der Versand des letzten Befehls ist unklar. Prüfe das Terminal, bevor du ihn erneut sendest.',
   )
 
 export default function MacroDock(props: Props) {
@@ -175,6 +181,12 @@ function Playback({ play, valid, write, close, op }: Props & { play: NonNullable
     }
     const outside = (e: Event) => {
       if (!(e.target instanceof Element) || e.target.closest('.macro-dock')) return
+      if (e.type === 'paste') {
+        e.preventDefault()
+        e.stopPropagation()
+        stop()
+        return
+      }
       // The start dialog disappears after the first click. Its second click
       // may land on a pane. Only mouse events carry the system click count.
       if (e instanceof PointerEvent && e.type === 'pointerdown' && e.pointerType === 'mouse') return
@@ -280,8 +292,9 @@ function Recorder({ op, valid, write, close, focus }: Props) {
   const [steps, setSteps] = useState<Step[]>([])
   const [text, setText] = useState('')
   const [paused, pause] = useState(false)
-  const [saving, review] = useState<Macro>()
+  const [saving, review] = useState<{ item: Macro; notice?: string }>()
   const [error, showError] = useState('')
+  const [blockedInput, blockInput] = useState(false)
   const [busy, setBusy] = useState(false)
   const sending = useRef(false)
   const start = useRef<number>()
@@ -289,12 +302,13 @@ function Recorder({ op, valid, write, close, focus }: Props) {
   const controller = useRef(new AbortController())
   const finish = () => {
     if (saving) return
+    const notice = sending.current ? unconfirmed() : undefined
     controller.current.abort()
     if (!steps.length) {
-      close()
+      close(notice)
       return
     }
-    review({ ...emptyMacro(), steps })
+    review({ item: { ...emptyMacro(), steps }, notice })
   }
   useLayoutEffect(() => {
     if (!valid && !saving) finish()
@@ -304,7 +318,7 @@ function Recorder({ op, valid, write, close, focus }: Props) {
     if (!paused && !saving && !busy && valid) field.current?.focus()
   }, [paused, saving, busy, valid])
   async function send() {
-    if (!valid || paused || sending.current || controller.current.signal.aborted) return
+    if (!valid || paused || blockedInput || sending.current || controller.current.signal.aborted) return
     const time = performance.now()
     const delayMs = start.current === undefined ? 0 : Math.min(60000, Math.round(time - start.current))
     const next = [...steps, { text, enter: true, delayMs }]
@@ -331,11 +345,16 @@ function Recorder({ op, valid, write, close, focus }: Props) {
       setBusy(false)
     }
   }
+  function rejectTransfer(message: string) {
+    blockInput(true)
+    showError(message)
+  }
   if (saving)
     return (
       <MacroEditor
-        initial={saving}
+        initial={saving.item}
         recorded
+        notice={saving.notice}
         close={() => close()}
         saved={() => close(t('Macro saved.', 'Makro gespeichert.'))}
       />
@@ -389,18 +408,16 @@ function Recorder({ op, valid, write, close, focus }: Props) {
             value={text}
             onChange={(e) => {
               setText(e.target.value)
+              blockInput(false)
               showError('')
             }}
-            onPaste={(e) => {
-              if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(e.clipboardData.getData('text/plain'))) {
-                e.preventDefault()
-                showError(
-                  t('Paste one printable line at a time.', 'Füge jeweils eine Zeile ohne Steuerzeichen ein.'),
-                )
-              }
-            }}
+            onPaste={(e) => guardLineTransfer(e, rejectTransfer)}
+            onDrop={(e) => guardLineTransfer(e, rejectTransfer)}
           />
-          <button className="btn primary" disabled={!valid || busy || steps.length === maxSteps}>
+          <button
+            className="btn primary"
+            disabled={!valid || busy || blockedInput || steps.length === maxSteps}
+          >
             <Send />
             {t('Send & record', 'Senden und aufnehmen')}
           </button>

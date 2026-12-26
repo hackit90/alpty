@@ -38,6 +38,7 @@ pub mod ssh;
 mod storage;
 mod telnet;
 pub mod vault;
+mod vault_policy;
 mod vnc;
 mod xserver;
 
@@ -231,25 +232,21 @@ async fn session_import_add(
     state: State<'_, AppState>,
     imported: Vec<ImportedSession>,
 ) -> Result<usize, String> {
-    let items = imported.into_iter().map(SessionProfile::from).collect();
+    let mut items: Vec<_> = imported.into_iter().map(SessionProfile::from).collect();
+    import::prepare_backup(&mut items)?;
     state
         .profiles
         .update(|profiles| import::merge(profiles, items))
 }
 
 #[tauri::command]
+async fn session_preview_json(content: String) -> Result<Vec<SessionProfile>, String> {
+    import::parse_backup(&zeroize::Zeroizing::new(content))
+}
+
+#[tauri::command]
 async fn session_import_json(state: State<'_, AppState>, content: String) -> Result<usize, String> {
-    if content.len() > import::MAX_IMPORT_BYTES {
-        return Err("Die Datei ist größer als 16 MiB.".into());
-    }
-    let items: Vec<SessionProfile> = serde_json::from_str(content.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("Ungültige Sitzungsdatei: {e}"))?;
-    if items.iter().any(|p| p.name.trim().is_empty()) {
-        return Err("Mindestens eine Sitzung hat keinen Namen.".into());
-    }
-    for item in &items {
-        item.validate_route()?;
-    }
+    let items = import::parse_backup(&zeroize::Zeroizing::new(content))?;
     state
         .profiles
         .update(|profiles| import::merge(profiles, items))
@@ -257,9 +254,7 @@ async fn session_import_json(state: State<'_, AppState>, content: String) -> Res
 
 #[tauri::command]
 async fn session_export(state: State<'_, AppState>) -> Result<bool, String> {
-    let mut profiles = state.profiles.list()?;
-    profiles.iter_mut().for_each(import::strip_credentials);
-    let data = serde_json::to_vec_pretty(&profiles).map_err(|e| e.to_string())?;
+    let data = import::export_data(state.profiles.list()?)?;
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title(crate::ui_text("Export sessions", "Sitzungen exportieren"))
         .add_filter("JSON", &["json"])
@@ -272,10 +267,7 @@ async fn session_export(state: State<'_, AppState>) -> Result<bool, String> {
     else {
         return Ok(false);
     };
-    if file.path().starts_with(&state.app_dir) {
-        return Err("Bitte einen Speicherort außerhalb des App-Datenordners wählen.".into());
-    }
-    storage::atomic_write(file.path(), &data).map_err(|e| e.to_string())?;
+    import::write_backup(&state.app_dir, file.path(), &data)?;
     Ok(true)
 }
 
@@ -332,6 +324,9 @@ async fn vault_unlock(
     let path = state.vault_path();
     let shared = Arc::clone(&state.vault);
     let password = zeroize::Zeroizing::new(master_password);
+    if create {
+        vault_policy::new_password(&password)?;
+    }
     let session = tokio::task::spawn_blocking(move || {
         shared.open(ticket, &path, &password, create, minutes.unwrap_or(15))
     })
@@ -357,6 +352,7 @@ async fn vault_change_password(
 ) -> Result<(), String> {
     let current = zeroize::Zeroizing::new(current_password);
     let replacement = zeroize::Zeroizing::new(new_password);
+    vault_policy::new_password(&replacement)?;
     let shared = Arc::clone(&state.vault);
     let session = shared.session()?;
     tokio::task::spawn_blocking(move || shared.change_password(session, current, replacement))
@@ -389,6 +385,7 @@ async fn vault_entry_save(
     username: Option<String>,
     secret: String,
 ) -> Result<String, String> {
+    let editing = id.is_some();
     let entry = VaultEntry {
         id: id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
         label,
@@ -399,6 +396,7 @@ async fn vault_entry_save(
     };
     let mut guard = state.vault.lock();
     let vault = guard.as_mut().ok_or("Tresor ist gesperrt.")?;
+    vault_policy::check_edit(vault, &entry, editing)?;
     vault.put(entry).map_err(|e| e.to_string())
 }
 
@@ -406,7 +404,7 @@ async fn vault_entry_save(
 async fn vault_entry_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let mut guard = state.vault.lock();
     let vault = guard.as_mut().ok_or("Tresor ist gesperrt.")?;
-    vault.remove(&id).map_err(|e| e.to_string())
+    vault_policy::remove(&state.profiles, vault, &id)
 }
 
 #[tauri::command]
@@ -418,6 +416,10 @@ async fn vault_import_key(
     passphrase: Option<String>,
 ) -> Result<Option<String>, String> {
     let phrase = zeroize::Zeroizing::new(passphrase.unwrap_or_default());
+    if id.is_some() {
+        // Key file import always creates a new entry. Renaming goes through entry_save.
+        return Err(vault::VaultError::Invalid.to_string());
+    }
     let session = state.vault.session()?;
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title(crate::ui_text(
@@ -601,8 +603,8 @@ fn ui_text(english: &'static str, german: &'static str) -> &'static str {
 }
 
 #[tauri::command]
-fn app_version() -> String {
-    env!("CARGO_PKG_VERSION").to_string()
+fn app_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -650,6 +652,7 @@ pub fn run() {
             session_save,
             session_delete,
             import_sessions,
+            session_preview_json,
             session_import_json,
             session_export,
             session_import_add,
@@ -696,6 +699,10 @@ pub fn run() {
             vault::backup::vault_backup,
             vault::backup::vault_verify_backup,
             vault::backup::vault_restore,
+            vault::transfer::vault_export_entries,
+            vault::transfer::vault_preview_import,
+            vault::transfer::vault_import_entries,
+            vault::transfer::vault_cancel_import,
             vault_exists,
             vault_generate_key,
             vault_import_key,

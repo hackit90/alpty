@@ -96,6 +96,7 @@
 .transfer-row.cancelled {
   color: var(--muted);
 }
+.transfer-failed,
 .transfer-row.failed small,
 .transfer-row [role='alert'] {
   color: var(--danger);

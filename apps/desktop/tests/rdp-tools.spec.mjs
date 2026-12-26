@@ -201,6 +201,67 @@ test('a failed clipboard IPC leaves the local draft available and does not close
   await expect(page.locator('.panehead .connected')).toBeVisible()
 })
 
+for (const result of ['acknowledged', 'rejected']) {
+  test(`a delayed ${result} share cannot change a reopened clipboard dialog`, async ({ page }) => {
+    await tools(page)
+    await page.evaluate((result) => {
+      const invoke = window.__TAURI_INTERNALS__.invoke
+      window.__TAURI_INTERNALS__.invoke = (cmd, args) => {
+        if (cmd === 'rdp_input' && args.events[0]?.action?.kind === 'offer') {
+          return new Promise((resolve, reject) => {
+            window.finishOffer = result === 'acknowledged' ? resolve : () => reject('busy')
+          })
+        }
+        return invoke(cmd, args)
+      }
+    }, result)
+    const clip = page.getByTitle('RDP clipboard')
+    const draft = dialog(page).getByLabel('To remote desktop')
+    await clip.click()
+    await draft.fill('same draft')
+    await dialog(page).getByRole('button', { name: 'Share text' }).click()
+    await page.waitForFunction(() => window.finishOffer)
+    await page.keyboard.press('Escape')
+    await clip.click()
+    await draft.fill('same draft')
+    await page.evaluate(async () => {
+      window.finishOffer()
+      await new Promise(requestAnimationFrame)
+    })
+    await expect(draft).toHaveValue('same draft')
+    await expect(dialog(page).getByRole('status')).toHaveCount(0)
+  })
+}
+
+test('a late resize failure from before reconnect leaves the current resolution dialog usable', async ({
+  page,
+}) => {
+  await tools(page)
+  await page.evaluate(() => {
+    const invoke = window.__TAURI_INTERNALS__.invoke
+    window.__TAURI_INTERNALS__.invoke = (cmd, args) =>
+      cmd === 'rdp_input' && args.events[0]?.action?.kind === 'resize'
+        ? new Promise((_, reject) => (window.failResize = () => reject('disconnected')))
+        : invoke(cmd, args)
+  })
+  const resolution = page.getByTitle('Remote resolution')
+  await resolution.click()
+  await dialog(page).getByLabel('Desktop resolution').selectOption('1280x720')
+  await dialog(page).getByRole('button', { name: 'Apply resolution' }).click()
+  await page.waitForFunction(() => window.failResize)
+  await event(page, { type: 'reconnecting', attempt: 1, seconds: 2 })
+  await expect(dialog(page)).toHaveCount(0)
+  await event(page, { type: 'ready', width: 1920, height: 1080 })
+  await tools(page, { epoch: '91a89878-1f88-44d7-a270-631a5f6ba1e3' })
+  await resolution.click()
+  await page.evaluate(async () => {
+    window.failResize()
+    await new Promise(requestAnimationFrame)
+  })
+  await expect(dialog(page).getByRole('status')).toHaveCount(0)
+  await expect(dialog(page).getByRole('button', { name: 'Apply resolution' })).toBeEnabled()
+})
+
 test('a failed revoke remains visible and retry waits for native acknowledgement', async ({ page }) => {
   await tools(page, { offered: true, text: false })
   await page.evaluate(() => {

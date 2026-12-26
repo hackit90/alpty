@@ -10,6 +10,8 @@
 
 Existing single-hop Alpine Ty profiles continue to work. Alpine Ty JSON session backups include hostnames and usernames along the route. They omit vault references, secrets and automatic reconnect settings. Recheck authentication after restoring a backup.
 
+In the preview following 0.8.0, review JSON profiles before import. Select local shells, jump routes and names that already appear in the same folder individually. Session files are limited to 16 MiB and 4,096 profiles. To move passwords or SSH keys, use [Transfer vault entries](Guide.md#transfer-vault-entries) separately.
+
 The parser recognizes some export layouts. Absence of a warning does not guarantee equivalent settings. Check your original profile if you rely on routing, startup scripts, key paths or forwarding. Session import excludes passwords and saved commands. Use [macro import](#bringing-over-macros) separately. Repeated imports skip exact duplicates. Keep backup files private.
 
 ![Import preview with example profiles showing two omitted routes and one unsupported session](images/import.png)

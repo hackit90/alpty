@@ -74,6 +74,57 @@
     await mark(phase)
   }
   const invoke = window.__TAURI_INTERNALS__.invoke
+  async function checkVault() {
+    // Never use the normal app's vault, even if the test identifier is reused.
+    if (await invoke('vault_exists')) throw Error()
+    const master = crypto.randomUUID()
+    const secret = crypto.randomUUID()
+    phase = 'create isolated vault'
+    await press('Vault', q('nav'))
+    await wait(() => q('input[name=confirm]'))
+    set(q('input[name=master]'), master)
+    set(q('input[name=confirm]'), master)
+    await press('Create vault')
+    await press('New entry')
+    phase = 'save isolated credential'
+    await wait(() => q('dialog input[name=label]'))
+    set(q('dialog input[name=label]'), 'Local test')
+    set(q('dialog input[name=secret]'), secret)
+    await press('Save', q('dialog'))
+    await wait(() => q('.vault-page .row')?.textContent.includes('Local test'))
+    const entries = await invoke('vault_entry_list')
+    if (entries.length !== 1 || 'secret' in entries[0]) throw Error()
+    const id = entries[0].id
+    phase = 'vault export reauthentication'
+    await press('Import / Export')
+    await press('Export entries', q('dialog'))
+    await click(() => q('dialog input[type=checkbox]'))
+    await press('Review selection', q('dialog'))
+    const filePassword = crypto.randomUUID()
+    set(q('dialog input[name=master]'), crypto.randomUUID())
+    set(q('dialog input[name=password]'), filePassword)
+    set(q('dialog input[name=confirm]'), filePassword)
+    await press('Save encrypted file', q('dialog'))
+    await wait(() => q('dialog [role=alert]')?.textContent.includes('current master password is incorrect'))
+    if (all('dialog input[type=password]').some((field) => field.value)) throw Error()
+    await press('Close dialog', q('dialog'))
+    phase = 'vault relock'
+    await press('Lock', q('.vault-page'))
+    await wait(() => q('input[name=master]'))
+    if (await invoke('vault_is_unlocked')) throw Error()
+    set(q('input[name=master]'), master)
+    await press('Unlock')
+    await wait(() => q('.vault-page .row')?.textContent.includes('Local test'))
+    const reopened = await invoke('vault_entry_list')
+    if (reopened.length !== 1 || reopened[0].id !== id) throw Error()
+    for (const value of [master, secret, filePassword]) {
+      if (JSON.stringify(localStorage).includes(value) || document.body.innerText.includes(value))
+        throw Error()
+    }
+    await press('Lock', q('.vault-page'))
+    await wait(() => q('input[name=master]'))
+    await mark('vault verified')
+  }
   async function macro(name, first, waitFor) {
     phase = 'prepare ' + name
     const item = {
@@ -100,6 +151,7 @@
   try {
     await wait(() => q('.local-start'))
     if ((await invoke('plugin:app|identifier')) !== fixture.app) throw Error()
+    await checkVault()
     await login(fixture.users[0])
     phase = 'session log'
     await press('Connection log', q('.pane.focused'))

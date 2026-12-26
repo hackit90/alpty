@@ -546,6 +546,9 @@ export default function App() {
   const numberedTargets = operation?.play?.targets ?? summary?.targets ?? []
   const inTab = page === 'terminals' && !!current
   const activeTerminal = inTab && terminals.some((tab) => tab.id === active)
+  const destinationsLive = (targets: Target[]) =>
+    targetsReady(targets, openTabs.current) &&
+    targets.every(({ tab, backend }) => handles.current.get(tab)?.hasBackend(backend))
   async function sendReviewed(
     target: Target,
     data: string,
@@ -951,7 +954,9 @@ export default function App() {
           {page === 'tunnels' && (
             <Tunnels tabs={tabs} profiles={profiles} connect={(p) => (p ? open(p) : create('ssh'))} />
           )}
-          {page === 'vault' && <Vault unlocked={unlocked} unlock={unlock} lock={lock} notify={notify} />}
+          {page === 'vault' && (
+            <Vault profiles={profiles} unlocked={unlocked} unlock={unlock} lock={lock} notify={notify} />
+          )}
           {page === 'settings' && (
             <Settings
               systemLight={systemLight}
@@ -1203,6 +1208,7 @@ export default function App() {
           done={() => notify(tr('Input sent.', 'Eingabe gesendet.'))}
           visible={visibleIds}
           snippets={snippets}
+          destinationsLive={destinationsLive}
           send={sendReviewed}
         />
       )}

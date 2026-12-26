@@ -92,11 +92,11 @@ export function listen(actions: Actions) {
         bindings[chord] = (e) => {
           const target = e.target instanceof Element ? e.target : null
           if (!mac && !b.control && !shift && target?.closest('.xterm')) return
-          if (!b.control && target?.closest('.find') && id !== 'find') return
+          if (id !== 'lock' && !b.control && target?.closest('.find') && id !== 'find') return
           if (
             !b.control &&
             target?.closest('#quick') &&
-            !['palette', 'quick', 'local', 'create', 'help', 'ssh'].includes(id)
+            !['palette', 'quick', 'local', 'create', 'help', 'ssh', 'lock'].includes(id)
           )
             return
           const run = actions[id]
@@ -123,6 +123,14 @@ export function listen(actions: Actions) {
         return true
       if (!e.ctrlKey && !e.metaKey) return true
       const target = e.target instanceof Element ? e.target : null
+      if (
+        actions.lock &&
+        e.shiftKey &&
+        (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) &&
+        (e.code === 'KeyX' || e.key.toLowerCase() === 'x') &&
+        !target?.closest('.remote-screen')
+      )
+        return false
       if (
         document.querySelector('dialog[open]') ||
         target?.closest('.remote-screen,.connecting,[role=menu],[contenteditable=true]')

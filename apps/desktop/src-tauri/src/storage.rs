@@ -75,6 +75,13 @@ impl<T: DeserializeOwned + Serialize> ListStore<T> {
         Self::read(&self.path.lock())
     }
 
+    /// Prevent a concurrent profile write in this process between checking
+    /// the references and committing an operation on the referenced entry.
+    pub fn with_list<R>(&self, read: impl FnOnce(&[T]) -> Result<R, String>) -> Result<R, String> {
+        let path = self.path.lock();
+        read(&Self::read(&path)?)
+    }
+
     pub fn update<R>(&self, change: impl FnOnce(&mut Vec<T>) -> R) -> Result<R, String> {
         self.try_update(|items| Ok(change(items)))
     }

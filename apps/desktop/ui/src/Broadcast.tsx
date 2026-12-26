@@ -14,6 +14,7 @@ type Props = {
   visible: string[]
   snippets: Snippet[]
   done: () => void
+  destinationsLive: (targets: Target[]) => boolean
   send: (target: Target, data: string, signal: AbortSignal) => Promise<void>
   close: () => void
 }
@@ -30,11 +31,13 @@ function Destinations({
   visible,
   index,
   stopped,
+  unconfirmed,
 }: {
   targets: Target[]
   visible: string[]
   index?: number
   stopped?: boolean
+  unconfirmed?: boolean
 }) {
   const current = useRef<HTMLLIElement>(null)
   useLayoutEffect(() => {
@@ -53,7 +56,7 @@ function Destinations({
             <strong>
               {i < index
                 ? t('Sent', 'Gesendet')
-                : i === index
+                : i === index && (!stopped || unconfirmed)
                   ? stopped
                     ? t('Unconfirmed', 'Unbestätigt')
                     : t('Sending…', 'Wird gesendet…')
@@ -66,14 +69,14 @@ function Destinations({
   )
 }
 
-export function Broadcast({ tabs, visible, snippets, done, send, close }: Props) {
+export function Broadcast({ tabs, visible, snippets, done, destinationsLive, send, close }: Props) {
   const [selected, select] = useState<Target[]>([])
   const [data, type] = useState('')
   const [execute, setExecute] = useState(false)
   const [keep, setKeep] = useState(false)
   const [review, setReview] = useState<Target[]>()
   const [index, setIndex] = useState<number>()
-  const [failure, setFailure] = useState<Progress & { reason: string }>()
+  const [failure, setFailure] = useState<Progress & { reason: string; unconfirmed: boolean }>()
   const [error, setError] = useState('')
   const running = useRef<Progress & { controller: AbortController }>()
   const input = useRef<HTMLInputElement>(null)
@@ -85,14 +88,14 @@ export function Broadcast({ tabs, visible, snippets, done, send, close }: Props)
     (s) => s.content && !check(s.content) && !parameterNames([s.content]).length,
   )
 
-  function stop(reason = t('Sending stopped.', 'Versand gestoppt.')) {
+  function stop(reason = t('Sending stopped.', 'Versand gestoppt.'), unconfirmed = true) {
     const run = running.current
     if (!run) return
     running.current = undefined
     run.controller.abort()
     // An interrupted write may already have reached its destination.
-    select(run.targets.slice(run.index + 1))
-    setFailure({ targets: run.targets, index: run.index, reason })
+    select(run.targets.slice(run.index + Number(unconfirmed)))
+    setFailure({ targets: run.targets, index: run.index, reason, unconfirmed })
     setReview(undefined)
     setIndex(undefined)
     setExecute(false)
@@ -122,6 +125,11 @@ export function Broadcast({ tabs, visible, snippets, done, send, close }: Props)
     running.current = run
     for (const [i, target] of review.entries()) {
       run.index = i
+      // A native exit can arrive before React commits the updated tab state.
+      if (!destinationsLive(review)) {
+        stop(changed(), false)
+        return
+      }
       setIndex(i)
       try {
         await send(target, message, run.controller.signal)
@@ -207,24 +215,18 @@ export function Broadcast({ tabs, visible, snippets, done, send, close }: Props)
           {failure && (
             <div>
               <Notice>
-                {failure.reason +
-                  ' ' +
-                  t(
-                    'Sent to ' +
-                      failure.index +
-                      ' of ' +
-                      failure.targets.length +
-                      '. Check ' +
-                      failure.targets[failure.index].label +
-                      ' before retrying.',
-                    'An ' +
-                      failure.index +
-                      ' von ' +
-                      failure.targets.length +
-                      ' gesendet. Prüfe ' +
-                      failure.targets[failure.index].label +
-                      ' vor einem neuen Versuch.',
-                  )}
+                {failure.reason}{' '}
+                {t(
+                  `Sent to ${failure.index} of ${failure.targets.length}.`,
+                  `An ${failure.index} von ${failure.targets.length} gesendet.`,
+                )}
+                {failure.unconfirmed && (
+                  <>
+                    {t(' Check ', ' Prüfe ')}
+                    <bdi>{failure.targets[failure.index].label}</bdi>
+                    {t(' before retrying.', ' vor einem neuen Versuch.')}
+                  </>
+                )}
               </Notice>
               <Destinations {...failure} visible={visible} stopped />
             </div>

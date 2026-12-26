@@ -10,8 +10,8 @@ use tauri::State;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-const EXTENSION: &str = "alptyvault";
-const LOCKED: &str = "Tresor ist gesperrt.";
+pub(super) const EXTENSION: &str = "alptyvault";
+pub(super) const LOCKED: &str = "Tresor ist gesperrt.";
 const LEGACY: &str = "Bitte zuerst den Tresor im aktuellen Format speichern.";
 const NEW_NAME: &str = "Diese Sicherung existiert bereits. Bitte einen neuen Dateinamen wählen.";
 const OUTSIDE: &str = "Bitte einen Speicherort außerhalb des App-Datenordners wählen.";
@@ -20,7 +20,7 @@ const VERIFY_FAILED: &str = "Die Tresorsicherung konnte nicht geprüft werden.";
 const RESTORE_FAILED: &str = "Die Tresorsicherung konnte nicht wiederhergestellt werden.";
 
 // Native I/O and task errors can carry a filename. Only forward fixed messages.
-fn file_error(error: VaultError, fallback: &'static str) -> String {
+pub(super) fn file_error(error: VaultError, fallback: &'static str) -> String {
     match error {
         VaultError::Busy
         | VaultError::TooLarge
@@ -33,13 +33,13 @@ fn file_error(error: VaultError, fallback: &'static str) -> String {
 
 // Keep only the ciphertext and a session identifier while the picker is open.
 // A new unlock of the same bytes must not revive a pending save.
-struct Backup {
-    session: Uuid,
-    bytes: Vec<u8>,
+pub(super) struct Backup {
+    pub(super) session: Uuid,
+    pub(super) bytes: Vec<u8>,
 }
 
 impl Backup {
-    fn begin(slot: &VaultSlot) -> Result<Self, String> {
+    pub(super) fn begin(slot: &VaultSlot) -> Result<Self, String> {
         let guard = slot.lock();
         let vault = guard.as_ref().ok_or(LOCKED)?;
         if !vault.is_current_version() {
@@ -52,22 +52,53 @@ impl Backup {
     }
 
     fn save(self, slot: &VaultSlot, destination: &Path) -> Result<(), String> {
+        self.save_copy(slot, destination, None)
+    }
+
+    // A selective export has its own ciphertext. Both forms must still match
+    // the original live vault after the potentially long-running file picker.
+    pub(super) fn save_copy(
+        &self,
+        slot: &VaultSlot,
+        destination: &Path,
+        transfer: Option<&[u8]>,
+    ) -> Result<(), String> {
+        let (ext, extension_error, failed, exists) = if transfer.is_some() {
+            (
+                super::transfer::EXTENSION,
+                ui_text(
+                    "Use the .alptytransfer extension.",
+                    "Bitte eine .alptytransfer-Datei wählen.",
+                ),
+                super::transfer::export_failed(),
+                ui_text(
+                    "File already exists. Choose a new filename.",
+                    "Die Datei existiert bereits. Bitte einen neuen Dateinamen wählen.",
+                ),
+            )
+        } else {
+            (
+                EXTENSION,
+                ui_text(
+                    "Use the .alptyvault extension.",
+                    "Bitte eine .alptyvault-Datei wählen.",
+                ),
+                SAVE_FAILED,
+                NEW_NAME,
+            )
+        };
         if !destination
             .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case(EXTENSION))
+            .is_some_and(|s| s.eq_ignore_ascii_case(ext))
         {
-            return Err(ui_text(
-                "Use the .alptyvault extension.",
-                "Bitte eine .alptyvault-Datei wählen.",
-            )
-            .into());
+            return Err(extension_error.into());
         }
         let folder = destination
             .parent()
-            .ok_or(SAVE_FAILED)?
+            .ok_or(failed)?
             .canonicalize()
-            .map_err(|_| SAVE_FAILED)?;
-        let target = folder.join(destination.file_name().ok_or(SAVE_FAILED)?);
+            .map_err(|_| failed)?;
+        let target = folder.join(destination.file_name().ok_or(failed)?);
         let guard = slot.lock();
         let vault = guard
             .as_ref()
@@ -76,23 +107,23 @@ impl Backup {
         let app_dir = vault
             .path
             .parent()
-            .ok_or(SAVE_FAILED)?
+            .ok_or(failed)?
             .canonicalize()
-            .map_err(|_| SAVE_FAILED)?;
+            .map_err(|_| failed)?;
         if folder.starts_with(app_dir) {
             return Err(OUTSIDE.into());
         }
-        let _lock = lock_vault(&vault.path).map_err(|e| file_error(e, SAVE_FAILED))?;
+        let _lock = lock_vault(&vault.path).map_err(|e| file_error(e, failed))?;
         if vault.previous != self.bytes
-            || read_vault(&vault.path).map_err(|e| file_error(e, SAVE_FAILED))? != self.bytes
+            || read_vault(&vault.path).map_err(|e| file_error(e, failed))? != self.bytes
         {
             return Err(VaultError::Changed.to_string());
         }
-        atomic_create(&target, &self.bytes).map_err(|error| {
+        atomic_create(&target, transfer.unwrap_or(&self.bytes)).map_err(|error| {
             if error.kind() == ErrorKind::AlreadyExists {
-                NEW_NAME
+                exists
             } else {
-                SAVE_FAILED
+                failed
             }
             .to_owned()
         })

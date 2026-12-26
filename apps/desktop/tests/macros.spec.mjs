@@ -17,6 +17,20 @@ const sample = {
     { text: 'ls', enter: true, delayMs: 500 },
   ],
 }
+const transfer = (field, type, text) =>
+  field.evaluate(
+    (el, { type, text }) => {
+      const data = new DataTransfer()
+      data.setData('text/plain', text)
+      const options = { bubbles: true, cancelable: true }
+      el.dispatchEvent(
+        type === 'paste'
+          ? new ClipboardEvent(type, { ...options, clipboardData: data })
+          : new DragEvent(type, { ...options, dataTransfer: data }),
+      )
+    },
+    { type, text },
+  )
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     let serial = 0
@@ -231,10 +245,61 @@ test('stop cancels an outstanding native ticket and preserves previously acknowl
   await page.waitForFunction(() => window.releaseWrite)
   await button(page, 'Stop recording').click()
   await expect(dialog(page)).toHaveAccessibleName('Review recording')
+  await expect(dialog(page).getByRole('alert')).toContainText('Check the terminal before resending')
   await expect.poll(() => page.evaluate(() => window.cancelled === window.lastTicket)).toBeTruthy()
   await page.evaluate(() => window.releaseWrite())
   await expect(dialog(page).locator('.macro-text')).toHaveCount(1)
   await expect(dialog(page).locator('.macro-text')).toHaveValue('pwd')
+})
+
+test('stopping the first pending recording shows uncertain delivery without a draft', async ({ page }) => {
+  await terminal(page)
+  await page.keyboard.press('Meta+Shift+g')
+  await page.evaluate(() => (window.delayWrite = true))
+  await input(page).fill('pwd')
+  await input(page).press('Enter')
+  await page.waitForFunction(() => window.releaseWrite)
+  await button(page, 'Stop recording').click()
+  await expect(page.getByText('Check the terminal before resending', { exact: false })).toBeVisible()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.cancelled === window.lastTicket)).toBeTruthy()
+  await page.evaluate(() => window.releaseWrite())
+  expect(await page.evaluate(() => window.store)).toEqual([])
+})
+
+test('recording rejects transferred control characters before a command can be sent', async ({ page }) => {
+  await terminal(page)
+  await page.keyboard.press('Meta+Shift+g')
+  const field = input(page)
+  for (const [type, text] of [
+    ['paste', 'first\nsecond'],
+    ['drop', 'echo sample\u202e'],
+  ]) {
+    await field.fill('echo previous')
+    await transfer(field, type, text)
+    await expect(page.getByRole('alert')).toContainText('one line without control characters')
+    await expect(field).toHaveValue('echo previous')
+    await expect(button(page, 'Send & record')).toBeDisabled()
+    await field.press('Enter')
+    expect(await writes(page)).toEqual([])
+    await field.fill('')
+  }
+  await field.fill('echo reviewed')
+  await field.press('Enter')
+  await expect.poll(() => writes(page)).toEqual([{ id: 'shell-1', data: 'echo reviewed\r' }])
+})
+
+test('editing a macro step rejects hidden paste and drop contents', async ({ page }) => {
+  await library(page)
+  await button(page, 'New macro').click()
+  const editor = dialog(page)
+  const field = editor.getByLabel('Step 1', { exact: true })
+  await field.fill('echo retained')
+  for (const type of ['paste', 'drop']) {
+    await transfer(field, type, 'a\u2028b')
+    await expect(editor.getByRole('alert')).toContainText('one line without control characters')
+    await expect(field).toHaveValue('echo retained')
+  }
 })
 
 test('parameters are reviewed without writing, saved values or hidden line breaks', async ({ page }) => {
@@ -247,11 +312,10 @@ test('parameters are reviewed without writing, saved values or hidden line break
   const field = dialog(page).getByLabel('%folder%')
   await field.fill('x;echo')
   await expect(button(dialog(page), 'Review macro')).toBeDisabled()
-  await field.evaluate((el) => {
-    const data = new DataTransfer()
-    data.setData('text/plain', 'foo\nbar')
-    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
-  })
+  await transfer(field, 'paste', 'foo\nbar')
+  await expect(button(dialog(page), 'Review macro')).toBeDisabled()
+  await field.fill('previous')
+  await transfer(field, 'drop', 'foo\rbar')
   await expect(button(dialog(page), 'Review macro')).toBeDisabled()
   await field.fill('docs')
   await button(dialog(page), 'Review macro').click()
@@ -261,6 +325,40 @@ test('parameters are reviewed without writing, saved values or hidden line break
   await button(page, 'Send step').click()
   await expect.poll(() => writes(page)).toEqual([{ id: 'shell-1', data: 'echo docs/docs\r' }])
   expect(await page.evaluate(() => window.store[0].steps[0].text)).toBe('echo %folder%/%folder%')
+})
+
+test('a clipboard paste interrupts playback without reaching the terminal or opening paste review', async ({
+  page,
+}) => {
+  await prepare(page, true)
+  await button(dialog(page), 'Start step by step').click()
+  await expect(button(page, 'Send step')).toBeFocused()
+  await transfer(page.getByLabel('Terminal input'), 'paste', 'echo accidental\n')
+  await expect(page.locator('.macro-dock')).toHaveCount(0)
+  await expect(dialog(page)).toHaveCount(0)
+  expect(await writes(page)).toEqual([])
+})
+
+test('broadcast stops before another write if a destination exits before the current acknowledgement', async ({
+  page,
+}) => {
+  for (let n = 0; n < 3; n++) await terminal(page)
+  await page.evaluate(() => (window.delayWrite = true))
+  await button(page, 'Send to multiple terminals').click()
+  const broadcast = dialog(page)
+  await button(broadcast, 'All').click()
+  await broadcast.getByRole('textbox', { name: 'Command' }).fill('echo prepared')
+  await button(broadcast, 'Review input').click()
+  await button(broadcast, 'Send to 3 terminals').click()
+  await page.waitForFunction(() => window.releaseWrite)
+  const first = await page.evaluate(() => {
+    window.channels[2].onmessage({ event: 'exit', data: { code: 0 } })
+    window.releaseWrite()
+    return window.lastTicket
+  })
+  await expect(broadcast).toContainText('A session changed.')
+  await expect(broadcast.locator('.broadcast-list strong')).toHaveText(['Sent', 'Not sent', 'Not sent'])
+  expect(await page.evaluate(() => window.lastTicket)).toBe(first)
 })
 
 for (const cancel of [true, false]) {

@@ -218,6 +218,11 @@ export default function JumpEditor({ route, change, username, edit, entries, unl
                   <label>
                     {t('Jump credentials', 'Jump-Zugangsdaten')}
                     <select value={g.vault_id || ''} onChange={(e) => update({ vault_id: e.target.value })}>
+                      {g.vault_id && !entries.some((item) => item.id === g.vault_id) && (
+                        <option value={g.vault_id} disabled>
+                          {t('Entry unavailable. Choose another.', 'Eintrag fehlt. Anderen auswählen.')}
+                        </option>
+                      )}
                       <option value="">{t('Select an entry', 'Eintrag auswählen')}</option>
                       {entries.map((entry) => (
                         <option key={entry.id} value={entry.id}>

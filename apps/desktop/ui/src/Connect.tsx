@@ -16,7 +16,7 @@ import type { Credentials, SessionProfile, SessionKind, Protocol } from './api'
 import { Busy, Modal, Notice, ProtocolIcon, protocols, useTask } from './common'
 import { local, names, profile } from './profiles'
 import JumpEditor, { draftRoute, profileRoute } from './JumpEditor'
-import { reusableJump } from './jump'
+import { jumpAddress, jumpHosts, reusableJump } from './jump'
 import './import-preview.css'
 
 export type Draft = { initial: SessionProfile; mode: 'create' | 'edit' | 'connect'; replace?: string }
@@ -119,13 +119,27 @@ export function Connect(props: Props) {
       window.clearTimeout(timer)
     }
   }, [s.type, setError])
-  useEffect(() => {
-    if (unlocked && (auth === 'vault' || routeUsesVault))
+  const [entriesLoaded, setEntriesLoaded] = useState(false)
+  useLayoutEffect(() => {
+    let current = true
+    setEntries([])
+    setEntriesLoaded(false)
+    if (unlocked && (auth === 'vault' || routeUsesVault)) {
       api
         .vaultEntryList()
-        .then(setEntries)
-        .catch((e) => setError(String(e)))
-    else setEntries([])
+        .then((items) => {
+          if (current) {
+            setEntries(items)
+            setEntriesLoaded(true)
+          }
+        })
+        .catch((e) => {
+          if (current) setError(String(e))
+        })
+    } else if (auth === 'vault') setPass('')
+    return () => {
+      current = false
+    }
   }, [unlocked, auth, routeUsesVault, setError])
   const secure = s.type === 'ssh' || s.type === 'sftp' || s.type === 'x11'
   const [tunnelId, selectTunnel] = useState('')
@@ -152,6 +166,21 @@ export function Connect(props: Props) {
     software: 'Software',
   }
   const patch = (fields: Partial<SessionKind>) => set((prev) => ({ ...prev, ...fields }) as SessionKind)
+  const endpointVersion = useRef(0)
+  const clearCredentials = () => {
+    endpointVersion.current++
+    setPass('')
+    setPath('')
+    setVaultId('')
+    setMaster('')
+  }
+  // Never carry an explicit credential over to a different destination.
+  // Filling the username from a selected entry is part of the selection.
+  const editEndpoint = (fields: Partial<SessionKind>) => {
+    clearCredentials()
+    confirmVnc('')
+    patch(fields)
+  }
   const selectProtocol = (type: Protocol) => {
     set(profile(type, 'host' in s ? s.host : '', 'username' in s ? s.username : '').session)
     setError('')
@@ -163,9 +192,7 @@ export function Connect(props: Props) {
     setBackoff('2')
     setAuto(false)
     setAuth('password')
-    setPass('')
-    setPath('')
-    setVaultId('')
+    clearCredentials()
   }
   const submit = (connect: boolean) =>
     run(async () => {
@@ -362,7 +389,7 @@ export function Connect(props: Props) {
                   autoFocus={!s.host}
                   value={s.host}
                   placeholder="server.example.org"
-                  onChange={(e) => patch({ host: e.target.value })}
+                  onChange={(e) => editEndpoint({ host: e.target.value })}
                 />
               </label>
               {'port' in s && (
@@ -374,7 +401,7 @@ export function Connect(props: Props) {
                     min={1}
                     max={65535}
                     value={s.port || ''}
-                    onChange={(e) => patch({ port: +e.target.value })}
+                    onChange={(e) => editEndpoint({ port: +e.target.value })}
                   />
                 </label>
               )}
@@ -390,7 +417,7 @@ export function Connect(props: Props) {
                     required={s.type !== 'rdp' || (!external && mode !== 'edit')}
                     value={s.username || ''}
                     placeholder={s.type === 'rdp' ? 'DOMAIN\\user' : info.username || t('User', 'Benutzer')}
-                    onChange={(e) => patch({ username: e.target.value })}
+                    onChange={(e) => editEndpoint({ username: e.target.value })}
                   />
                 </label>
               )}
@@ -401,7 +428,7 @@ export function Connect(props: Props) {
                     value={auth}
                     onChange={(e) => {
                       setAuth(e.target.value)
-                      setPass('')
+                      clearCredentials()
                     }}
                   >
                     <option value="password">{t('Password', 'Passwort')}</option>
@@ -425,8 +452,9 @@ export function Connect(props: Props) {
                 className="btn path"
                 onClick={() =>
                   run(async () => {
+                    const revision = endpointVersion.current
                     const p = await api.invoke<string | null>('pick_key_file')
-                    if (p) setPath(p)
+                    if (p && revision === endpointVersion.current) setPath(p)
                   })
                 }
               >
@@ -473,6 +501,7 @@ export function Connect(props: Props) {
                   {t('Credentials', 'Zugangsdaten')}
                   <select
                     value={vaultId}
+                    disabled={!entriesLoaded}
                     onChange={(e) => {
                       setPass('')
                       setVaultId(e.target.value)
@@ -480,6 +509,15 @@ export function Connect(props: Props) {
                       if (entry?.username) patch({ username: entry.username })
                     }}
                   >
+                    {entriesLoaded &&
+                      vaultId &&
+                      !entries.some(
+                        (item) => item.id === vaultId && (!embeddedRdp || item.kind === 'password'),
+                      ) && (
+                        <option value={vaultId} disabled>
+                          {t('Entry unavailable. Choose another.', 'Eintrag fehlt. Anderen auswählen.')}
+                        </option>
+                      )}
                     <option value="">{t('Select an entry', 'Eintrag auswählen')}</option>
                     {entries
                       .filter((a) => !embeddedRdp || a.kind === 'password')
@@ -779,11 +817,28 @@ export function Connect(props: Props) {
   )
 }
 
-const importable = (item: api.ImportedSession) =>
+type ImportRow =
+  | api.ImportedSession
+  | {
+      name: string
+      folder?: string
+      kind: SessionKind
+      backup: SessionProfile
+      warnings?: never
+    }
+
+function needsReview(item: ImportRow) {
+  return (
+    !!item.warnings?.length ||
+    ('backup' in item && (!!item.backup.gateway || item.kind.type === 'local_shell'))
+  )
+}
+
+const importable = (item: ImportRow) =>
   item.kind.type !== 'unknown' && !item.warnings?.includes('unsupported_protocol')
 // Same folder and name can hide different hosts or authentication choices.
 // Keep conflicts out of bulk selection. Native merge still performs exact deduplication.
-function importConflicts(items: api.ImportedSession[], saved: api.SessionProfile[]) {
+function importConflicts(items: ImportRow[], saved: api.SessionProfile[]) {
   const key = (row: { name: string; folder?: string }) =>
     JSON.stringify([(row.folder || '').split(/[\\/]/).filter(Boolean), row.name.trim()])
       .normalize('NFC')
@@ -798,14 +853,19 @@ function importConflicts(items: api.ImportedSession[], saved: api.SessionProfile
   return new Set(items.filter((item) => importable(item) && (counts.get(key(item)) || 0) > 1))
 }
 
-function importTarget(kind: api.ImportedSession['kind']) {
+function importTarget(kind: ImportRow['kind']) {
   if (kind.type === 'unknown') return ''
+  if (kind.type === 'local_shell') return 'localhost'
   if (kind.type === 'serial') return kind.port + ' · ' + kind.baud_rate + ' baud'
-  const host = kind.host.includes(':') ? '[' + kind.host + ']' : kind.host
-  return ('username' in kind && kind.username ? kind.username + '@' : '') + host + ':' + kind.port
+  const host = kind.host.includes(':') && !kind.host.startsWith('[') ? '[' + kind.host + ']' : kind.host
+  return (
+    ('username' in kind && kind.username ? kind.username + '@' : '') +
+    host +
+    ('port' in kind ? ':' + kind.port : '')
+  )
 }
 
-function importWarning(item: api.ImportedSession, conflict: boolean) {
+function importWarning(item: ImportRow, conflict: boolean) {
   if (!importable(item))
     return t('Skipped. Unsupported protocol.', 'Übersprungen. Dieses Protokoll wird nicht unterstützt.')
   const warnings = item.warnings || []
@@ -817,6 +877,10 @@ function importWarning(item: api.ImportedSession, conflict: boolean) {
         'Gleicher Name in diesem Ordner. Bei Auswahl bleiben beide Profile erhalten. Exakte Duplikate werden übersprungen.',
       ),
     )
+  if ('backup' in item && item.backup.gateway)
+    messages.push(t('Check the jump hosts before importing.', 'Prüfe die Jump Hosts vor dem Import.'))
+  if (item.kind.type === 'local_shell')
+    messages.push(t('This profile opens a local terminal.', 'Dieses Profil öffnet ein lokales Terminal.'))
   if (warnings.includes('omitted_fields'))
     messages.push(
       t(
@@ -855,18 +919,17 @@ function importWarning(item: api.ImportedSession, conflict: boolean) {
 }
 
 export function ImportDialog({ close, done }: { close: () => void; done: (n: number) => Promise<void> }) {
-  const [items, setItems] = useState<api.ImportedSession[]>([]),
-    [selected, setSelected] = useState(new Set<api.ImportedSession>()),
-    [conflicts, setConflicts] = useState(new Set<api.ImportedSession>()),
-    [backup, setBackup] = useState<{ content: string; count: number }>()
+  const [items, setItems] = useState<ImportRow[]>([]),
+    [selected, setSelected] = useState(new Set<ImportRow>()),
+    [conflicts, setConflicts] = useState(new Set<ImportRow>())
   const { busy, error, run } = useTask()
   const supported = items.filter(importable)
   const skipped = items.length - supported.length
-  const clean = supported.filter((item) => !item.warnings?.length && !conflicts.has(item))
+  const clean = supported.filter((item) => !needsReview(item) && !conflicts.has(item))
   const warned = supported.length - clean.length
   const cleanSelected = clean.filter((item) => selected.has(item)).length
   const toImport = supported.filter((item) => selected.has(item))
-  function toggle(rows: api.ImportedSession[], checked: boolean) {
+  function toggle(rows: ImportRow[], checked: boolean) {
     setSelected((previous) => {
       const next = new Set(previous)
       for (const row of rows) {
@@ -881,38 +944,44 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
       setItems([])
       setConflicts(new Set())
       setSelected(new Set())
-      setBackup(undefined)
       if (file.size > 16 * 1024 * 1024)
         throw Error(t('The file exceeds the 16 MB limit.', 'Die Datei ist größer als 16 MB.'))
-      const bytes = await file.arrayBuffer()
-      let content = ''
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const fileName = file.name.toLowerCase()
+      const json = fileName.endsWith('.json')
+      const xml = fileName.endsWith('.xml')
+      const encoding =
+        bytes[0] === 255 && bytes[1] === 254
+          ? 'utf-16le'
+          : bytes[0] === 254 && bytes[1] === 255
+            ? 'utf-16be'
+            : 'utf-8'
+      let content: string
       try {
-        content = new TextDecoder(new Uint8Array(bytes)[0] === 255 ? 'utf-16le' : 'utf-8', {
-          fatal: true,
-        }).decode(bytes)
+        content = new TextDecoder(encoding, { fatal: true }).decode(bytes)
       } catch {
-        content = new TextDecoder('windows-1252').decode(bytes)
-      }
-      if (file.name.toLowerCase().endsWith('.json')) {
-        let data: unknown
-        try {
-          data = JSON.parse(content)
-        } catch {
-          throw Error(t('This file contains invalid JSON.', 'Die Datei enthält ungültiges JSON.'))
-        }
-        if (!Array.isArray(data) || !data.length)
+        if (json || xml || encoding !== 'utf-8')
           throw Error(
             t(
-              'No Alpine Ty sessions found in this file.',
-              'Keine Alpine Ty-Sitzungen in der Datei gefunden.',
+              'Save the file as UTF-8 and try again.',
+              'Speichere die Datei als UTF-8 und versuche es erneut.',
             ),
           )
-        setBackup({ content, count: data.length })
-        return
+        content = new TextDecoder('windows-1252').decode(bytes)
       }
-      const format = file.name.toLowerCase().endsWith('.xml') ? 'xml' : 'auto'
+      // Keep only the native, sanitized preview in state. The selected
+      // profiles are validated again before the store is changed.
       const [result, saved] = await Promise.all([
-        api.invoke<api.ImportedSession[]>('import_sessions', { format, content }),
+        json
+          ? api.invoke<SessionProfile[]>('session_preview_json', { content }).then((profiles): ImportRow[] =>
+              profiles.map((backup) => ({
+                name: backup.name,
+                folder: backup.folder,
+                kind: backup.session,
+                backup,
+              })),
+            )
+          : api.invoke<api.ImportedSession[]>('import_sessions', { format: xml ? 'xml' : 'auto', content }),
         api.sessionList(),
       ])
       if (!result.length)
@@ -926,14 +995,16 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
       setItems(result)
       setConflicts(collisions)
       setSelected(
-        new Set(result.filter((item) => importable(item) && !item.warnings?.length && !collisions.has(item))),
+        new Set(result.filter((item) => importable(item) && !needsReview(item) && !collisions.has(item))),
       )
     })
   return (
     <Modal
       title={t('Import sessions', 'Sitzungen importieren')}
       icon={FileUp}
-      close={close}
+      close={() => {
+        if (!busy) close()
+      }}
       wide={!!items.length}
     >
       <div className="stack">
@@ -968,17 +1039,6 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
             }}
           />
         </label>
-        {backup && (
-          <p>
-            {backup.count === 1
-              ? t('This backup contains one session.', 'Die Sicherung enthält eine Sitzung.')
-              : t(
-                  'This backup contains ' + backup.count + ' sessions.',
-                  'Die Sicherung enthält ' + backup.count + ' Sitzungen.',
-                )}{' '}
-            {t('Existing profiles will be kept.', 'Vorhandene Profile bleiben erhalten.')}
-          </p>
-        )}
         {!!items.length && (
           <section className="import-preview" aria-label={t('Import preview', 'Importvorschau')}>
             <div className="import-summary" role="status">
@@ -996,6 +1056,14 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
                 </span>
               )}
             </div>
+            {'backup' in items[0] && (
+              <p>
+                {t(
+                  'Existing profiles stay unchanged. Choose authentication again when you connect.',
+                  'Vorhandene Profile bleiben unverändert. Wähle die Anmeldung beim Verbinden erneut.',
+                )}
+              </p>
+            )}
             {warned > 0 && (
               <p>
                 {t(
@@ -1033,17 +1101,23 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
               {items.map((item, i) => {
                 const canSelect = importable(item)
                 const conflict = conflicts.has(item)
-                const warning = !canSelect || !!item.warnings?.length || conflict
+                const via = 'backup' in item ? jumpHosts(item.backup.gateway).map(jumpAddress) : []
+                const warning = !canSelect || needsReview(item) || conflict
                 const details = (
                   <span className="import-details">
                     <span className="import-name">
                       <strong>
-                        {item.folder ? item.folder + ' / ' : ''}
-                        {item.name}
+                        {item.folder && (
+                          <>
+                            <bdi>{item.folder}</bdi> /{' '}
+                          </>
+                        )}
+                        <bdi>{item.name}</bdi>
                       </strong>
                       {item.kind.type !== 'unknown' && <small>{names[item.kind.type]}</small>}
                     </span>
-                    {canSelect && <code>{importTarget(item.kind)}</code>}
+                    {canSelect && <code dir="ltr">{importTarget(item.kind)}</code>}
+                    {!!via.length && <code dir="ltr">via {via.join(' → ')}</code>}
                     {warning && (
                       <span className={canSelect ? 'import-warning warning' : 'hint'}>
                         {canSelect && <TriangleAlert size={14} aria-hidden="true" />}
@@ -1078,18 +1152,21 @@ export function ImportDialog({ close, done }: { close: () => void; done: (n: num
         )}
         <Notice>{error}</Notice>
         <div className="bottom">
-          <button className="btn" onClick={close}>
+          <button className="btn" onClick={close} disabled={busy}>
             {t('Cancel', 'Abbrechen')}
           </button>
           <button
             className="btn primary"
-            disabled={!(toImport.length || backup) || busy}
+            disabled={!toImport.length || busy}
             onClick={() =>
               run(async () => {
+                const profiles = toImport.flatMap((row) => ('backup' in row ? [row.backup] : []))
                 await done(
-                  backup
-                    ? await api.invoke<number>('session_import_json', { content: backup.content })
-                    : await api.sessionImportAdd(toImport),
+                  profiles.length
+                    ? await api.invoke<number>('session_import_json', { content: JSON.stringify(profiles) })
+                    : await api.sessionImportAdd(
+                        toImport.filter((row): row is api.ImportedSession => !('backup' in row)),
+                      ),
                 )
                 close()
               })

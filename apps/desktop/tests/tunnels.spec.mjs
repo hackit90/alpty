@@ -34,8 +34,10 @@ test.beforeEach(async ({ page }) => {
             window.opened.push(args.profileId)
             return { id: 'ssh-' + window.opened.length, host_key_status: 'KnownOk' }
           case 'tunnel_list':
+            if (window.failLive) throw 'Could not refresh active tunnels.'
             return live ? [{ ...live, bytes_forward: window.bytes ?? 2000, bytes_return: 23 }] : []
           case 'tunnel_saved':
+            if (window.failSaved) throw 'Could not refresh saved tunnels.'
             return saved ? [saved] : []
           case 'tunnel_open':
             live = {
@@ -135,6 +137,34 @@ test('saving is opt-in, one-second live payload counters and same-tab reconnect 
   await dialog.locator('button[type=submit]').click()
   await expect(row).toContainText('Open')
   expect(await page.evaluate(() => window.startedArgs)).toMatchObject({ id: 'first', sshId: 'ssh-2' })
+})
+
+test('live refresh recovers automatically while saved-tunnel errors stay until a saved refresh succeeds', async ({
+  page,
+}) => {
+  const dialog = page.locator('dialog')
+  await dialog.locator('[name=port]').fill('8080')
+  await dialog.getByLabel('Destination port').fill('80')
+  await dialog.getByText('Open tunnel').click()
+  const row = page.locator('.tunnel-row')
+  await expect(row).toContainText('2.0 KiB')
+  await page.evaluate(() => (window.failLive = true))
+  await expect(page.getByRole('alert')).toContainText('Could not refresh active tunnels.')
+  await page.evaluate(() => {
+    window.failLive = false
+    window.bytes = 3145728
+  })
+  await expect(row).toContainText('3.0 MiB')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.evaluate(() => (window.failSaved = true))
+  await page.getByTitle('Refresh tunnels').click()
+  await expect(page.getByRole('alert')).toContainText('Could not refresh saved tunnels.')
+  await page.evaluate(() => (window.bytes = 4194304))
+  await expect(row).toContainText('4.0 MiB')
+  await expect(page.getByRole('alert')).toContainText('Could not refresh saved tunnels.')
+  await page.evaluate(() => (window.failSaved = false))
+  await page.getByTitle('Refresh tunnels').click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
 test('SOCKS5 requires a new password on reopen and a saved tunnel can be deleted while closed', async ({

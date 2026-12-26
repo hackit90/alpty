@@ -14,6 +14,8 @@ playwright-report/
 *.cast
 *.mxtsessions
 *.ppk
+*.alptyvault
+*.alptytransfer
 *.pem
 **/vault.json
 **/sessions.json

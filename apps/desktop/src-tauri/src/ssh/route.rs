@@ -12,6 +12,10 @@ const MAX_HOPS: usize = 5;
 pub struct JumpRoute<T>(pub(super) Vec<T>);
 
 impl<T> JumpRoute<T> {
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.0.iter()
+    }
+
     pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         self.0.iter_mut()
     }

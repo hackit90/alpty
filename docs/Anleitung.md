@@ -47,7 +47,7 @@ Im Windows-Terminal ergänzt du bei einfachen Strg-Kürzeln die Umschalttaste. S
 - **Importieren** liest MobaXterm-Lesezeichen aus .mxtsessions, .moba und .ini, PuTTY-Sitzungen aus .reg sowie einfache, explizite Host-Einträge aus einer OpenSSH-Konfiguration. Wähle die gewünschten Profile in der Vorschau. Die Vorschau zeigt erkannte MobaXterm-Optionen, die Alpine Ty auslässt. Dazu zählen Gateways, Proxys, TLS-Tunnel, Startbefehle und Schlüsselpfade. Einträge mit Warnung musst du einzeln auswählen. Nicht unterstützte Protokolle sind gesperrt. Kennwörter, automatisierte Anmeldeskripte und externe Include-Dateien werden nicht übernommen.
 - Der Import unterstützt auch ein [XML-Austauschformat](Migration.md#session-xml). Bei einem Namenskonflikt im selben Ordner bestätigst du jeden Import einzeln. Das bestehende Profil bleibt erhalten.
 - Prüfe die ursprüngliche Route auch bei Einträgen ohne Warnung. Ein aus MobaXterm importiertes Profil spricht den Zielhost direkt an. Richte alle erforderlichen SSH Jump Hosts vor der ersten Verbindung von Hand ein. Lass Einträge abgewählt, wenn du die benötigte Route nicht nachbilden kannst. [Vergleich und Umstieg](Migration.md)
-- Unter **Sitzungen → Exportieren** erstellst du eine JSON-Sicherung ohne Tresorverweise und ohne automatische Wiederverbindung. Der Import fügt neue Profile mit eigenen IDs hinzu. Exakte Duplikate werden übersprungen.
+- **Sitzungen → Exportieren** speichert Hostnamen, Benutzernamen und Jump Hosts im Klartext als JSON. Passwörter, private Schlüssel, Tresorverweise und automatische Wiederverbindungen bleiben außen vor. Beim Import erhalten die Profile neue IDs. Exakte Duplikate werden übersprungen. Prüfe die Anmeldung für jedes Ziel und jede Station.
 - Im **Tresor** kannst du Passwörter hinterlegen, Schlüssel aus OpenSSH-, PEM- oder PPK-Dateien übernehmen und Ed25519-, ECDSA- (P-256, P-384, P-521) oder RSA-Schlüssel (3072, 4096 Bit) erzeugen. **Passwort ändern** prüft dein bisheriges Master-Passwort und verschlüsselt den Tresor neu. Die automatische Sperre arbeitet auch bei inaktiver Oberfläche. Im Profil wählst du danach die Anmeldeart „Tresor“. Einmalig eingegebene Passwörter und der Pfad einer separat gewählten privaten Schlüsseldatei werden nicht im Profil gespeichert. Die interaktive Anmeldung verarbeitet mehrere Serverabfragen. Eine kombinierte Anmeldung mit Schlüssel und anschließender zweiter Methode fehlt.
 - Der Kreis im Terminal startet eine Ausgabeaufnahme. Das Stoppsymbol öffnet den Speicherdialog. Unter **Aufnahmen** kannst du lokale .cast-Dateien abspielen. Sichtbare Ausgaben können sensible Inhalte enthalten. Nicht gespeicherte Aufnahmen gehen beim Beenden verloren.
 - **Netzwerk** bietet TCP-Ping für einen Zielport, DNS, Traceroute, Whois und lokale TCP-Verbindungen. **⌘,** öffnet die Einstellungen. **⌘B** blendet die Seitenleiste aus.
@@ -196,6 +196,19 @@ Unter **Einstellungen → Terminal → Farben anpassen** kannst du eine eigene P
 **Ascent** ist das App-Symbol und das Standardlogo in der Kopfleiste. Unter **Einstellungen → Logo in der Kopfleiste** kannst du auch **Original** oder ein anderes Motiv wählen. Das App-Symbol bleibt dabei unverändert. [Die fünf Bergmotive als SVG](../apps/desktop/ui/public/marks).
 
 ![Die fünf Motive Ascent, Glacier, Signal, Dusk und Traverse](images/marks.png)
+
+## Einzelne Tresoreinträge übertragen
+
+In der Vorschau nach 0.8.0 kannst du Passwörter und SSH-Schlüssel in einen bestehenden Tresor übernehmen. Für einen vollständigen Gerätewechsel mit allen Einträgen nutze die [Tresorsicherung](#tresor-sichern-und-prüfen).
+
+1. Entsperre den **Tresor** und öffne **Import / Export → Einträge exportieren**. Wähle die Einträge aus. Ein Filter blendet Zeilen aus, behält aber deine Auswahl bei. Kontrolliere die Liste unter **Auswahl prüfen**.
+2. Gib dein Master-Passwort erneut ein. Wähle ein anderes Dateipasswort mit mindestens zwölf Zeichen und bestätige es. Speichere die verschlüsselte Datei als neue `.alptytransfer` außerhalb des App-Datenordners. Gib das Passwort getrennt von der Datei weiter.
+3. Entsperre am Ziel den **Tresor**. Öffne **Import / Export → Einträge importieren**. Gib das Dateipasswort ein und klicke auf **Datei wählen und prüfen**. Für eine `.alptyvault`-Sicherung im Format v2 gilt das Master-Passwort vom Tag der Sicherung.
+4. Markiere die gewünschten Einträge und wähle **Auswahl importieren**. Prüfe danach die Zuordnung in den Sitzungen. Neue Einträge erhalten neue IDs. Bestehende Verknüpfungen bleiben unverändert.
+
+Die Vorschau sperrt Einträge mit gleicher ID oder derselben Kombination aus Typ, Name und Benutzername, auch wenn sich das Passwort unterscheidet. Pro Datei sind bis zu 1.000 Einträge und 32 MiB möglich. Wenn du den Tresor sperrst, verfällt die Auswahl.
+
+Für neue oder geänderte Master-Passwörter gelten mindestens zwölf Zeichen. Ein einzelnes wiederholtes Zeichen reicht nicht. Vorhandene Passwörter funktionieren weiter. Um einen verknüpften Eintrag zu löschen, ändere zuerst die Anmeldung in den betroffenen Sitzungen und Jump Hosts.
 
 ## Tresor sichern und prüfen
 

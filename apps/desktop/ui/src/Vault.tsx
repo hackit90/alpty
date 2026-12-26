@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
+  ArrowLeftRight,
   Check,
   Copy,
   Archive,
@@ -15,9 +16,20 @@ import {
   Trash2,
   UnlockKeyhole,
 } from 'lucide-react'
-import { invoke, vaultEntryDelete, vaultEntryList, vaultEntrySave, vaultLock, type VaultEntry } from './api'
+import {
+  invoke,
+  vaultEntryDelete,
+  vaultEntryList,
+  vaultEntrySave,
+  vaultLock,
+  type VaultEntry,
+  type SessionProfile,
+} from './api'
 import { Busy, Empty, IconBtn, Modal, Notice, PageHead, native, useTask } from './common'
 import { t, uiError } from './i18n'
+import { jumpHosts } from './jump'
+import { keyLabel } from './shortcuts'
+import VaultTransfer from './VaultTransfer'
 
 // The native vault also expires when this WebView is suspended. A status
 // poll or a focus event must never prolong the lifetime of a credential.
@@ -73,7 +85,17 @@ export function useVaultTimeout(
   }, [unlocked, minutes, report])
 }
 
+function validateNewPassword(value: string) {
+  const chars = Array.from(value.trim())
+  if (chars.length < 12 || new Set(chars).size < 2)
+    throw uiError(
+      'Use at least 12 characters and avoid a single repeated character.',
+      'Verwende mindestens 12 Zeichen. Ein einzelnes wiederholtes Zeichen reicht nicht.',
+    )
+}
+
 type VaultProps = {
+  profiles: SessionProfile[]
   unlocked: boolean
   unlock: (pw: string, create?: boolean) => Promise<void>
   lock: () => Promise<void>
@@ -83,10 +105,10 @@ type VaultProps = {
 type Editor = { mode: 'add' | 'generate' } | { mode: 'edit' | 'delete'; entry: VaultEntry }
 type PublicKey = { id: string; public_key: string }
 
-export default function Vault({ unlocked, unlock, lock, notify }: VaultProps) {
+export default function Vault({ profiles, unlocked, unlock, lock, notify }: VaultProps) {
   // Locking unmounts open dialogs, file inputs and all entry metadata.
   return (
-    <div className="page">
+    <div className="page vault-page">
       {!native ? (
         <>
           <PageHead
@@ -106,7 +128,7 @@ export default function Vault({ unlocked, unlock, lock, notify }: VaultProps) {
           </Empty>
         </>
       ) : unlocked ? (
-        <Entries lock={lock} notify={notify} />
+        <Entries profiles={profiles} lock={lock} notify={notify} />
       ) : (
         <Locked unlock={unlock} notify={notify} />
       )}
@@ -137,6 +159,7 @@ function Locked({ unlock, notify }: Pick<VaultProps, 'unlock' | 'notify'>) {
       if (!password || exists === undefined) return
       if (!exists && !restore && password !== data.get('confirm'))
         throw uiError('Passwords do not match.', 'Die Passwörter stimmen nicht überein.')
+      if (!exists && !restore) validateNewPassword(password)
       form.reset()
       try {
         if (restore && !exists) {
@@ -207,13 +230,15 @@ function Locked({ unlock, notify }: Pick<VaultProps, 'unlock' | 'notify'>) {
             {!exists && !restore && (
               <p>
                 {t(
-                  'Keep your master password safe. You cannot recover the vault without it.',
-                  'Bewahre das Master-Passwort gut auf. Ohne dieses Passwort lässt sich der Tresor nicht wiederherstellen.',
+                  'Use at least 12 characters. If you lose the password, you cannot recover the vault.',
+                  'Wähle mindestens 12 Zeichen. Ohne Master-Passwort lässt sich der Tresor nicht wiederherstellen.',
                 )}
               </p>
             )}
             <label>
-              {t('Master password', 'Master-Passwort')}
+              {restore
+                ? t('Backup password', 'Passwort der Sicherung')
+                : t('Master password', 'Master-Passwort')}
               <input
                 ref={input}
                 autoFocus
@@ -263,7 +288,7 @@ function Locked({ unlock, notify }: Pick<VaultProps, 'unlock' | 'notify'>) {
           </>
         )}
         {exists === undefined && <Notice>{error}</Notice>}
-        {exists && (
+        {exists !== undefined && (
           <button className="btn" type="button" disabled={busy} onClick={() => setChecking(true)}>
             <ShieldCheck />
             {t('Verify backup', 'Sicherung prüfen')}
@@ -275,10 +300,11 @@ function Locked({ unlock, notify }: Pick<VaultProps, 'unlock' | 'notify'>) {
   )
 }
 
-function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
+function Entries({ profiles, lock, notify }: Pick<VaultProps, 'profiles' | 'lock' | 'notify'>) {
   const [entries, setEntries] = useState<VaultEntry[]>([])
   const [editor, setEditor] = useState<Editor>()
   const [changing, setChanging] = useState(false)
+  const [transferring, setTransferring] = useState(false)
   const [backups, setBackups] = useState(false)
   const [key, setKey] = useState<PublicKey>()
   const [search, setSearch] = useState('')
@@ -309,7 +335,7 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
           <RotateCw />
           {t('Change password', 'Passwort ändern')}
         </button>
-        <button className="btn" onClick={() => run(lock)} disabled={busy}>
+        <button className="btn" onClick={() => run(lock)} title={keyLabel('lock')}>
           <LockKeyhole />
           {t('Lock', 'Sperren')}
         </button>
@@ -319,15 +345,19 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
         </button>
       </PageHead>
       <div className="stack">
-        <div className="actions">
+        <div className="actions vault-tools">
           <input
             className="grow"
             aria-label={t('Search entries', 'Einträge durchsuchen')}
             type="search"
-            placeholder={t('Name or username', 'Name oder Benutzername')}
+            placeholder={t('Name or username', 'Name oder Login')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          <button className="btn" disabled={busy} onClick={() => setTransferring(true)}>
+            <ArrowLeftRight />
+            Import / Export
+          </button>
           <button className="btn" disabled={busy} onClick={() => setBackups(true)}>
             <Archive />
             {t('Backups', 'Sicherungen')}
@@ -414,6 +444,18 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
           )
         )}
       </div>
+      {transferring && (
+        <VaultTransfer
+          entries={entries}
+          close={() => setTransferring(false)}
+          done={(message) => {
+            setTransferring(false)
+            setSearch('')
+            notify(message)
+            void refresh()
+          }}
+        />
+      )}
       {backups && <Backups close={() => setBackups(false)} save />}
       {changing && (
         <ChangePassword
@@ -424,7 +466,9 @@ function Entries({ lock, notify }: Pick<VaultProps, 'lock' | 'notify'>) {
           }}
         />
       )}
-      {editor && <EntryDialog editor={editor} close={() => setEditor(undefined)} done={saved} />}
+      {editor && (
+        <EntryDialog profiles={profiles} editor={editor} close={() => setEditor(undefined)} done={saved} />
+      )}
       {key && <PublicKeyDialog value={key.public_key} close={() => setKey(undefined)} notify={notify} />}
     </>
   )
@@ -551,6 +595,7 @@ function ChangePassword({ close, done }: { close: () => void; done: () => void }
         form.querySelector<HTMLInputElement>('[name=next]')?.select()
         throw uiError('Choose a different master password.', 'Wähle ein anderes Master-Passwort.')
       }
+      validateNewPassword(newPassword)
       form.reset()
       await invoke('vault_change_password', { currentPassword, newPassword })
       done()
@@ -587,8 +632,8 @@ function ChangePassword({ close, done }: { close: () => void; done: () => void }
         </label>
         <p className="hint">
           {t(
-            'You’ll need the new password to unlock this vault. Older backups still require their original password.',
-            'Zum Entsperren brauchst du künftig das neue Passwort. Ältere Sicherungen benötigen weiterhin ihr ursprüngliches Passwort.',
+            'Use at least 12 characters. Older backups still require their original password.',
+            'Wähle mindestens 12 Zeichen. Ältere Sicherungen benötigen weiterhin ihr ursprüngliches Passwort.',
           )}
         </p>
         <Notice>{error}</Notice>
@@ -607,10 +652,12 @@ function ChangePassword({ close, done }: { close: () => void; done: () => void }
 }
 
 function EntryDialog({
+  profiles,
   editor,
   close,
   done,
 }: {
+  profiles: SessionProfile[]
   editor: Editor
   close: () => void
   done: (message: string, key?: PublicKey) => void
@@ -622,6 +669,35 @@ function EntryDialog({
     if (!busy) close()
   }
   if (editor.mode === 'delete') {
+    const id = editor.entry.id
+    const usedBy = profiles.filter(
+      ({ session, gateway }) =>
+        ('vault_id' in session && session.vault_id === id) ||
+        jumpHosts(gateway).some((hop) => hop.vault_id === id),
+    )
+    if (usedBy.length)
+      return (
+        <Modal title={t('Entry in use', 'Eintrag in Verwendung')} icon={LockKeyhole} close={cancel}>
+          <div className="stack">
+            <p>
+              {t(
+                'Change the credentials in these saved sessions before deleting this entry. Check their jump hosts too.',
+                'Ändere vor dem Löschen die Zugangsdaten dieser gespeicherten Sitzungen. Prüfe dabei auch die Jump Hosts.',
+              )}
+            </p>
+            <ul className="vault-review">
+              {usedBy.map((profile) => (
+                <li key={profile.id}>
+                  <bdi>{[profile.folder, profile.name].filter(Boolean).join(' / ')}</bdi>
+                </li>
+              ))}
+            </ul>
+            <button className="btn" onClick={cancel}>
+              {t('Close', 'Schließen')}
+            </button>
+          </div>
+        </Modal>
+      )
     return (
       <Modal title={t('Delete entry', 'Eintrag löschen')} icon={Trash2} close={cancel}>
         <div className="stack">
@@ -673,10 +749,14 @@ function EntryDialog({
     }
     if (importing) {
       const passphrase = String(data.get('passphrase') || '')
+      const field = form.querySelector<HTMLInputElement>('input[name=passphrase]')
+      if (field) field.value = ''
       const id = await invoke<string | null>('vault_import_key', { label, username, passphrase })
       if (id) done(t('SSH key imported.', 'SSH-Schlüssel importiert.'))
       return
     }
+    const field = form.querySelector<HTMLInputElement>('input[name=secret]')
+    if (field) field.value = ''
     await vaultEntrySave(entry?.id ?? null, label, kind, username, String(data.get('secret') || ''))
     done(t('Entry saved.', 'Eintrag gespeichert.'))
   }
@@ -756,7 +836,7 @@ function EntryDialog({
           <>
             <label>
               {t('Key file passphrase (optional)', 'Passphrase der Schlüsseldatei (optional)')}
-              <input key="passphrase" type="password" name="passphrase" autoComplete="off" />
+              <input key="passphrase" type="password" name="passphrase" disabled={busy} autoComplete="off" />
             </label>
             <div className="hint">
               {t(
@@ -776,6 +856,7 @@ function EntryDialog({
               <input
                 key="password"
                 name="secret"
+                disabled={busy}
                 type="password"
                 autoComplete="new-password"
                 required={!entry}

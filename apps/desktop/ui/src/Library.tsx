@@ -272,6 +272,7 @@ export default function Library(props: Props) {
   } = props
   const popup = useRef<HTMLDivElement>(null)
   const [folder, chooseFolder] = useState<ProfileFolder>()
+  const [exporting, confirmExport] = useState(false)
   const [menu, showMenu] = useState<SessionMenu>(),
     [query, setQuery] = useState('')
   const [grid, useGrid] = useStored('grid', false)
@@ -497,7 +498,7 @@ export default function Library(props: Props) {
           <PageHead title={titles[page]}>
             {page === 'profiles' ? (
               <>
-                <button className="btn" disabled={!profiles.length} onClick={download}>
+                <button className="btn" disabled={!profiles.length} onClick={() => confirmExport(true)}>
                   <FileDown />
                   {t('Export', 'Exportieren')}
                 </button>
@@ -631,6 +632,43 @@ export default function Library(props: Props) {
           <Keyboard size={16} />
           {t('Keyboard shortcuts', 'Tastenkürzel')} <kbd>{keyLabel('help')}</kbd>
         </button>
+      )}
+      {exporting && (
+        <Modal
+          title={t('Export sessions', 'Sitzungen exportieren')}
+          icon={FileDown}
+          close={() => confirmExport(false)}
+        >
+          <div className="stack">
+            <p>
+              {t(
+                'The JSON file contains all saved sessions, including hostnames, usernames and jump hosts, in plain text.',
+                'Die JSON-Datei enthält alle gespeicherten Sitzungen mit Hostnamen, Benutzernamen und Jump Hosts im Klartext.',
+              )}
+            </p>
+            <p>
+              {t(
+                'Passwords and keys stay on this device. Choose a new file name in a private folder.',
+                'Passwörter und Schlüssel bleiben auf diesem Gerät. Wähle einen neuen Dateinamen in einem privaten Ordner.',
+              )}
+            </p>
+            <div className="bottom">
+              <button className="btn" onClick={() => confirmExport(false)}>
+                {t('Cancel', 'Abbrechen')}
+              </button>
+              <button
+                className="btn primary"
+                onClick={() => {
+                  confirmExport(false)
+                  download()
+                }}
+              >
+                <FileDown />
+                {t('Choose location', 'Speicherort wählen')}
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
       {folder && (
         <FolderPicker

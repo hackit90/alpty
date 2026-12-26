@@ -437,7 +437,9 @@ export default function Tunnels({
   const [adding, setAdding] = useState(false)
   const [action, setAction] = useState<Action>()
   const [copied, setCopied] = useState('')
-  const [error, setError] = useState('')
+  const [copyError, setCopyError] = useState('')
+  const [liveError, setLiveError] = useState('')
+  const [savedError, setSavedError] = useState('')
   const [loading, setLoading] = useState(false)
   const version = useRef(0)
   const pending = useRef(false)
@@ -446,20 +448,23 @@ export default function Tunnels({
     if (poll && (pending.current || document.hidden)) return
     const request = ++version.current
     pending.current = true
-    if (!poll) {
-      setLoading(true)
-      setError('')
-    }
+    if (!poll) setLoading(true)
     try {
       const [active, presets] = await Promise.allSettled([
         tunnelList(),
         poll ? Promise.resolve(undefined) : invoke<Saved[]>('tunnel_saved'),
       ])
       if (request !== version.current) return
-      if (active.status === 'fulfilled') setRows(active.value)
-      else setError(String(active.reason))
-      if (presets.status === 'rejected') setError(String(presets.reason))
-      else if (!poll) setSaved(presets.value || [])
+      if (active.status === 'fulfilled') {
+        setRows(active.value)
+        setLiveError('')
+      } else setLiveError(String(active.reason))
+      if (!poll) {
+        if (presets.status === 'fulfilled') {
+          setSaved(presets.value || [])
+          setSavedError('')
+        } else setSavedError(String(presets.reason))
+      }
     } finally {
       if (request === version.current) {
         pending.current = false
@@ -484,8 +489,9 @@ export default function Tunnels({
     try {
       await navigator.clipboard.writeText(address)
       setCopied(id)
+      setCopyError('')
     } catch {
-      setError(t('Could not copy the address.', 'Adresse konnte nicht kopiert werden.'))
+      setCopyError(t('Could not copy the address.', 'Adresse konnte nicht kopiert werden.'))
     }
   }
   const stopped = saved.filter((item) => !rows.some((row) => row.saved_id === item.id))
@@ -520,7 +526,7 @@ export default function Tunnels({
           </button>
         )}
       </PageHead>
-      <Notice>{error}</Notice>
+      <Notice>{liveError || savedError || copyError}</Notice>
       {items.length > 0 ? (
         <div className="list">
           {items.map((row) => {
@@ -626,7 +632,8 @@ export default function Tunnels({
         </div>
       ) : (
         !loading &&
-        !error && (
+        !liveError &&
+        !savedError && (
           <Empty icon={Waypoints} title={t('No active tunnels', 'Keine aktiven Tunnel')}>
             <p>
               {sessions.length > 0

@@ -109,6 +109,8 @@ export const RdpTools = forwardRef<ToolsHandle, Props>(function RdpTools(
   const [resolution, setResolution] = useState('pane')
   const serial = useRef(0)
   const pending = useRef<number>()
+  const desktopEpoch = useRef<string>()
+  const dialogVersion = useRef(0)
   const incoming = useRef<HTMLTextAreaElement>(null)
   const foreground = useSyncExternalStore(onVisibilityChange, () => !document.hidden)
   const enabled = !!id && active && !viewOnly && foreground
@@ -156,6 +158,7 @@ export const RdpTools = forwardRef<ToolsHandle, Props>(function RdpTools(
   }
 
   function clearDialog() {
+    dialogVersion.current++
     open(undefined)
     pending.current = undefined
     setReceived('')
@@ -168,19 +171,25 @@ export const RdpTools = forwardRef<ToolsHandle, Props>(function RdpTools(
   }
   function send(action: Action) {
     if (!id || !caps || !enabled || (action.kind !== 'resize' && revocation)) return
-    if (action.kind !== 'resize') requested.current = caps.epoch
-    const event = { type: 'tool', epoch: caps.epoch, action }
+    const { epoch } = caps
+    const version = dialogVersion.current
+    const current = () =>
+      desktopEpoch.current === epoch && (action.kind === 'resize' || dialogVersion.current === version)
+    if (action.kind !== 'resize') requested.current = epoch
+    const event = { type: 'tool', epoch, action }
     void invoke('rdp_input', { id, events: [event] })
       .then(() => {
-        if (action.kind === 'offer') setDraft((current) => (current === action.text ? '' : current))
+        if (action.kind === 'offer' && current()) setDraft((text) => (text === action.text ? '' : text))
       })
       .catch(() => {
+        if (!current()) return
         if (action.kind === 'resize') setDisplay('busy')
         else setStatus('busy')
       })
   }
   useImperativeHandle(ref, () => ({
     reset() {
+      desktopEpoch.current = undefined
       requested.current = undefined
       revoking.current = undefined
       markRevoke(undefined)
@@ -195,6 +204,7 @@ export const RdpTools = forwardRef<ToolsHandle, Props>(function RdpTools(
     },
     receive(event) {
       if (event.type === 'tools') {
+        desktopEpoch.current = event.epoch
         if (requested.current !== event.epoch) requested.current = undefined
         if (
           !event.offered &&
@@ -236,10 +246,12 @@ export const RdpTools = forwardRef<ToolsHandle, Props>(function RdpTools(
 
   async function copy() {
     if (!received || !enabled) return
+    const version = dialogVersion.current
     try {
       await navigator.clipboard.writeText(received)
-      setStatus('copied')
+      if (version === dialogVersion.current) setStatus('copied')
     } catch {
+      if (version !== dialogVersion.current) return
       incoming.current?.select()
       setStatus('select')
     }

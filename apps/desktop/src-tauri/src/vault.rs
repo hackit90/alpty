@@ -19,6 +19,7 @@ use zeroize::{ZeroizeOnDrop, Zeroizing};
 pub(crate) mod backup;
 mod file;
 mod session;
+pub(crate) mod transfer;
 pub use session::VaultSlot;
 
 const CURRENT_VERSION: u8 = 2;
@@ -225,6 +226,17 @@ pub struct EntryInfo {
     username: Option<String>,
 }
 
+impl From<&VaultEntry> for EntryInfo {
+    fn from(entry: &VaultEntry) -> Self {
+        Self {
+            id: entry.id.clone(),
+            label: entry.label.clone(),
+            kind: entry.kind.clone(),
+            username: entry.username.clone(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct GeneratedKey {
     id: String,
@@ -288,6 +300,7 @@ pub struct Vault {
     // never be committed to a different unlock, even for the same vault file.
     session: Uuid,
     idle: session::Idle,
+    pending_import: Option<transfer::Pending>,
 }
 
 impl Vault {
@@ -315,6 +328,7 @@ impl Vault {
             version: CURRENT_VERSION,
             session: Uuid::new_v4(),
             idle: session::Idle::default(),
+            pending_import: None,
         };
         vault.previous = vault.encode(&vault.key)?;
         Ok(vault)
@@ -341,13 +355,12 @@ impl Vault {
         self.version == CURRENT_VERSION
     }
 
-    fn decode(
-        path: &Path,
+    fn open_envelope(
         master_password: &str,
-        previous: Vec<u8>,
+        previous: &[u8],
         allow_legacy: bool,
-    ) -> Result<Self, VaultError> {
-        let file: VaultFile = serde_json::from_slice(&previous).map_err(|_| VaultError::Invalid)?;
+    ) -> Result<(VaultFile, FileKey), VaultError> {
+        let file: VaultFile = serde_json::from_slice(previous).map_err(|_| VaultError::Invalid)?;
         if file.version != CURRENT_VERSION && !(allow_legacy && file.version == 0) {
             return Err(VaultError::Invalid);
         }
@@ -368,6 +381,16 @@ impl Vault {
             p_cost,
         }
         .derive(master_password)?;
+        Ok((file, key))
+    }
+
+    fn decode(
+        path: &Path,
+        master_password: &str,
+        previous: Vec<u8>,
+        allow_legacy: bool,
+    ) -> Result<Self, VaultError> {
+        let (file, key) = Self::open_envelope(master_password, &previous, allow_legacy)?;
         let cipher = make_cipher(&key.bytes);
         let entries = match (file.version, file.sealed, file.entries) {
             (CURRENT_VERSION, Some(sealed), None) => {
@@ -409,14 +432,19 @@ impl Vault {
             version: file.version,
             session: Uuid::new_v4(),
             idle: session::Idle::default(),
+            pending_import: None,
         })
     }
 
     fn encode(&self, key: &FileKey) -> Result<Vec<u8>, VaultError> {
+        Self::encode_payload(&self.entries, key)
+    }
+
+    fn encode_payload(payload: &impl Serialize, key: &FileKey) -> Result<Vec<u8>, VaultError> {
         let mut nonce = [0u8; 12];
         getrandom::fill(&mut nonce).map_err(|_| VaultError::Rng)?;
         let plaintext =
-            Zeroizing::new(serde_json::to_vec(&self.entries).map_err(|_| VaultError::Invalid)?);
+            Zeroizing::new(serde_json::to_vec(payload).map_err(|_| VaultError::Invalid)?);
         let ciphertext = make_cipher(&key.bytes)
             .encrypt(&aes_gcm::Nonce::from(nonce), plaintext.as_slice())
             .map_err(|_| VaultError::Encrypt)?;
@@ -470,6 +498,7 @@ impl Vault {
         write(&self.path, &bytes)?;
         self.previous = bytes;
         self.version = CURRENT_VERSION;
+        self.pending_import = None;
         Ok(())
     }
 
@@ -481,15 +510,7 @@ impl Vault {
     }
 
     pub fn list(&self) -> Vec<EntryInfo> {
-        self.entries
-            .iter()
-            .map(|e| EntryInfo {
-                id: e.id.clone(),
-                label: e.label.clone(),
-                kind: e.kind.clone(),
-                username: e.username.clone(),
-            })
-            .collect()
+        self.entries.iter().map(EntryInfo::from).collect()
     }
 
     pub fn put(&mut self, mut entry: VaultEntry) -> Result<String, VaultError> {

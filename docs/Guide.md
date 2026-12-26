@@ -5,7 +5,7 @@
 - [Connect over SSH](#connecting) · [Jump hosts](#ssh-jump-hosts) · [Reconnect](#automatic-reconnect)
 - [Transfer and edit files](#working-with-remote-files) · [Arrange terminals](#working-across-terminals) · [Record macros](#terminal-macros)
 - [Keyboard shortcuts](#keyboard-shortcuts) · [Color schemes](#color-schemes) · [Header logos](#header-logos)
-- [Vault backups](#vault-backups) · [Local Git repositories](#local-git-repositories)
+- [Transfer vault entries](#transfer-vault-entries) · [Vault backups](#vault-backups) · [Local Git repositories](#local-git-repositories)
 - [Tunnels, X11 and the vault](#connections-and-local-storage) · [RDP](#rdp) · [VNC](#vnc)
 
 Alpine Ty opens in English. Select **Deutsch** in the top bar or under **Settings → Language**. The app remembers your choice on this device.
@@ -124,12 +124,26 @@ Use **Settings → Terminal → Customize colors** to edit the terminal palette 
 
 ## Connections and local storage
 
-- **Sessions** support folders, tags, favorites and an optional history. Import MobaXterm bookmarks, PuTTY registry exports, [session XML](Migration.md#session-xml) and explicit OpenSSH host entries. Review the preview warnings. MobaXterm gateways require manual setup before connecting. JSON backups omit vault references, secrets and automatic reconnect settings.
+- **Sessions** support folders, tags, favorites and an optional history. Import MobaXterm bookmarks, PuTTY registry exports, [session XML](Migration.md#session-xml) and explicit OpenSSH host entries. Review the preview warnings. MobaXterm gateways require manual setup before connecting.
+- **Sessions → Export** writes hostnames, usernames and jump hosts to a plain-text JSON file. Passwords, private keys, vault references and automatic reconnect settings are excluded. Import skips exact duplicates and assigns new IDs to imported profiles. Review authentication for each destination and hop.
 - **SSH tunnels** support local forwarding, remote forwarding between loopback addresses and a local SOCKS5 proxy with password authentication (TCP only). Use **Save tunnel** on an active connection to a saved profile. Local and remote forwards can reopen after automatic SSH reconnect in the same tab if the verified route still matches. New tabs start with listeners closed. SOCKS5 requires a fresh password. The traffic counters measure payload bytes since the listener opened.
 - **X11** runs a sandboxed WebAssembly X server in each X11 tab. Enable X11 forwarding and install `xauth` on the SSH server. Alpine Ty opens no local X11 port and needs no XQuartz. Use only trusted apps because windows in a tab share a display.
 - **Vault** stores passwords and keys using Argon2id and AES-256-GCM. Generate Ed25519, ECDSA P-256/P-384/P-521 or RSA 3072/4096 keys, or import OpenSSH, PEM and PuTTY PPK files. The native backend enforces idle lock. **Vault → Change password** re-encrypts the collection after checking the current password. Profiles, snippets, macros and recordings are outside the encrypted vault.
 - **Terminals** support explicit multi-session input, reusable snippets, output recording and local playback in asciicast v2 format. Recordings may contain sensitive output.
 - **Other protocols** include serial and plaintext Telnet. The serial dialog refreshes the port list and lets you choose CR, LF or CRLF for Enter. **Send break** requests confirmation before a 250 ms signal. Mosh requires installed tools on both computers. Some diagnostics also require system utilities.
+
+## Transfer vault entries
+
+The preview following 0.8.0 can add selected passwords and SSH keys to an existing vault. To move the entire collection to a new device, use a [vault backup](#vault-backups).
+
+1. Unlock **Vault** and choose **Import / Export → Export entries**. Select the entries to transfer. Filtering keeps hidden rows selected. Check the full list under **Review selection**.
+2. Re-enter your master password. Choose and confirm a different file password of at least 12 characters. Save the encrypted file with a new `.alptytransfer` name outside the app data folder. Share its password separately.
+3. Unlock the destination **Vault** and choose **Import / Export → Import entries**. Enter the file password and select **Choose file and preview**. For a v2 `.alptyvault` backup, use the master password in effect when you made the backup.
+4. Select the entries and choose **Import selected**. Each imported entry gets a new ID. Existing session links stay intact. Assign the new entries to the appropriate sessions.
+
+The preview blocks matching IDs and entries with the same type, name and username, even if the passwords differ. Selective transfers support up to 1,000 entries and 32 MiB per file. Locking the vault clears the selection.
+
+New or changed master passwords require at least 12 characters. A single repeated character is rejected. Existing passwords still work. Before deleting an entry, remove its links from saved sessions and jump hosts.
 
 ## Vault backups
 

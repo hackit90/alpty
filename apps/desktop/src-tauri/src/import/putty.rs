@@ -1,6 +1,8 @@
 //! Read the connection fields of a PuTTY .reg export as inert text. No
 //! Windows registry access, external commands, file paths or password fields.
-use super::{valid_host, ImportedSession, ImportedSessionKind};
+use super::{
+    valid_host, valid_serial, valid_user, ImportWarning, ImportedSession, ImportedSessionKind,
+};
 
 const SESSIONS: &str = r"HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\";
 
@@ -34,7 +36,10 @@ fn section_name(header: &str) -> Option<String> {
         });
     }
     let name = String::from_utf8(decoded).unwrap_or_else(|_| encoded.to_owned());
-    if name.eq_ignore_ascii_case("Default Settings") || name.contains(char::is_control) {
+    if name.eq_ignore_ascii_case("Default Settings")
+        || !super::valid_text(&name, 1024)
+        || name.trim().is_empty()
+    {
         return None;
     }
     Some(name)
@@ -70,6 +75,7 @@ struct Record {
     port: Option<u32>,
     serial_line: Option<String>,
     speed: Option<u32>,
+    warnings: Vec<ImportWarning>,
 }
 
 impl Record {
@@ -85,7 +91,19 @@ impl Record {
             "\"portnumber\"" => self.port = Some(dword(value).unwrap_or_default()),
             "\"serialline\"" => self.serial_line = quoted(value),
             "\"serialspeed\"" => self.speed = Some(dword(value).unwrap_or_default()),
+            r#""proxymethod""# if dword(value) != Some(0) => self.warn(ImportWarning::Proxy),
+            r#""publickeyfile""# if value != r#""""# => self.warn(ImportWarning::IdentityFile),
+            r#""remotecommand""# | r#""remotecommand2""# if value != r#""""# => {
+                self.warn(ImportWarning::StartupCommand)
+            }
+            r#""portforwardings""# if value != r#""""# => self.warn(ImportWarning::OmittedFields),
             _ => {}
+        }
+    }
+
+    fn warn(&mut self, warning: ImportWarning) {
+        if !self.warnings.contains(&warning) {
+            self.warnings.push(warning);
         }
     }
 
@@ -102,7 +120,7 @@ impl Record {
                     }
                     _ => raw,
                 };
-                if !valid_host(&host) {
+                if !valid_host(&host) || username.as_deref().is_some_and(|u| !valid_user(u)) {
                     return None;
                 }
                 let port =
@@ -125,7 +143,7 @@ impl Record {
                 }
             }
             "serial" => {
-                let port = self.serial_line.filter(|s| !s.is_empty())?;
+                let port = self.serial_line.filter(|s| valid_serial(s))?;
                 let baud_rate = self.speed.unwrap_or(9600);
                 if !(300..=4_000_000).contains(&baud_rate) {
                     return None;
@@ -139,18 +157,21 @@ impl Record {
             folder: None,
             icon_nr,
             kind,
-            warnings: Vec::new(),
+            warnings: self.warnings,
         })
     }
 }
 
-pub(super) fn parse(content: &str) -> Vec<ImportedSession> {
+pub(super) fn parse(content: &str) -> Result<Vec<ImportedSession>, String> {
     let mut output = Vec::new();
     let mut current: Option<Record> = None;
     for line in content.lines().map(str::trim) {
         if line.starts_with('[') {
             if let Some(session) = current.take().and_then(Record::into_session) {
                 output.push(session);
+                if output.len() > super::MAX_SESSIONS {
+                    return Err(super::too_many());
+                }
             }
             current = section_name(line).map(|name| Record {
                 name,
@@ -163,7 +184,10 @@ pub(super) fn parse(content: &str) -> Vec<ImportedSession> {
     if let Some(session) = current.and_then(Record::into_session) {
         output.push(session);
     }
-    output
+    if output.len() > super::MAX_SESSIONS {
+        return Err(super::too_many());
+    }
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -184,6 +208,7 @@ mod tests {
 "PortNumber"=dword:000008ae
 "UserName"="ACME\\admin"
 "ProxyPassword"="hidden"
+"ProxyMethod"=dword:00000002
 "PublicKeyFile"="C:\\hidden.ppk"
 "RemoteCommand"="hidden"
 
@@ -194,6 +219,14 @@ mod tests {
         let sessions = crate::import::parse(content, "auto").unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].name, "Lab SSH");
+        assert_eq!(
+            sessions[0].warnings,
+            [
+                ImportWarning::Proxy,
+                ImportWarning::IdentityFile,
+                ImportWarning::StartupCommand
+            ]
+        );
         assert!(
             matches!(&sessions[0].kind, ImportedSessionKind::Ssh {host, port:2222, username} if host=="server.example" && username.as_deref()==Some(r"ACME\admin"))
         );

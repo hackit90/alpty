@@ -1,0 +1,72 @@
+.vault-tools,
+.vault-page .pagehead,
+.vault-page .pagehead .actions,
+.vault-transfer .bottom {
+  flex-wrap: wrap;
+}
+.vault-tools input[type='search'] {
+  flex: 1 1 160px;
+}
+.vault-direction,
+.vault-selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vault-direction .btn {
+  flex: 1;
+}
+.vault-direction [aria-pressed='true'] {
+  color: var(--brand);
+  border-color: var(--brand);
+  background: var(--hover);
+}
+.vault-picks,
+.vault-review {
+  overflow: auto;
+  max-height: min(34vh, 312px);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.vault-picks {
+  border-block: 1px solid var(--edge);
+}
+.vault-picks label.check {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 9px 5px;
+}
+.vault-picks label + label {
+  border-top: 1px solid var(--edge);
+}
+.vault-picks label:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+.vault-picks label:has(:checked),
+.vault-picks label:has(:enabled):hover {
+  background: var(--hover);
+}
+.vault-picks small {
+  display: block;
+  color: var(--muted);
+}
+.vault-picks p {
+  padding: 12px;
+}
+.vault-review {
+  max-height: 16vh;
+  padding-left: 18px;
+  margin: 8px 0 0;
+}
+.vault-transfer > .textbutton {
+  align-self: flex-start;
+}
+@media (max-width: 540px) {
+  .vault-transfer .fields {
+    flex-direction: column;
+  }
+}

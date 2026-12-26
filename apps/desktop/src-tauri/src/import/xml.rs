@@ -9,7 +9,7 @@ use quick_xml::{
 };
 use std::collections::BTreeMap;
 
-const MAX_SESSIONS: usize = 4096;
+use super::MAX_SESSIONS;
 const MAX_DEPTH: usize = 32;
 
 pub(super) fn preview(content: &str) -> Result<Vec<ImportPreview>, String> {
@@ -92,11 +92,10 @@ fn attributes(tag: &BytesStart<'_>) -> Option<Fields> {
             _ => &key,
         };
         let value = attr.normalized_value(XmlVersion::Explicit1_0).ok()?;
-        if value.contains(|c: char| {
-            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        }) || fields
-            .insert(key.to_owned(), value.trim().to_owned())
-            .is_some()
+        if !super::valid_text(&value, 4096)
+            || fields
+                .insert(key.to_owned(), value.trim().to_owned())
+                .is_some()
         {
             return None;
         }
@@ -136,16 +135,7 @@ fn row(mut fields: Fields, mut path: String) -> Option<ImportPreview> {
     let (kind, icon_nr) = match protocol.as_str() {
         "serial" => {
             let port = fields.remove("port")?;
-            let com = port
-                .to_ascii_uppercase()
-                .strip_prefix("COM")
-                .is_some_and(|n| n.parse::<u16>().is_ok_and(|n| n > 0));
-            if !com
-                && !((port.starts_with("/dev/tty") || port.starts_with("/dev/cu."))
-                    && port[5..]
-                        .chars()
-                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_')))
-            {
+            if !super::valid_serial(&port) {
                 return None;
             }
             let baud_rate = fields
@@ -175,7 +165,7 @@ fn row(mut fields: Fields, mut path: String) -> Option<ImportPreview> {
             } else {
                 None
             };
-            if username.as_ref().is_some_and(|v| v.len() > 256) {
+            if username.as_ref().is_some_and(|v| !super::valid_user(v)) {
                 return None;
             }
             match protocol.as_str() {

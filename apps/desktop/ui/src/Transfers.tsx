@@ -255,6 +255,9 @@ export function useTransfers(
   }
 
   const busy = rows.filter(active).length
+  const failed = rows.filter((row) => row.status === 'failed').length
+  const cancelled = rows.filter((row) => row.status === 'cancelled').length
+  const succeeded = rows.length - busy - failed - cancelled
   const dropProps = {
     'data-transferring': picking || review || busy > 0 ? 'true' : undefined,
     onDragOver(event: DragEvent<HTMLElement>) {
@@ -438,7 +441,11 @@ export function useTransfers(
               {collapsed ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
               <span className="truncate">{t('Transfers', 'Übertragungen')}</span>
               <small aria-live="polite">
-                {rows.length - busy}/{rows.length}
+                {succeeded}/{rows.length}
+                {!!failed && (
+                  <span className="transfer-failed">{t(` · ${failed} failed`, ` · ${failed} Fehler`)}</span>
+                )}
+                {!!cancelled && t(` · ${cancelled} cancelled`, ` · ${cancelled} abgebrochen`)}
               </small>
             </button>
             {busy > 0 && (

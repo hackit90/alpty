@@ -1,4 +1,5 @@
 import { Parameters } from './ParameterDialog'
+import { guardLineTransfer } from './PasteReview'
 import { parameterNames } from './parameters'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -106,6 +107,7 @@ export function MacroEditor({
   saved,
   close,
   recorded = false,
+  notice,
   snippets = [],
   templates = [],
 }: {
@@ -114,6 +116,7 @@ export function MacroEditor({
   snippets?: Snippet[]
   templates?: Macro[]
   recorded?: boolean
+  notice?: string
   saved: (items: Macro[]) => void
   close: () => void
 }) {
@@ -197,6 +200,7 @@ export function MacroEditor({
           </>
         ) : (
           <>
+            <Notice>{notice}</Notice>
             <label>
               {t('Macro name', 'Makroname')}
               <input
@@ -240,19 +244,9 @@ export function MacroEditor({
                     autoCorrect="off"
                     autoComplete="off"
                     value={s.text}
-                    onPaste={(e) => {
-                      if (/[\r\n]/.test(e.clipboardData.getData('text/plain'))) {
-                        e.preventDefault()
-                        e.currentTarget.setCustomValidity(
-                          t('Paste one line per step.', 'Füge pro Schritt nur eine Zeile ein.'),
-                        )
-                        e.currentTarget.reportValidity()
-                      }
-                    }}
-                    onChange={(e) => {
-                      e.target.setCustomValidity('')
-                      patch(i, { text: e.target.value })
-                    }}
+                    onPaste={(e) => guardLineTransfer(e, setError)}
+                    onDrop={(e) => guardLineTransfer(e, setError)}
+                    onChange={(e) => patch(i, { text: e.target.value })}
                   />
                   <input
                     type="checkbox"
@@ -297,6 +291,8 @@ export function MacroEditor({
                         value={s.waitFor}
                         autoComplete="off"
                         spellCheck={false}
+                        onPaste={(e) => guardLineTransfer(e, setError)}
+                        onDrop={(e) => guardLineTransfer(e, setError)}
                         onChange={(e) => patch(i, { waitFor: e.target.value })}
                         maxLength={128}
                       />

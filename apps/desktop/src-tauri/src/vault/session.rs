@@ -42,6 +42,11 @@ impl Vault {
 }
 
 impl Idle {
+    #[cfg(test)]
+    pub(super) fn expire_for_test(&mut self) {
+        self.wall -= self.timeout;
+    }
+
     fn expired(&self) -> bool {
         // Monotonic time catches a clock adjustment. Wall time also counts
         // time asleep on systems whose monotonic clock pauses in suspend.

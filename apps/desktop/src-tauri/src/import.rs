@@ -6,10 +6,21 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{SessionKind, SessionProfile};
 
+mod backup;
+pub(crate) use backup::{export_data, parse_backup, prepare_backup, write_backup};
 mod putty;
 mod xml;
 
 pub const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SESSIONS: usize = 4096;
+
+fn too_many() -> String {
+    crate::ui_text(
+        "Choose a file with at most 4,096 sessions.",
+        "Wähle eine Datei mit höchstens 4096 Sitzungen.",
+    )
+    .into()
+}
 
 /// Preview-only notices. Never return the omitted commands, proxy credentials,
 /// key paths or gateway addresses to the WebView.
@@ -186,9 +197,8 @@ pub fn strip_credentials(profile: &mut SessionProfile) {
             auth_kind,
             ..
         } => {
-            if vault_id.take().is_some() || auth_kind == "vault" {
-                *auth_kind = "password".into();
-            }
+            *vault_id = None;
+            *auth_kind = "password".into();
         }
         SessionKind::Rdp { vault_id, .. } => {
             *vault_id = None;
@@ -230,29 +240,25 @@ pub fn parse(content: &str, format: &str) -> Result<Vec<ImportedSession>, String
 
 pub fn preview(content: &str, format: &str) -> Result<Vec<ImportPreview>, String> {
     if content.len() > MAX_IMPORT_BYTES {
-        return Err(crate::ui_text(
-            "The file exceeds 16 MiB.",
-            "Die Datei ist größer als 16 MiB.",
-        )
-        .into());
+        return Err(backup::size_limit());
     }
     let content = content.trim_start_matches('\u{feff}');
     let sessions = match format {
         "xml" => return xml::preview(content),
         "auto" if content.trim_start().starts_with('<') => return xml::preview(content),
-        "mobaxterm" => return Ok(preview_bookmarks(content)),
-        "openssh" => parse_openssh(content),
-        "putty" => putty::parse(content),
-        "auto" if putty::looks_like_registry(content) => putty::parse(content),
+        "mobaxterm" => return preview_bookmarks(content),
+        "openssh" => parse_openssh(content)?,
+        "putty" => putty::parse(content)?,
+        "auto" if putty::looks_like_registry(content) => putty::parse(content)?,
         "auto" => {
             // A MobaXterm.ini file can contain unrelated sensitive sections.
             if content
                 .lines()
                 .any(|s| s.trim_start().starts_with('[') || bookmark_fields(s).is_some())
             {
-                return Ok(preview_bookmarks(content));
+                return preview_bookmarks(content);
             }
-            parse_openssh(content)
+            parse_openssh(content)?
         }
         _ => {
             return Err(
@@ -267,12 +273,13 @@ pub fn preview(content: &str, format: &str) -> Result<Vec<ImportPreview>, String
 /// individual .moba exports. Ignore all non-bookmark INI sections.
 pub fn parse_mxtsessions(content: &str) -> Vec<ImportedSession> {
     preview_bookmarks(content)
+        .unwrap_or_default()
         .into_iter()
         .filter_map(ImportPreview::into_session)
         .collect()
 }
 
-fn preview_bookmarks(content: &str) -> Vec<ImportPreview> {
+fn preview_bookmarks(content: &str) -> Result<Vec<ImportPreview>, String> {
     let mut sessions = Vec::new();
     let mut in_bookmarks = true;
     let mut folder = None;
@@ -296,15 +303,25 @@ fn preview_bookmarks(content: &str) -> Vec<ImportPreview> {
         if let Some((name, path)) = line.split_once('=') {
             if name.trim().eq_ignore_ascii_case("SubRep") {
                 let path = path.trim().trim_matches(['/', '\\']).replace('\\', "/");
-                folder = (!path.is_empty() && path.len() <= 1024).then_some(path);
+                if !valid_text(&path, 1024) || path.split('/').count() > 32 {
+                    return Err(crate::ui_text(
+                        "Invalid bookmark folder. Check the folder names and nesting.",
+                        "Ungültiger Lesezeichenordner. Prüfe Ordnernamen und Ordnertiefe.",
+                    )
+                    .into());
+                }
+                folder = (!path.is_empty()).then_some(path);
                 continue;
             }
         }
         if let Some(session) = preview_bookmark(line, folder.as_deref()) {
+            if sessions.len() >= MAX_SESSIONS {
+                return Err(too_many());
+            }
             sessions.push(session);
         }
     }
-    sessions
+    Ok(sessions)
 }
 
 fn field(text: &str) -> Option<&str> {
@@ -312,12 +329,44 @@ fn field(text: &str) -> Option<&str> {
     (!value.is_empty() && !value.eq_ignore_ascii_case("<default>")).then_some(value)
 }
 
+fn valid_text(value: &str, limit: usize) -> bool {
+    value.len() <= limit && !value.contains(|ch: char| ch.is_control() ||
+        matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+}
+
+fn valid_user(value: &str) -> bool {
+    valid_text(value, 256) && !value.contains(':')
+}
+
 fn valid_host(host: &str) -> bool {
+    if host.contains(':') {
+        return host
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or(host)
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok();
+    }
     !host.is_empty()
-        && host.len() <= 512
+        && valid_text(host, 512)
         && !host.starts_with('-')
-        && !host.contains(['@', '/', '\\', '%', '?', '*', '!', '$', '"', '\''])
-        && !host.contains(|c: char| c.is_control() || c.is_whitespace())
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+fn valid_serial(port: &str) -> bool {
+    if port.len() > 512 {
+        return false;
+    }
+    if let Some(number) = port.to_ascii_uppercase().strip_prefix("COM") {
+        return number.bytes().all(|b| b.is_ascii_digit())
+            && number.parse::<u16>().is_ok_and(|n| n > 0);
+    }
+    (port.starts_with("/dev/tty") || port.starts_with("/dev/cu."))
+        && port[5..]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
 // MobaXterm connection options use different zero-based field offsets for each
@@ -349,7 +398,7 @@ fn bookmark_fields(line: &str) -> Option<(&str, i32, &str, &str)> {
     let mut parts = line.split('#');
     let prefix = parts.next()?.trim();
     let name = prefix.split_once('=').map_or(prefix, |(n, _)| n).trim();
-    if name.is_empty() || name.len() > 1024 || name.contains(char::is_control) {
+    if name.is_empty() || !valid_text(name, 1024) {
         return None;
     }
     let icon_nr = parts.next()?.trim().parse::<i32>().ok()?;
@@ -374,7 +423,7 @@ fn preview_bookmark(line: &str, folder: Option<&str>) -> Option<ImportPreview> {
     }
     let mut fields = settings.split('%').skip(1);
     let host = field(fields.next()?)?.to_owned();
-    if code != "8" && !valid_host(&host) {
+    if (code == "8" && !valid_serial(&host)) || (code != "8" && !valid_host(&host)) {
         return None;
     }
     let number = fields.next().and_then(field);
@@ -383,6 +432,10 @@ fn preview_bookmark(line: &str, folder: Option<&str>) -> Option<ImportPreview> {
         None => Some(default),
     };
     let username = fields.next().and_then(field).map(str::to_owned);
+    if matches!(code, "0" | "4" | "7") && username.as_deref().is_some_and(|user| !valid_user(user))
+    {
+        return None;
+    }
     let (kind, icon) = match code {
         "0" => (
             ImportedSessionKind::Ssh {
@@ -448,12 +501,13 @@ fn preview_bookmark(line: &str, folder: Option<&str>) -> Option<ImportPreview> {
 
 /// Parse literal OpenSSH aliases and global defaults, preserving first values.
 /// Never follow Include files or execute Match/ProxyCommand directives.
-fn parse_openssh<'a>(content: &'a str) -> Vec<ImportedSession> {
+fn parse_openssh<'a>(content: &'a str) -> Result<Vec<ImportedSession>, String> {
     #[derive(Default, Clone)]
     struct Options<'a> {
         hostname: Option<&'a str>,
         port: Option<&'a str>,
         user: Option<&'a str>,
+        warnings: Vec<ImportWarning>,
     }
     let mut aliases = Vec::new();
     let mut options = HashMap::<&str, Options>::new();
@@ -478,16 +532,52 @@ fn parse_openssh<'a>(content: &'a str) -> Vec<ImportedSession> {
                     .map(|a| a.trim_matches('"'))
                     .filter(|a| valid_host(a))
                 {
+                    if !first.insert(alias.to_owned()) {
+                        continue;
+                    }
                     if !options.contains_key(alias) {
+                        if aliases.len() >= MAX_SESSIONS {
+                            return Err(too_many());
+                        }
                         aliases.push(alias);
                         options.insert(alias, defaults.clone());
                     }
                     current.push(alias);
                 }
+                first.clear();
             }
             continue;
         }
         let value = args.trim_matches('"');
+        let warning = match key.as_str() {
+            "proxyjump" => Some(ImportWarning::Gateway),
+            "proxycommand" => Some(ImportWarning::Proxy),
+            "identityfile" => Some(ImportWarning::IdentityFile),
+            "remotecommand" | "localcommand" => Some(ImportWarning::StartupCommand),
+            "include" | "localforward" | "remoteforward" | "dynamicforward" => {
+                Some(ImportWarning::OmittedFields)
+            }
+            _ => None,
+        };
+        if let Some(warning) = warning {
+            if !value.eq_ignore_ascii_case("none") && first.insert(key) {
+                let warn = |opts: &mut Options<'a>| {
+                    if !opts.warnings.contains(&warning) {
+                        opts.warnings.push(warning);
+                    }
+                };
+                if global {
+                    warn(&mut defaults);
+                } else {
+                    for alias in &current {
+                        if let Some(opts) = options.get_mut(alias) {
+                            warn(opts);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         if value.is_empty()
             || value.contains(char::is_whitespace)
             || value.len() > 512
@@ -519,7 +609,7 @@ fn parse_openssh<'a>(content: &'a str) -> Vec<ImportedSession> {
         }
     }
 
-    aliases
+    Ok(aliases
         .into_iter()
         .filter_map(|alias| {
             let opts = options.remove(alias)?;
@@ -534,22 +624,29 @@ fn parse_openssh<'a>(content: &'a str) -> Vec<ImportedSession> {
                 .unwrap_or("22")
                 .parse::<u16>()
                 .ok()?;
-            if !valid_host(&host) || port == 0 {
+            let username = opts.user.or(defaults.user);
+            if !valid_host(&host) || port == 0 || username.is_some_and(|u| !valid_user(u)) {
                 return None;
+            }
+            let mut warnings = opts.warnings;
+            for warning in &defaults.warnings {
+                if !warnings.contains(warning) {
+                    warnings.push(*warning);
+                }
             }
             Some(ImportedSession {
                 name: alias.to_owned(),
                 icon_nr: 109,
                 folder: None,
-                warnings: Vec::new(),
+                warnings,
                 kind: ImportedSessionKind::Ssh {
                     host,
                     port,
-                    username: opts.user.or(defaults.user).map(str::to_owned),
+                    username: username.map(str::to_owned),
                 },
             })
         })
-        .collect()
+        .collect())
 }
 #[cfg(test)]
 mod tests {
@@ -790,6 +887,52 @@ server3#128#5%host3%5901%%
         assert!(
             matches!(&imported[2].kind, ImportedSessionKind::Ssh { host, username, port:22 } if host=="prod" && username.as_deref()==Some("Jane"))
         );
+    }
+
+    #[test]
+    fn openssh_warns_for_ignored_route_key_command_and_global_defaults() {
+        use ImportWarning::*;
+        let rows = parse(concat!(
+            "Host web\n ProxyJump hidden\n IdentityFile /hidden/key\n RemoteCommand hidden argument\n",
+            "Host direct\n ProxyCommand none\n",
+            "Host *\n LocalForward 2222 hidden:22\n",
+        ), "openssh").unwrap();
+        assert_eq!(
+            rows[0].warnings,
+            [Gateway, IdentityFile, StartupCommand, OmittedFields]
+        );
+        assert_eq!(rows[1].warnings, [OmittedFields]);
+        assert!(!serde_json::to_string(&rows).unwrap().contains("hidden"));
+    }
+
+    #[test]
+    fn previews_exclude_credential_pairs_invalid_devices_and_deceptive_hosts() {
+        for (format, data) in [
+            ("openssh", "Host bad\n User alice:omitted"),
+            ("openssh", "Host bad\n HostName lab\u{202e}.example"),
+            ("mobaxterm", "bad= #109#0%host%22%alice:omitted"),
+            ("mobaxterm", "bad= #109#8%/tmp/omitted%9600"),
+            (
+                "putty",
+                r#"[HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\Lab]
+"Protocol"="ssh"
+"HostName"="lab.test"
+"UserName"="alice:omitted""#,
+            ),
+        ] {
+            assert!(preview(data, format).unwrap().is_empty());
+        }
+        assert!(preview("<sessions><session type='ssh' name='bad' host='host' username='alice:omitted'/></sessions>", "xml").is_err());
+    }
+
+    #[test]
+    fn oversized_previews_fail_without_truncation() {
+        let large = "Lab= #109#0%host%22%alice\n".repeat(MAX_SESSIONS + 1);
+        assert!(preview(&large, "auto").is_err());
+        let aliases = (0..=MAX_SESSIONS)
+            .map(|i| format!("Host lab{i}\n"))
+            .collect::<String>();
+        assert!(preview(&aliases, "openssh").is_err());
     }
 
     #[test]

@@ -140,3 +140,27 @@ test('wrong master password clears immediately and a successful retry survives c
   await expect(page.locator('.vaultlink')).toHaveText('Lock vault')
   expect(await counters(page)).toEqual([[false, false], 0, 0])
 })
+
+for (const protocol of ['ssh', 'rdp']) {
+  test(
+    protocol + ' clears selected vault and typed credentials when editing a destination',
+    async ({ page }) => {
+      await page.evaluate(() => (window.mode = 'success'))
+      const dialog = await connection(page, protocol)
+      await dialog.getByLabel('Master password').press('Enter')
+      const choice = dialog.getByRole('combobox', { name: 'Credentials', exact: true })
+      await choice.selectOption('entry')
+      await dialog.getByLabel('Host or IP address').fill('new.example')
+      await expect(choice).toHaveValue('')
+      await choice.selectOption('entry')
+      await dialog.getByLabel('Port', { exact: true }).fill('2222')
+      await expect(choice).toHaveValue('')
+      await dialog.getByRole('combobox', { name: 'Authentication', exact: true }).selectOption('password')
+      const pw = dialog.getByLabel('Password', { exact: true })
+      await pw.fill('synthetic-only')
+      await dialog.getByLabel('Username', { exact: true }).fill('second')
+      await expect(pw).toHaveValue('')
+      expect(await counters(page)).toEqual([[false], 0, 0])
+    },
+  )
+}

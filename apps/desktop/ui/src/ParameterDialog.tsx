@@ -45,6 +45,11 @@ export function Parameters({ lines, target, ready, close, apply, check }: Props)
                     const value = e.clipboardData.getData('text/plain')
                     setValues(new Map(values).set(name, value))
                   }}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    const value = e.dataTransfer.getData('text/plain')
+                    setValues(new Map(values).set(name, value))
+                  }}
                   onChange={(e) => setValues(new Map(values).set(name, e.target.value))}
                 />
               </label>
