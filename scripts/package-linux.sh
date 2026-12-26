@@ -43,6 +43,50 @@ trap 'rm -rf -- "$stage"' EXIT
 dpkg-deb -x "$deb" "$stage/deb"
 mkdir "$stage/rpm"
 bsdtar -xf "$rpm" -C "$stage/rpm"
+
+check_private_paths() {
+  local elf=$1 home_dir=${2:-$HOME} actions=${3:-${GITHUB_ACTIONS:-}} runner=${4:-${RUNNER_ENVIRONMENT:-}}
+  local home_pattern="$home_dir/" plugin_hash
+  # Tauri CLI 2.13.1 embeds prebuilt GStreamer plugins. Its own public build
+  # embeds /home/runner/.cargo paths. Match the exact upstream bytes before
+  # disregarding the shared GitHub-hosted runner home in this one file.
+  # All other homes, checkout paths and binaries remain subject to the scan.
+  if [[ $actions == true && $runner == github-hosted &&
+        $home_dir == /home/runner && ${elf##*/} == libgsttauriasset.so ]]; then
+    plugin_hash=$(sha256sum "$elf")
+    case "${plugin_hash%% *}" in
+      7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8|7b80b57e5bcb8b806fd620ca879d52ccdd9a4d65a196918ad9b0ea8feffb8e5a)
+        home_pattern='/home/runner/work/'
+        ;;
+    esac
+  fi
+  if grep -aqF -e "$home_pattern" -e "$root/apps/desktop/" -e '/Users/' "$elf"; then
+    echo "Build path in $(basename "$elf")" >&2
+    return 1
+  fi
+}
+
+test_privacy_guard() {
+  local fixture="$stage/privacy" trusted="$stage/deb/usr/lib/Alpine Ty/gstreamer-1.0/libgsttauriasset.so"
+  mkdir "$fixture"
+  # The real upstream plugin must pass only under the hosted-runner exception.
+  check_private_paths "$trusted" /home/runner true github-hosted
+  if check_private_paths "$trusted" /home/runner false github-hosted 2>/dev/null; then return 1; fi
+  if check_private_paths "$trusted" /home/runner true self-hosted 2>/dev/null; then return 1; fi
+  cp "$trusted" "$fixture/libgsttauriasset.so"
+  printf x >> "$fixture/libgsttauriasset.so"
+  if check_private_paths "$fixture/libgsttauriasset.so" /home/runner true github-hosted 2>/dev/null; then return 1; fi
+  printf '%s' '/home/runner/private' > "$fixture/alpty"
+  if check_private_paths "$fixture/alpty" /home/runner true github-hosted 2>/dev/null; then return 1; fi
+  printf '%s' '/home/example/private' > "$fixture/alpty"
+  if check_private_paths "$fixture/alpty" /home/example true github-hosted 2>/dev/null; then return 1; fi
+  printf '%s' '/Users/example/private' > "$fixture/alpty"
+  if check_private_paths "$fixture/alpty" /home/runner true github-hosted 2>/dev/null; then return 1; fi
+  printf '%s' "$root/apps/desktop/private" > "$fixture/alpty"
+  if check_private_paths "$fixture/alpty" /home/runner true github-hosted 2>/dev/null; then return 1; fi
+}
+test_privacy_guard
+
 for format in deb rpm; do
   dir="$stage/$format/usr"
   desktop-file-validate "$dir/share/applications/Alpine Ty.desktop"
@@ -53,10 +97,7 @@ for format in deb rpm; do
   done
   for elf in "$dir/bin/alpty" "$dir/lib/Alpine Ty/gstreamer-1.0/"*.so; do
     LC_ALL=C readelf -h "$elf" | grep -F "$machine" >/dev/null
-    if grep -aqF -e "$HOME/" -e "$root/apps/desktop/" -e '/Users/' "$elf"; then
-      echo "Build path in $(basename "$elf")" >&2
-      exit 1
-    fi
+    check_private_paths "$elf"
   done
 done
 out="$root/release/Linux-$version"
